@@ -247,6 +247,7 @@ export async function run(ctx) {
         const panel = document.querySelector(".settings-panel.on");
         const back = document.querySelector("#settings-back").getBoundingClientRect();
         const shortcut = document.querySelector("#help-shortcut-list .help-shortcut-row");
+        const group = document.querySelector("#help-shortcut-list .help-shortcut-group");
         const kbd = shortcut?.querySelector("kbd");
         return {
           detail: shell.dataset.detail,
@@ -259,6 +260,8 @@ export async function run(ctx) {
           kbdRight: kbd ? kbd.getBoundingClientRect().right : 0,
           contentRight: content.getBoundingClientRect().right,
           fontSize: shortcut ? parseFloat(getComputedStyle(shortcut).fontSize) : 0,
+          groupSize: group ? parseFloat(getComputedStyle(group).fontSize) : 0,
+          groupWeight: group ? Number(getComputedStyle(group).fontWeight) : 0,
         };
       });
       assert(detail.detail === "1" && detail.title === "帮助与反馈" && detail.backVisible,
@@ -268,6 +271,8 @@ export async function run(ctx) {
       assert(detail.shortcuts >= 20 && detail.shortcutHeight >= 20 && detail.fontSize >= 15
         && detail.kbdRight <= detail.contentRight + 1,
         `narrow shortcut rows are cramped or clipped: ${JSON.stringify(detail)}`);
+      assert(detail.groupSize === 12 && detail.groupWeight === 600,
+        `shortcut group label typography mismatch: ${JSON.stringify(detail)}`);
 
       await stubWindowOpen(mp);
       const clicked = await mp.evaluate(() => {

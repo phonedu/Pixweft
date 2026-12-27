@@ -467,6 +467,13 @@ export async function run(ctx) {
       // Menus: entry animation exists only after the start-up paint.
       await page.locator("#btn-more").click();
       await page.waitForSelector("#more-menu:not([hidden])");
+      const moreMenuLabel = await page.evaluate(() => {
+        const label = document.querySelector("#more-menu .menu-label");
+        const cs = getComputedStyle(label);
+        return { size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight), ratio: parseFloat(cs.lineHeight) / parseFloat(cs.fontSize) };
+      });
+      assert(moreMenuLabel.size === 12 && moreMenuLabel.weight === 600 && Math.abs(moreMenuLabel.ratio - 1.4) < 0.02,
+        `more menu group label typography mismatch: ${JSON.stringify(moreMenuLabel)}`);
       const menu = await page.evaluate(() => {
         const el = document.querySelector("#more-menu");
         const cs = getComputedStyle(el);

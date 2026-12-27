@@ -74,7 +74,7 @@
 - 每个语义只有一个规范名；禁止别名/同义名/语义间重定向。唯一允许派生是语义名引用原始色阶；组件与 JS 不得直接消费原始色阶。
 - 深浅主题只在同一冷中性石墨色相内取明度阶梯：`--surface-desk < --surface-chrome < --surface-panel < --surface-menu`（深色黑灰、绝不是纯黑：desk `#141618`、chrome `#1B1D20`、panel `#24272B`、menu `#303237` 逐级提亮；浅色 desk `#E9EBEE`、chrome `#F1F3F5`、panel `#F9FAFB`、menu `#FCFCFD` 同族，卡片不再用与底色异族的纯白，浅色 chrome/status 见 `tokens.css`）；主色只用 Frost Blue（钢蓝 `#2F6FD6` 实心按钮，浅色对白字 4.81:1）。
 - 浅色/高对比/自定义主题只覆写语义块，不修改组件选择器、不新增变量名。
-- `check:ui-raw` 禁止组件/屏幕 CSS 写颜色、圆角、字号、行高、字重、字距字面量，并校验 transition/animation 必须使用 motion/ease 令牌、只动画允许的颜色/透明度/transform 属性，禁止布局与 blur/filter 动画。
+- `check:ui-raw` 禁止组件/屏幕 CSS 写颜色、圆角、字号、行高、字重、字距字面量与 `font` 简写（`font: inherit` 例外），并校验 transition/animation 必须使用 motion/ease 令牌、只动画允许的颜色/透明度/transform 属性，禁止布局与 blur/filter 动画。
 - 文字只按角色取令牌：字号 `--font-*`、行高 `--leading-*`、字重 `--weight-*`、分组小标题字距 `--tracking-caps`；中文不低于 13px（12 只给分组标题与说明，11 只给元信息/数字，禁止 10px 及以下），字重上限 600（不写 700/800），不写表外行高（1.2/1.35/1.45/1.55/1.6 或固定 px 行高）。
 - 动效只用 `--motion-*` 与 `--ease-*` 令牌；只动画 `transform`/`opacity`/颜色，不动画布局、`blur`/`backdrop-filter`，不进入画布绘制路径，不阻塞输入与保存；单次过渡上限 `--motion-320`；`prefers-reduced-motion: reduce` 时全部降级为近零且无延迟。
 - 动效保持柔和克制：不做全局按钮按压缩放、工具/色板/Toast 缩放或回弹；控件反馈以颜色/透明度与小幅指示器过渡为主，Toast 仅淡入淡出+≤4px 位移；页面/内容切换以 crossfade 与小幅位移为主（参考 Open UI 真实应用实录，不照搬游戏化弹跳）。

@@ -1552,6 +1552,12 @@ export async function run(ctx) {
         // New from the capsule hides Home, creates a project, and the editor has no bottom nav.
         await mp.locator('#home-nav [data-home-tab="new"]').click();
         await mp.waitForSelector("#new-dialog:not([hidden])");
+        const newSectionType = await mp.evaluate(() => {
+          const cs = getComputedStyle(document.querySelector("#new-dialog .new-section"));
+          return { size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight) };
+        });
+        assert(newSectionType.size === 12 && newSectionType.weight === 600,
+          `new project section label typography mismatch: ${JSON.stringify(newSectionType)}`);
         const whileNew = await mp.evaluate(() => ({
           homeHidden: document.querySelector("#projects-dialog").hidden,
           capsuleWidth: document.querySelector("#home-nav").getBoundingClientRect().width,

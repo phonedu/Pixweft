@@ -65,6 +65,11 @@ for (const file of FILES) {
     if (hex) errors.push(`${where}: raw colour (${hex[0]})`);
     const rgb = /\brgba?\(/.exec(line);
     if (rgb) errors.push(`${where}: raw colour (${rgb[0]})`);
+    const fontShorthand = /(?:^|[;\s{])font\s*:\s*([^;]+);/.exec(line);
+    if (fontShorthand) {
+      const value = fontShorthand[1].trim().replace(/\s*!important$/, '');
+      if (value !== 'inherit') errors.push(`${where}: raw font shorthand (${value})`);
+    }
     const fontSize = /font-size:\s*([^;]+)/.exec(line);
     if (fontSize) {
       const value = fontSize[1].trim().replace(/\s*!important$/, "");
