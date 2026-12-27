@@ -1391,8 +1391,36 @@ export function initTimelineResize() {
   if (!el || !handle) return;
   writeTimelineHeight(storedTimelineHeight(), false);
   let drag = null;
+  const finish = (event) => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const pointerId = drag.pointerId;
+    drag = null;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    handle.removeEventListener('lostpointercapture', finish);
+    window.removeEventListener('blur', cancel);
+    document.body.classList.remove('timeline-resizing');
+    writeTimelineHeight(el.getBoundingClientRect().height, true);
+    try {
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    } catch { /* synthetic pointer */ }
+  };
+  const cancel = () => {
+    if (!drag) return;
+    const pointerId = drag.pointerId;
+    finish({ pointerId });
+  };
+  const move = (event) => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+      finish(event);
+      return;
+    }
+    writeTimelineHeight(drag.startHeight + drag.startY - event.clientY, false);
+  };
   handle.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag) return;
     event.preventDefault();
     drag = {
       pointerId: event.pointerId,
@@ -1400,20 +1428,15 @@ export function initTimelineResize() {
       startHeight: el.getBoundingClientRect().height,
     };
     try { handle.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+    // Listen on window as well as capture so a fast drag that leaves the
+    // handle (especially when pulling a maximized sheet back down) still tracks.
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    handle.addEventListener('lostpointercapture', finish);
+    window.addEventListener('blur', cancel);
     document.body.classList.add('timeline-resizing');
   });
-  handle.addEventListener('pointermove', (event) => {
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    writeTimelineHeight(drag.startHeight + drag.startY - event.clientY, false);
-  });
-  const finish = (event) => {
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    drag = null;
-    document.body.classList.remove('timeline-resizing');
-    writeTimelineHeight(el.getBoundingClientRect().height, true);
-  };
-  handle.addEventListener('pointerup', finish);
-  handle.addEventListener('pointercancel', finish);
   handle.addEventListener('dblclick', () => writeTimelineHeight(timelineDefaultHeight(), true));
   handle.addEventListener('keydown', (event) => {
     const current = el.getBoundingClientRect().height;

@@ -297,6 +297,19 @@ export async function run(ctx) {
         `settings viewport is ${Math.round(first.width)}x${Math.round(first.height)}, expected 980x640`
       );
 
+      // Short browser viewports keep breathing room instead of hugging the edge.
+      await page.setViewportSize({ width: 1024, height: 600 });
+      await page.evaluate(() => window.__openSettings("appearance"));
+      await page.waitForSelector("#settings-dialog:not([hidden])");
+      await page.evaluate(() => Promise.all(
+        document.getAnimations().map((a) => a.finished.catch(() => {}))
+      ));
+      const shortBox = await page.locator("#settings-shell").boundingBox();
+      assert(shortBox.y >= 24 && shortBox.y + shortBox.height <= 600 - 24,
+        `short viewport settings dialog hugs the edge: ${JSON.stringify(shortBox)}`);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.waitForTimeout(120);
+
       await page.evaluate(() => window.__openSettings("appearance"));
       await page.waitForSelector("#settings-dialog:not([hidden])");
       await page.locator('button[data-hand="left"]').click();

@@ -483,6 +483,8 @@ export async function run(ctx) {
       assert(initialHeight >= 210, `default timeline height is ${initialHeight}`);
 
       const grip = await page.locator("#timeline-resize").boundingBox();
+      assert(grip.width >= 112 && grip.height >= 28,
+        `timeline grip hit area is too small: ${JSON.stringify(grip)}`);
       await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
       await page.mouse.down();
       await page.mouse.move(grip.x + grip.width / 2, grip.y - 80, { steps: 8 });
@@ -496,6 +498,26 @@ export async function run(ctx) {
       await page.evaluate(() => window.__setTimelineOpen(true));
       await page.waitForTimeout(120);
       assert(await timelineHeight() === grownHeight, "timeline height did not survive close/open");
+
+      // Pull to the maximum, then grab the upper edge of the enlarged grip
+      // and drag the sheet back down.
+      let maxGrip = await page.locator("#timeline-resize").boundingBox();
+      await page.mouse.move(maxGrip.x + maxGrip.width / 2, maxGrip.y + maxGrip.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(maxGrip.x + maxGrip.width / 2, 20, { steps: 12 });
+      await page.mouse.up();
+      const maxHeight = await timelineHeight();
+      assert(maxHeight >= grownHeight + 80, `timeline did not reach its maximum: ${grownHeight} → ${maxHeight}`);
+      maxGrip = await page.locator("#timeline-resize").boundingBox();
+      await page.mouse.move(maxGrip.x + maxGrip.width / 2, maxGrip.y + 4);
+      await page.mouse.down();
+      await page.mouse.move(maxGrip.x + maxGrip.width / 2, maxGrip.y + 124, { steps: 12 });
+      await page.mouse.up();
+      const shrunkHeight = await timelineHeight();
+      assert(shrunkHeight <= maxHeight - 100,
+        `maximized timeline did not drag back down: ${maxHeight} → ${shrunkHeight}`);
+      assert(await page.evaluate(() => localStorage.getItem("pixeltool:timelineHeight")) === String(shrunkHeight),
+        "dragged-down timeline height was not persisted");
 
       assert((await page.locator("#timeline-counter").textContent()).trim() === "2 / 2",
         "timeline counter did not update");
@@ -718,9 +740,17 @@ export async function run(ctx) {
       let grip = await page.locator("#timeline-resize").boundingBox();
       await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
       await page.mouse.down();
-      await page.mouse.move(grip.x + grip.width / 2, grip.y - 100, { steps: 8 });
+      await page.mouse.move(grip.x + grip.width / 2, 20, { steps: 12 });
       await page.mouse.up();
-      assert((await read()).height >= initial.height + 80, "portrait sheet did not grow");
+      const maxSheet = (await read()).height;
+      assert(maxSheet >= 560, `portrait sheet did not reach its maximum: ${maxSheet}`);
+      grip = await page.locator("#timeline-resize").boundingBox();
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + 4);
+      await page.mouse.down();
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + 184, { steps: 12 });
+      await page.mouse.up();
+      const pulledDown = (await read()).height;
+      assert(pulledDown <= maxSheet - 150, `maximized portrait sheet did not shrink: ${maxSheet} → ${pulledDown}`);
       grip = await page.locator("#timeline-resize").boundingBox();
       await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
       await page.mouse.down();
