@@ -386,16 +386,20 @@ export async function run(ctx) {
     await runStep("control feedback uses motion tokens for press, tool, swatch and toast", async () => {
       const computed = await page.evaluate(() => {
         const button = getComputedStyle(document.querySelector("#btn-save"));
-        const tool = document.querySelector("#tools .tool.active");
-        const toolDot = tool ? getComputedStyle(tool, "::after") : null;
+        const activeTool = document.querySelector("#tools .tool.active");
+        const idleTool = document.querySelector("#tools .tool:not(.active):not(:disabled)");
+        const activeToolStyle = activeTool ? getComputedStyle(activeTool) : null;
+        const idleToolStyle = idleTool ? getComputedStyle(idleTool) : null;
+        const activeToolDot = activeTool ? getComputedStyle(activeTool, "::after") : null;
         const swatch = getComputedStyle(document.querySelector(".swatch"));
         const seg = document.querySelector("#settings-dialog .settings-seg button");
         const save = getComputedStyle(document.querySelector("#status-save"));
         return {
           buttonTransition: button.transitionProperty,
           buttonDuration: button.transitionDuration,
-          toolDotOpacity: toolDot?.opacity,
-          toolDotTransition: toolDot?.transitionProperty,
+          activeToolOutline: activeToolStyle?.boxShadow,
+          activeToolDotContent: activeToolDot?.content,
+          idleToolOutline: idleToolStyle?.boxShadow,
           swatchTransition: swatch.transitionProperty,
           segTransition: seg ? getComputedStyle(seg).transitionProperty : "",
           saveTransition: save.transitionProperty,
@@ -405,11 +409,14 @@ export async function run(ctx) {
         `buttons must not scale or transform on press: ${computed.buttonTransition}`);
       assert(computed.buttonDuration.includes("0.15s"),
         `button feedback duration mismatch: ${computed.buttonDuration}`);
-      assert(computed.toolDotOpacity === "1", `active tool dot not visible: ${computed.toolDotOpacity}`);
-      assert(computed.toolDotTransition.includes("opacity") && !computed.toolDotTransition.includes("transform"),
-        `tool dot should fade only: ${computed.toolDotTransition}`);
-      assert(computed.swatchTransition.includes("transform"),
-        `swatch lacks hover transition: ${computed.swatchTransition}`);
+      assert(computed.activeToolOutline.includes("inset"),
+        `active tool lacks contour outline: ${computed.activeToolOutline}`);
+      assert(computed.idleToolOutline === "none",
+        `idle tool must stay borderless: ${computed.idleToolOutline}`);
+      assert(!computed.activeToolDotContent || computed.activeToolDotContent === "none",
+        `active tool should not keep the legacy dot: ${computed.activeToolDotContent}`);
+      assert(computed.swatchTransition.includes("border-color") && !computed.swatchTransition.includes("transform"),
+        `swatch should fade border colour without scaling: ${computed.swatchTransition}`);
       assert(computed.segTransition.includes("background") && !computed.segTransition.includes("transform"),
         `segmented buttons should only fade colour: ${computed.segTransition}`);
       assert(computed.saveTransition.includes("color") && computed.saveTransition.includes("background"),
