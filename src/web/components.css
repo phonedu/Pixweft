@@ -3737,6 +3737,61 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
   content: " ↗";
   font-size: var(--font-11);
 }
+#settings-dialog .diag-status {
+  padding: 10px 20px;
+  color: var(--text-primary);
+  font-size: var(--font-12);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#settings-dialog .diag-shell {
+  padding: 10px 20px;
+  color: var(--text-secondary);
+  font-size: var(--font-12);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#settings-dialog .diag-details summary {
+  padding: 12px 20px;
+  color: var(--text-primary);
+  font-size: var(--font-13);
+  font-weight: 600;
+  cursor: pointer;
+  list-style-position: inside;
+}
+#settings-dialog .diag-list {
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  margin: 0;
+  padding: 0 20px 12px;
+  overflow: auto;
+  list-style: none;
+}
+#settings-dialog .diag-item {
+  padding: 6px 8px;
+  border-radius: var(--radius-6);
+  background: var(--surface-desk);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-11);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#settings-dialog .diag-item.diag-error { color: var(--text-primary); font-weight: 600; }
+#settings-dialog .diag-item.diag-warn { color: var(--text-primary); }
+#settings-dialog .diag-empty {
+  color: var(--text-secondary);
+  font-size: var(--font-12);
+  line-height: 1.5;
+}
+#settings-dialog .diag-actions { padding: 12px 20px; }
+#settings-dialog #diag-clear.armed {
+  background: var(--status-danger-fill);
+  border-color: transparent;
+  color: var(--on-brand);
+}
 #settings-dialog .settings-group > * + *::before {
   content: "";
   position: absolute;
@@ -4227,6 +4282,12 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
   #settings-dialog .help-faq-item p { font-size: var(--font-13); }
   #settings-dialog .help-shortcut-list { padding: 12px 16px 14px; }
   #settings-dialog .help-shortcut-row { font-size: var(--font-15); }
+  #settings-dialog .diag-status,
+  #settings-dialog .diag-shell { padding: 10px 16px; font-size: var(--font-13); }
+  #settings-dialog .diag-details summary { padding: 12px 16px; font-size: var(--font-15); }
+  #settings-dialog .diag-list { padding: 0 16px 12px; }
+  #settings-dialog .diag-actions { padding: 12px 16px; }
+  #settings-dialog .diag-item { font-size: var(--font-12); }
   #settings-dialog .settings-actions {
     flex-direction: column;
     align-items: stretch;

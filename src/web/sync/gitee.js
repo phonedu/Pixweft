@@ -50,13 +50,14 @@ function repoPath(repo) {
 }
 
 function errorFor(status, action) {
-  if (status === 401) return new SyncError(SYNC_ERROR.AUTH, 'Gitee 令牌无效或已过期');
-  if (status === 413) return new SyncError(SYNC_ERROR.TOO_LARGE, '工程超过 Gitee 单文件上限');
+  const make = (code, message) => new SyncError(code, message, { status });
+  if (status === 401) return make(SYNC_ERROR.AUTH, 'Gitee 令牌无效或已过期');
+  if (status === 413) return make(SYNC_ERROR.TOO_LARGE, '工程超过 Gitee 单文件上限');
   if (status === 400 || status === 409 || status === 412) {
-    return new SyncError(SYNC_ERROR.CONFLICT, '远端已更新，需要另存冲突副本');
+    return make(SYNC_ERROR.CONFLICT, '远端已更新，需要另存冲突副本');
   }
-  if (status === 404) return new SyncError(SYNC_ERROR.NOT_FOUND, '远端文件不存在');
-  return new SyncError(SYNC_ERROR.REMOTE, `Gitee ${action} 失败（${status}）`);
+  if (status === 404) return make(SYNC_ERROR.NOT_FOUND, '远端文件不存在');
+  return make(SYNC_ERROR.REMOTE, `Gitee ${action} 失败（${status}）`);
 }
 
 export function createGiteeProvider({

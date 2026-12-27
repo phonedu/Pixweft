@@ -118,22 +118,23 @@ export function parseWebDavList(xml, baseUrl) {
 }
 
 function errorFor(status, action) {
+  const make = (code, message) => new SyncError(code, message, { status });
   if (status === 401 || status === 403) {
-    return new SyncError(SYNC_ERROR.AUTH, 'WebDAV 认证失败或无权访问');
+    return make(SYNC_ERROR.AUTH, 'WebDAV 认证失败或无权访问');
   }
   if (status === 404) {
-    return new SyncError(SYNC_ERROR.NOT_FOUND, '远端文件不存在');
+    return make(SYNC_ERROR.NOT_FOUND, '远端文件不存在');
   }
   if (status === 412) {
-    return new SyncError(SYNC_ERROR.CONFLICT, '远端已更新，需要另存冲突副本');
+    return make(SYNC_ERROR.CONFLICT, '远端已更新，需要另存冲突副本');
   }
   if (status === 413) {
-    return new SyncError(SYNC_ERROR.TOO_LARGE, '工程超过 WebDAV 单文件上限');
+    return make(SYNC_ERROR.TOO_LARGE, '工程超过 WebDAV 单文件上限');
   }
   if (status === 429) {
-    return new SyncError(SYNC_ERROR.REMOTE, 'WebDAV 请求过于频繁，请稍后再试');
+    return make(SYNC_ERROR.REMOTE, 'WebDAV 请求过于频繁，请稍后再试');
   }
-  return new SyncError(SYNC_ERROR.REMOTE, `WebDAV ${action} 失败（${status}）`);
+  return make(SYNC_ERROR.REMOTE, `WebDAV ${action} 失败（${status}）`);
 }
 
 export function createWebDavProvider({

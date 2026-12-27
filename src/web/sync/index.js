@@ -63,6 +63,23 @@ import {
   normalizeLibraryMeta,
   parseLibraryMetaBytes,
 } from './library-meta.js';
+import { diag, diagError, diagnosticErrorCode } from '../diagnostics.js';
+
+function diagnosticsProvider(storage) {
+  try {
+    const backend = activeBackend(loadState(storage));
+    return ['gitee', 'github', 'webdav'].includes(backend?.provider) ? backend.provider : 'none';
+  } catch {
+    return 'none';
+  }
+}
+
+function diagnosticsAction(action) {
+  return ['created', 'uploaded', 'pushed', 'adopted', 'none', 'pulled', 'deferred',
+    'disabled', 'stale', 'error', 'conflict', 'merged', 'skipped', 'synced'].includes(action)
+    ? action
+    : 'none';
+}
 
 let listener = null;
 let syncStatus = { phase: 'idle', message: '', at: 0 };
@@ -492,6 +509,7 @@ export async function listRemote({ storage } = {}) {
     setStatus('idle');
     return { ok: true, files };
   } catch (error) {
+    diagError('sync.list_failed', error, { enums: { provider: diagnosticsProvider(storage) } });
     setStatus('error', describe(error, storage));
     return { ok: false, action: 'error', message: describe(error, storage) };
   }
@@ -510,6 +528,7 @@ export async function fetchRemote(key, { storage } = {}) {
     setStatus('idle');
     return { ok: true, bytes: remote.bytes, sha: remote.sha, hash, backendId: backend.id };
   } catch (error) {
+    diagError('sync.fetch_failed', error, { enums: { provider: diagnosticsProvider(storage) } });
     setStatus('error', describe(error, storage));
     return { ok: false, action: 'error', message: describe(error, storage) };
   }
@@ -928,10 +947,27 @@ export function schedulePush(job, { storage, onResult } = {}) {
  */
 async function runScheduledPush(key, next) {
   lastPushAt.set(key, Date.now());
+  const provider = diagnosticsProvider(next.storage);
+  const bytes = next.job?.bytes?.length || 0;
   try {
     const result = await pushOnly(next.job, { storage: next.storage });
+    if (result && result.action === 'error') {
+      diag('sync.auto_push_failed', {
+        enums: { provider, action: 'error', error: diagnosticErrorCode({ code: result.reason }) },
+        nums: { bytes, status: result.status },
+      });
+    } else if (result) {
+      diag('sync.auto_push', {
+        enums: { provider, action: diagnosticsAction(result.action) },
+        nums: { bytes },
+      });
+    }
     if (typeof next.onResult === 'function') next.onResult(result);
   } catch (error) {
+    diag('sync.auto_push_failed', {
+      enums: { provider, action: 'error', error: diagnosticErrorCode(error) },
+      nums: { bytes, status: error && Number(error.status) },
+    });
     /* status already reports it; local save is unaffected */
     if (typeof next.onResult === 'function') {
       next.onResult({ action: 'error', reason: (error && error.code) || 'push-failed' });
@@ -1087,6 +1123,7 @@ export async function syncLibraryMeta(libraryMeta, { storage } = {}) {
     setStatus('synced');
     return { action: 'synced', backendId: backend.id, ...out };
   } catch (error) {
+    diagError('sync.meta_failed', error, { enums: { provider: diagnosticsProvider(storage) } });
     setStatus('error', describe(error, storage));
     throw error;
   }
@@ -1122,8 +1159,13 @@ async function runScheduledMetaPush(next) {
   try {
     const payload = typeof next.buildPayload === 'function' ? next.buildPayload() : next.buildPayload;
     const result = await syncLibraryMeta(payload, { storage: next.storage });
+    diag('sync.meta_synced', {
+      enums: { provider: diagnosticsProvider(next.storage), action: diagnosticsAction(result?.action) },
+      bools: { merged: Boolean(result?.localChanged || result?.remoteChanged) },
+    });
     if (typeof next.onResult === 'function') next.onResult(result);
   } catch (error) {
+    diagError('sync.meta_failed', error, { enums: { provider: diagnosticsProvider(next.storage) } });
     if (typeof next.onResult === 'function') {
       next.onResult({ action: 'error', reason: (error && error.code) || 'meta-push-failed' });
     }

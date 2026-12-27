@@ -20,6 +20,11 @@ export class SyncError extends Error {
     super(message, options);
     this.name = 'SyncError';
     this.code = code;
+    // HTTP status is kept as a number for local diagnostic summaries; it is
+    // never included in user-facing messages unless the provider already did.
+    if (Number.isInteger(options.status) && options.status >= 100 && options.status <= 599) {
+      this.status = options.status;
+    }
   }
 }
 

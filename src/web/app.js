@@ -6,7 +6,19 @@
 
 import init from './pkg/pixel_wasm.js';
 import { initModalFocus } from './modal.js';
-import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl } from './desktop.js';
+import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl, appendDiagnosticLog, clearDiagnosticLogs, diagnosticLogInfo } from './desktop.js';
+import {
+  initDiagnostics,
+  diag,
+  diagError,
+  isDiagnosticsEnabled,
+  setDiagnosticsEnabled,
+  clearDiagnostics,
+  getDiagnosticsSnapshot,
+  getDiagnosticShellInfo,
+  formatDiagnosticEntry,
+  DIAG_CHANGE_EVENT,
+} from './diagnostics.js';
 import { readFolderEntries } from './folder-import.js';
 import { handSide, initLayout, layoutMode, placeBeside, setHand } from './layout.js';
 import {
@@ -238,6 +250,12 @@ function syncProviderSupported(provider) {
   return isProviderAvailable(provider, isDesktop());
 }
 
+function currentSyncProvider() {
+  const conf = configStatus();
+  const provider = conf.configured ? conf.provider : credentialInfo()?.provider;
+  return provider && ['gitee', 'github', 'webdav'].includes(provider) ? provider : 'none';
+}
+
 function configureSyncProviderOptions() {
   const select = $('#sync-provider');
   if (!select) return;
@@ -363,6 +381,10 @@ async function applyRemoteDocument(
   // pre-v5 file without one keeps the local identity.
   if (!(await openBytes(remote.bytes, name, { mode: 'replace', keepIdentity: true }))) {
     markSyncStale('未能应用云端版本，请重新同步');
+    diag('sync.apply_failed', {
+      enums: { provider: currentSyncProvider(), error: 'invalid' },
+      bools: { conflict: Boolean(conflict) },
+    });
     return false;
   }
   const doc = activeDoc();
@@ -383,6 +405,11 @@ async function applyRemoteDocument(
       conflict ? 'conflict' : 'synced',
       backendId
     );
+  } else {
+    diag('sync.apply_failed', {
+      enums: { provider: currentSyncProvider(), error: 'storage' },
+      bools: { conflict: Boolean(conflict) },
+    });
   }
   return ok;
 }
@@ -393,16 +420,25 @@ async function manualSync() {
     toast('先在设置里完成同步配置');
     return;
   }
+  const started = performance.now();
+  const provider = currentSyncProvider();
   try {
     const expectedSession = state.session;
     const expectedRevision = state.session.revision();
     const doc = activeDoc();
     const dirty = Boolean(doc?.dirty || state.saveStatus?.status === 'saving');
+    const bytes = state.session.to_bytes();
     const out = await syncNow({
       projectId: doc?.projectId,
       name: currentName(),
-      bytes: state.session.to_bytes(),
+      bytes,
       dirty,
+    });
+    const action = out.action === 'pull' ? 'pulled' : out.action;
+    diag('sync.manual_result', {
+      enums: { provider, action },
+      nums: { ms: Math.round(performance.now() - started), bytes: bytes.byteLength },
+      bools: { conflict: Boolean(out.conflict), dirty },
     });
     if (out.action === 'deferred') {
       toast('本地有未保存改动，请先保存或稍后再同步');
@@ -432,6 +468,7 @@ async function manualSync() {
       toast('云端有更新，请重试同步');
     }
   } catch (e) {
+    diagError('sync.manual_failed', e, { enums: { provider }, nums: { ms: Math.round(performance.now() - started) } });
     toast(`同步失败：${e.message || e}`);
   }
   updateSyncSettings();
@@ -527,6 +564,7 @@ async function refreshLibraryStatus() {
  */
 async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
   const openId = activeDoc()?.projectId || null;
+  const provider = currentSyncProvider();
   // A project held by a background tab must not have its local record
   // overwritten: that tab's canvas would stay stale and its next save would
   // push the old bytes back over the cloud copy. The plan is deferred before
@@ -550,6 +588,7 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
         backendId: out.backendId,
       });
       if (rec) imported += 1;
+      else diag('sync.apply_failed', { enums: { provider, error: 'invalid' } });
       continue;
     }
     if (heldInBackground.has(item.projectId)) {
@@ -578,6 +617,8 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
       // so the next run does not pull the same bytes again.
       markPulled(item.projectId, item.name, item.key, item.sha, item.hash, undefined, 'synced', out.backendId);
       updated += 1;
+    } else {
+      diag('sync.apply_failed', { enums: { provider, error: 'storage' } });
     }
   }
   for (const item of out.conflicts || []) {
@@ -620,6 +661,8 @@ async function syncAllProjects({ confirm = false } = {}) {
   if (button) button.disabled = true;
   const expectedSession = state.session;
   const expectedRevision = state.session ? state.session.revision() : null;
+  const started = performance.now();
+  const provider = currentSyncProvider();
   try {
     const projects = await listLibraryProjects();
     markOpenProjectDirty(projects);
@@ -630,6 +673,19 @@ async function syncAllProjects({ confirm = false } = {}) {
     });
     if (out.action === 'preview') {
       renderSyncPreview(out.preview);
+      const summary = out.summary || {};
+      diag('sync.library_preview', {
+        enums: { provider },
+        nums: {
+          total: out.preview?.length || 0,
+          upload: summary.upload || 0,
+          download: summary.download || 0,
+          import: summary.import || 0,
+          conflict: summary.conflict || 0,
+          skip: summary.skip || 0,
+          localCount: out.localCount || 0,
+        },
+      });
       toast('首次同步需要确认');
       return;
     }
@@ -649,12 +705,27 @@ async function syncAllProjects({ confirm = false } = {}) {
       // gallery in place so an imported project shows up right away.
       await refreshProjectsList();
     }
+    const skippedTotal = out.skipped.length + applied.deferred;
+    diag('sync.library_done', {
+      enums: { provider },
+      nums: {
+        total: projects.length,
+        uploaded: out.uploaded.length,
+        downloaded: applied.updated,
+        imported: applied.imported,
+        conflicted: applied.conflicted,
+        skipped: skippedTotal,
+        deferred: applied.deferred,
+        ms: Math.round(performance.now() - started),
+        metaError: out.libraryMeta?.error ? 1 : 0,
+      },
+      bools: { metaApplied: libraryMetaApplied },
+    });
     const parts = [];
     if (out.uploaded.length) parts.push(`上传 ${out.uploaded.length}`);
     if (applied.updated) parts.push(`拉取 ${applied.updated}`);
     if (applied.imported) parts.push(`导入 ${applied.imported}`);
     if (applied.conflicted) parts.push(`冲突 ${applied.conflicted}`);
-    const skippedTotal = out.skipped.length + applied.deferred;
     if (skippedTotal) {
       const held = out.skipped.filter((row) => row.code === 'open-in-background').length + applied.deferred;
       parts.push(held
@@ -664,6 +735,7 @@ async function syncAllProjects({ confirm = false } = {}) {
     if (out.libraryMeta?.error) parts.push('分类归档未同步');
     toast(parts.length ? `同步完成：${parts.join(' · ')}` : '工程库已是最新');
   } catch (e) {
+    diagError('sync.library_failed', e, { enums: { provider }, nums: { ms: Math.round(performance.now() - started) } });
     toast(`同步失败：${e.message || e}`);
   } finally {
     if (button) button.disabled = false;
@@ -706,6 +778,7 @@ async function refreshCloudList() {
   try {
     await loadCloudList();
   } catch (e) {
+    diagError('sync.list_failed', e, { enums: { provider: currentSyncProvider() } });
     toast(`读取云端列表失败：${e.message || e}`);
   } finally {
     if (button) button.disabled = false;
@@ -756,6 +829,7 @@ async function loadCloudList() {
         const before = state.docs.length;
         const doc = await importRemoteProject({ ...pulled, key: file.key });
         if (!doc) {
+          diag('import.failed', { enums: { source: 'remote', error: 'invalid' } });
           toast('导入失败');
           return;
         }
@@ -803,6 +877,7 @@ function selectSettingsCategory(cat, detail = true, { focus = true } = {}) {
     p.classList.toggle('on', p.dataset.settingsPanel === cat);
   });
   if (cat === 'appearance' && repoState.status === 'idle') void loadThemeRepository();
+  if (cat === 'help') renderDiagnosticsUi();
   const touch = narrowScreen();
   const openDetail = touch && detail;
   // Narrow subpages already open: swap the panel with a crossfade; root <->
@@ -1360,6 +1435,7 @@ async function loadThemeRepository() {
     for (const entry of entries.slice(0, REPO_PREVIEW_CACHE_MAX)) void loadRepoPreview(entry);
   } catch (error) {
     if (seq !== repoState.seq) return;
+    diagError('theme.failed', error, { enums: { op: 'repo' } });
     repoState.status = 'error';
     repoState.error = error?.message || '';
     renderThemeRepository();
@@ -1390,7 +1466,8 @@ async function installRepoTheme(entry) {
     if (current?.createdAt) theme.createdAt = current.createdAt;
     try {
       await store.saveTheme(theme);
-    } catch {
+    } catch (e) {
+      diagError('theme.failed', e, { enums: { op: 'install' } });
       toast('主题保存失败');
       return;
     }
@@ -1402,9 +1479,11 @@ async function installRepoTheme(entry) {
       syncThemeControls();
       toast(before ? `已更新并应用「${theme.name}」` : `已安装并应用「${theme.name}」`);
     } catch {
+      diag('theme.failed', { enums: { op: 'install', error: 'invalid' } });
       toast('主题已安装，但应用失败，请重新选择主题');
     }
   } catch (error) {
+    diagError('theme.failed', error, { enums: { op: 'install' } });
     toast(`主题安装失败：${error?.message || '请稍后重试'}`);
   } finally {
     repoState.applying.delete(entry.id);
@@ -2230,7 +2309,8 @@ async function saveThemeEditor() {
       return;
     }
     await applyTheme(`custom:${candidate.id}`, { persist: true });
-  } catch {
+  } catch (e) {
+    diagError('theme.failed', e, { enums: { op: 'save' } });
     toast('主题保存失败');
     return;
   } finally {
@@ -2398,7 +2478,10 @@ function exportThemeDraft() {
   if (strippedMissing) notes.push('背景图不在本机，导出已省略');
   void saveBytes(serializeTheme(theme), themeFileName(theme.name), 'application/json')
     .then((saved) => { if (saved && notes.length) toast(notes.join('；')); })
-    .catch((e) => toast(`导出失败：${e.message || e}`));
+    .catch((e) => {
+      diagError('theme.failed', e, { enums: { op: 'export' } });
+      toast(`导出失败：${e.message || e}`);
+    });
 }
 
 async function importThemeFile(file) {
@@ -2462,7 +2545,8 @@ async function importThemeFile(file) {
   }
   try {
     await store.saveTheme(theme);
-  } catch {
+  } catch (e) {
+    diagError('theme.failed', e, { enums: { op: 'import' } });
     toast('主题保存失败');
     return;
   }
@@ -2534,7 +2618,10 @@ function exportTraceLedgerFile() {
   const body = JSON.stringify({ version: 1, exportedAt: Date.now(), entries }, null, 2);
   void saveBytes(body, `pixweft-trace-ledger-${new Date().toISOString().slice(0, 10)}.json`, 'application/json')
     .then((saved) => { if (saved) toast(`已导出 ${entries.length} 条追踪记录`); })
-    .catch((e) => toast(`导出失败：${e.message || e}`));
+    .catch((e) => {
+      diagError('export.failed', e, { enums: { format: 'trace' } });
+      toast(`导出失败：${e.message || e}`);
+    });
 }
 
 function clearTraceLedgerFlow(button) {
@@ -2571,12 +2658,118 @@ function saveAuthorForm() {
   };
   try {
     saveAuthor(profile);
-  } catch {
+  } catch (e) {
+    diagError('storage.failed', e, { enums: { op: 'author' } });
     toast('作者档案保存失败（本机存储已满或被禁用）');
     return;
   }
   syncAuthorForm();
   toast('作者档案已保存');
+}
+
+let diagUiWired = false;
+let diagClearArmed = false;
+let diagClearTimer = 0;
+
+function diagClock(at) {
+  const date = new Date(Number(at) || 0);
+  if (!Number.isFinite(date.getTime())) return '—';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function resetDiagClearButton() {
+  diagClearArmed = false;
+  if (diagClearTimer) clearTimeout(diagClearTimer);
+  diagClearTimer = 0;
+  const button = $('#diag-clear');
+  if (!button) return;
+  button.classList.remove('armed');
+  button.textContent = '清除本机诊断记录';
+}
+
+function renderDiagnosticShellInfo(info) {
+  const el = $('#diag-shell');
+  if (!el) return;
+  if (info && info.supported && info.dir) {
+    el.textContent = `桌面壳日志：${info.dir}（${Number(info.files) || 0} 个文件，${formatSize(Number(info.bytes) || 0)}；单个文件满 2 MB 自动轮转，最多保留 2 份）`;
+  } else {
+    el.textContent = '当前环境仅使用本机有界记录（最多 200 条 / 64 KB）；桌面版另写桌面壳轮转日志（单文件 2 MB，最多 2 份）。';
+  }
+}
+
+function renderDiagnosticsUi() {
+  const toggle = $('#diag-enabled');
+  if (!toggle) return;
+  const snapshot = getDiagnosticsSnapshot();
+  toggle.checked = snapshot.enabled;
+  const status = $('#diag-status');
+  if (status) {
+    if (snapshot.enabled) {
+      status.textContent = snapshot.count
+        ? `记录中 · 已保存 ${snapshot.count} 条 · ${formatSize(snapshot.bytes)} · 最近写入 ${diagClock(snapshot.newestAt)}`
+        : '记录中 · 暂无诊断记录';
+    } else {
+      status.textContent = snapshot.count
+        ? `已暂停 · 已保留 ${snapshot.count} 条 · ${formatSize(snapshot.bytes)}；关闭期间不新增记录`
+        : '已暂停 · 暂无诊断记录';
+    }
+  }
+  const recent = $('#diag-recent');
+  if (recent) {
+    recent.replaceChildren();
+    const entries = snapshot.entries.slice(-15).reverse();
+    if (!entries.length) {
+      const empty = document.createElement('li');
+      empty.className = 'diag-empty';
+      empty.textContent = snapshot.enabled ? '暂无诊断记录' : '记录已暂停，暂无诊断记录';
+      recent.append(empty);
+    } else {
+      for (const entry of entries) {
+        const li = document.createElement('li');
+        li.className = `diag-item diag-${entry.level}`;
+        li.textContent = formatDiagnosticEntry(entry);
+        recent.append(li);
+      }
+    }
+  }
+  const info = getDiagnosticShellInfo();
+  if (info && typeof info.then === 'function') {
+    info.then(renderDiagnosticShellInfo).catch(() => renderDiagnosticShellInfo(null));
+  } else {
+    renderDiagnosticShellInfo(info);
+  }
+}
+
+function initDiagnosticsUi() {
+  if (diagUiWired) return;
+  const toggle = $('#diag-enabled');
+  if (!toggle) return;
+  diagUiWired = true;
+  toggle.addEventListener('change', () => {
+    setDiagnosticsEnabled(toggle.checked);
+    renderDiagnosticsUi();
+    toast(toggle.checked ? '已开启本机诊断记录' : '已暂停本机诊断记录');
+  });
+  const clear = $('#diag-clear');
+  if (clear) {
+    clear.addEventListener('click', () => {
+      if (!diagClearArmed) {
+        diagClearArmed = true;
+        clear.classList.add('armed');
+        clear.textContent = '再次点击确认清除';
+        if (diagClearTimer) clearTimeout(diagClearTimer);
+        diagClearTimer = setTimeout(resetDiagClearButton, 4000);
+        return;
+      }
+      resetDiagClearButton();
+      clearDiagnostics();
+      renderDiagnosticsUi();
+      toast('已清除本机诊断记录');
+    });
+  }
+  window.addEventListener(DIAG_CHANGE_EVENT, renderDiagnosticsUi);
+  renderDiagnosticsUi();
 }
 
 function openSettings(category = 'appearance', options = {}) {
@@ -3446,7 +3639,10 @@ function wire() {
       lines.push(`${channels}	${colors[index].slice(0, 7)}`);
     }
     void saveBytes(`${lines.join('\n')}\n`, 'pixeltool.gpl', 'text/plain')
-      .catch((e) => toast(`导出失败：${e.message || e}`));
+      .catch((e) => {
+        diagError('export.failed', e, { enums: { format: 'palette' } });
+        toast(`导出失败：${e.message || e}`);
+      });
   }
 
   $('#palette-add').addEventListener('click', addSwatch);
@@ -3496,6 +3692,7 @@ function wire() {
     try {
       const result = JSON.parse(state.session.import_gpl(lines.join('\n') + '\n'));
       if (!result.ok) {
+        diag('import.failed', { enums: { source: 'palette', error: 'invalid' } });
         toast('导入失败：' + (result.error && result.error.message ? result.error.message : '文件无效'));
         return;
       }
@@ -3514,6 +3711,7 @@ function wire() {
     try {
       const result = JSON.parse(state.session.import_gpl(await file.text()));
       if (!result.ok) {
+        diag('import.failed', { enums: { source: 'palette', error: 'invalid' } });
         toast('导入失败：' + (result.error && result.error.message ? result.error.message : '文件无效'));
         return;
       }
@@ -3521,6 +3719,7 @@ function wire() {
       afterEdit(true);
       toast(`已导入 ${result.count} 色`);
     } catch (err) {
+      diagError('import.failed', err, { enums: { source: 'palette' } });
       toast('导入失败：' + (err.message || err));
     }
   });
@@ -4046,7 +4245,10 @@ function wire() {
 
   // One registry feeds the command palette and the keyboard. Document edits
   // still go through the wasm Session; these are shell actions.
-  setCommandErrorHandler((error) => toast(error.message || String(error)));
+  setCommandErrorHandler((error) => {
+    diagError('command.failed', error);
+    toast(error.message || String(error));
+  });
   const commands = [
     { id: 'doc.newTab', title: '新建标签页', group: '文档', run: () => newTab(state.cw, state.ch) },
     { id: 'doc.close', title: '关闭当前标签页', group: '文档', run: () => closeDoc(state.activeDocId) },
@@ -4162,6 +4364,7 @@ function wire() {
   ];
   commands.forEach(register);
 
+  initDiagnosticsUi();
   const helpShortcutList = $('#help-shortcut-list');
   if (helpShortcutList) {
     const groups = new Map();
@@ -4369,6 +4572,7 @@ function wire() {
       }
       await runSettingsImport(() => importFolderFiles(files));
     } catch (e) {
+      diagError('import.failed', e, { enums: { source: 'folder' } });
       toast(`无法导入文件夹：${e.message || e}`);
     }
   };
@@ -4392,6 +4596,7 @@ function wire() {
       const entries = await readFolderEntries(files);
       await runSettingsImport(() => importFolderFiles(entries));
     } catch (e) {
+      diagError('import.failed', e, { enums: { source: 'folder' } });
       toast(`无法导入文件夹：${e.message || e}`);
     }
   });
@@ -4408,8 +4613,9 @@ function wire() {
     syncFormProviderUi($('#sync-provider').value, null);
   });
   $('#sync-save').addEventListener('click', () => {
+    const selectedProvider = $('#sync-provider').value;
+    const provider = ['gitee', 'github', 'webdav'].includes(selectedProvider) ? selectedProvider : 'none';
     try {
-      const provider = $('#sync-provider').value;
       if (!syncProviderSupported(provider)) {
         throw new Error('当前网页/PWA 不支持 WebDAV，请改用 GitHub 或 Gitee');
       }
@@ -4422,15 +4628,19 @@ function wire() {
         password: webdav ? $('#sync-password').value.trim() : '',
       });
       syncFormProviderUi(provider, credentialInfo());
+      diag('sync.config_saved', { enums: { provider }, bools: { hasToken: Boolean(credentialInfo()?.hasToken) } });
       toast('同步已启用');
       updateSyncSettings();
       updateCloudHint();
     } catch (e) {
+      diagError('sync.config_failed', e, { enums: { provider } });
       toast(e.message || String(e));
     }
   });
   $('#sync-clear').addEventListener('click', () => {
+    const provider = credentialInfo()?.provider || 'none';
     clearCredentials();
+    diag('sync.credentials_cleared', { enums: { provider } });
     $('#sync-provider').value = 'gitee';
     $('#sync-repo').value = '';
     syncFormProviderUi('gitee', null);
@@ -4732,12 +4942,34 @@ if (DEBUG) {
       return true;
     },
     pullResultForTest: () => window.__ptPullResult,
+    diagnostics: {
+      snapshot: () => getDiagnosticsSnapshot(),
+      record: (code, data) => diag(code, data),
+      recordError: (code, error, extra) => diagError(code, error, extra),
+      clear: () => {
+        clearDiagnostics();
+        renderDiagnosticsUi();
+      },
+      setEnabled: (enabled) => {
+        const value = setDiagnosticsEnabled(enabled);
+        renderDiagnosticsUi();
+        return value;
+      },
+      format: (entry) => formatDiagnosticEntry(entry),
+    },
   };
 }
 
 let bootSessionGate = Promise.resolve();
 
 async function boot() {
+  const bootStarted = performance.now();
+  initDiagnostics({
+    build: BUILD,
+    shellWriter: appendDiagnosticLog,
+    shellClearer: clearDiagnosticLogs,
+    shellInfo: diagnosticLogInfo,
+  });
   initDesktop();
   initSync();
   setStatusListener(updateSyncSettings);
@@ -4770,7 +5002,12 @@ async function boot() {
   });
   document.title = `Pixweft · ${BUILD}`;
   const homeLoad = showHomeFirst ? openProjectsDialog({ home: true }) : null;
-  if (homeLoad) homeLoad.catch((e) => console.error(e));
+  if (homeLoad) {
+    homeLoad.catch((e) => {
+      diagError('app.home_load_failed', e);
+      console.error(e);
+    });
+  }
   // Overlay entry animations stay off for the start-up paint: the first Home
   // screen must appear as-is, without a fade or any waiting state. Overlays
   // opened later animate in; closing always stays instant.
@@ -4782,11 +5019,17 @@ async function boot() {
     });
   }));
   const sessionTask = (async () => {
-    await init();
+    try {
+      await init();
+    } catch (e) {
+      diagError('app.session_init_failed', e);
+      throw e;
+    }
     let loaded = false;
     try {
       loaded = await openLastProject();
     } catch (e) {
+      diagError('app.session_load_failed', e);
       console.error(e);
     }
     let snap = null;
@@ -4852,18 +5095,26 @@ async function boot() {
       }
     } catch (e) {
       console.warn('sync pull', redactErrorMessage(e));
+      diagError('app.pull_failed', e, { enums: { provider: credentialInfo()?.provider || 'none' } });
     }
   }
 
   if (!isDesktop() && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js').catch((e) => diagError('app.sw_failed', e));
   }
   if (navigator.storage && navigator.storage.persist) {
-    navigator.storage.persist().catch(() => {});
+    navigator.storage.persist()
+      .then((granted) => diag('storage.persist_result', { bools: { granted: Boolean(granted) } }))
+      .catch((e) => {
+        diag('storage.persist_result', { bools: { granted: false } });
+        diagError('storage.failed', e, { enums: { op: 'other' } });
+      });
   }
+  diag('app.ready', { nums: { durationMs: Math.round(performance.now() - bootStarted) } });
 }
 
 boot().catch((e) => {
+  diagError('app.boot_failed', e);
   console.error(e);
   toast('启动失败：' + (e.message || e));
 });

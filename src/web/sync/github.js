@@ -52,26 +52,27 @@ function repoPath(repo) {
 }
 
 function errorFor(status, action) {
+  const make = (code, message) => new SyncError(code, message, { status });
   if (status === 401) {
-    return new SyncError(SYNC_ERROR.AUTH, 'GitHub 令牌无效或已过期');
+    return make(SYNC_ERROR.AUTH, 'GitHub 令牌无效或已过期');
   }
   if (status === 403) {
     // GitHub answers a missing scope and a rate limit with 403 as well.
-    return new SyncError(SYNC_ERROR.AUTH, 'GitHub 拒绝访问（令牌权限不足或请求过于频繁）');
+    return make(SYNC_ERROR.AUTH, 'GitHub 拒绝访问（令牌权限不足或请求过于频繁）');
   }
   if (status === 404) {
-    return new SyncError(SYNC_ERROR.NOT_FOUND, '远端文件不存在');
+    return make(SYNC_ERROR.NOT_FOUND, '远端文件不存在');
   }
   if (status === 409 || status === 422) {
-    return new SyncError(SYNC_ERROR.CONFLICT, '远端已更新，需要另存冲突副本');
+    return make(SYNC_ERROR.CONFLICT, '远端已更新，需要另存冲突副本');
   }
   if (status === 413) {
-    return new SyncError(SYNC_ERROR.TOO_LARGE, '工程超过 GitHub 单文件上限');
+    return make(SYNC_ERROR.TOO_LARGE, '工程超过 GitHub 单文件上限');
   }
   if (status === 429) {
-    return new SyncError(SYNC_ERROR.REMOTE, 'GitHub 请求过于频繁，请稍后再试');
+    return make(SYNC_ERROR.REMOTE, 'GitHub 请求过于频繁，请稍后再试');
   }
-  return new SyncError(SYNC_ERROR.REMOTE, `GitHub ${action} 失败（${status}）`);
+  return make(SYNC_ERROR.REMOTE, `GitHub ${action} 失败（${status}）`);
 }
 
 export function createGithubProvider({

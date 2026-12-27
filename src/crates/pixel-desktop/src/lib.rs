@@ -8,8 +8,9 @@
 //! written through the Android content resolver instead of filesystem paths.
 
 use std::borrow::Cow;
-use std::fs;
-use std::io::Read;
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -29,6 +30,295 @@ const MAX_FOLDER_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_FOLDER_DEPTH: usize = 32;
 /// Largest payload the save command accepts (desktop and Android fallback).
 const MAX_SAVE_BYTES: usize = pixel_io::limits::MAX_ARCHIVE_BYTES as usize;
+
+/// Local diagnostics log: active file + one backup, 2 MiB each.
+const MAX_DIAG_LINE_BYTES: usize = 2048;
+const MAX_DIAG_LOG_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_DIAG_AT: u64 = 4_102_444_800_000;
+const MAX_DIAG_NUMBER: f64 = 1_000_000_000_000_000.0;
+const MAX_DIAG_FIELDS: usize = 12;
+const MAX_DIAG_FRAMES: usize = 5;
+const DIAG_LOG_FILE: &str = "diagnostics.log";
+const DIAG_LOG_BACKUP: &str = "diagnostics.log.1";
+
+/// Whitelisted shape of one diagnostic line. Unknown fields fail parsing.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct DiagnosticEntry {
+    v: u8,
+    at: u64,
+    level: String,
+    code: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    nums: BTreeMap<String, serde_json::Number>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bools: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    enums: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loc: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagnosticLogInfo {
+    supported: bool,
+    dir: String,
+    files: u32,
+    bytes: u64,
+}
+
+fn valid_diag_code(code: &str) -> bool {
+    let bytes = code.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_lowercase()
+        && bytes.iter().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
+}
+
+fn valid_diag_field(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 32
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+}
+
+fn valid_diag_enum_value(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 40
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+}
+
+fn valid_diag_frame(frame: &str) -> bool {
+    if frame.len() > 64 || !frame.is_ascii() {
+        return false;
+    }
+    let parts: Vec<&str> = frame.split(':').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let name = parts[0];
+    if name.is_empty()
+        || name.len() > 48
+        || !name.ends_with(".js")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    {
+        return false;
+    }
+    parts[1..].iter().all(|part| {
+        !part.is_empty()
+            && part.len() <= 7
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && part.parse::<u32>().is_ok_and(|n| n <= 9_999_999)
+    })
+}
+
+/// Validate one JSON diagnostic line and return its canonical single-line form.
+fn validate_diagnostic_line(line: &str) -> Result<String, String> {
+    if line.is_empty()
+        || line.len() > MAX_DIAG_LINE_BYTES
+        || !line.is_ascii()
+        || line.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err("无效的诊断记录".to_string());
+    }
+    let entry: DiagnosticEntry =
+        serde_json::from_str(line).map_err(|_| "无效的诊断记录".to_string())?;
+    if entry.v != 1
+        || entry.at == 0
+        || entry.at > MAX_DIAG_AT
+        || !matches!(entry.level.as_str(), "info" | "warn" | "error")
+        || !valid_diag_code(&entry.code)
+        || entry.nums.len() > MAX_DIAG_FIELDS
+        || entry.bools.len() > MAX_DIAG_FIELDS
+        || entry.enums.len() > MAX_DIAG_FIELDS
+        || entry.loc.len() > MAX_DIAG_FRAMES
+    {
+        return Err("无效的诊断记录".to_string());
+    }
+    for (key, value) in &entry.nums {
+        let ok = valid_diag_field(key)
+            && value
+                .as_f64()
+                .is_some_and(|n| n.is_finite() && n.abs() <= MAX_DIAG_NUMBER);
+        if !ok {
+            return Err("无效的诊断记录".to_string());
+        }
+    }
+    if entry.bools.keys().any(|key| !valid_diag_field(key)) {
+        return Err("无效的诊断记录".to_string());
+    }
+    for (key, value) in &entry.enums {
+        if !valid_diag_field(key) || !valid_diag_enum_value(value) {
+            return Err("无效的诊断记录".to_string());
+        }
+    }
+    if !entry.loc.iter().all(|frame| valid_diag_frame(frame)) {
+        return Err("无效的诊断记录".to_string());
+    }
+    serde_json::to_string(&entry).map_err(|_| "无效的诊断记录".to_string())
+}
+
+fn append_diag_line(dir: &Path, line: &str, max_bytes: u64) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|_| "无法创建日志目录".to_string())?;
+    let active = dir.join(DIAG_LOG_FILE);
+    let backup = dir.join(DIAG_LOG_BACKUP);
+    let incoming = line.len() as u64 + 1;
+    let current = fs::metadata(&active).map(|meta| meta.len()).unwrap_or(0);
+    if current > 0 && current.saturating_add(incoming) > max_bytes {
+        if backup.exists() {
+            fs::remove_file(&backup).map_err(|_| "无法轮转诊断日志".to_string())?;
+        }
+        fs::rename(&active, &backup).map_err(|_| "无法轮转诊断日志".to_string())?;
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&active)
+        .map_err(|_| "无法写入诊断日志".to_string())?;
+    file.write_all(line.as_bytes())
+        .and_then(|_| file.write_all(b"\n"))
+        .and_then(|_| file.flush())
+        .map_err(|_| "无法写入诊断日志".to_string())
+}
+
+fn clear_diag_files(dir: &Path) -> Result<(), String> {
+    for name in [DIAG_LOG_FILE, DIAG_LOG_BACKUP] {
+        match fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("无法清除诊断日志".to_string()),
+        }
+    }
+    Ok(())
+}
+
+fn diag_log_stats(dir: &Path) -> (u32, u64) {
+    let mut files = 0u32;
+    let mut bytes = 0u64;
+    for name in [DIAG_LOG_FILE, DIAG_LOG_BACKUP] {
+        if let Ok(meta) = fs::metadata(dir.join(name)) {
+            if meta.is_file() {
+                files += 1;
+                bytes = bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    (files, bytes)
+}
+
+fn tilde_home_path(dir: &Path, home: Option<&Path>) -> String {
+    let normalise = |path: &Path| {
+        path.to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_string()
+    };
+    let full = normalise(dir);
+    let Some(home) = home.map(normalise).filter(|value| !value.is_empty()) else {
+        return full;
+    };
+    if full == home {
+        return "~".to_string();
+    }
+    if let Some(rest) = full.strip_prefix(&format!("{home}/")) {
+        return format!("~/{rest}");
+    }
+    full
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+#[cfg(target_os = "android")]
+fn append_shell_log(_window: &WebviewWindow, _line: &str) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn append_shell_log(window: &WebviewWindow, line: &str) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = window
+        .app_handle()
+        .path()
+        .app_log_dir()
+        .map_err(|_| "无法定位日志目录".to_string())?;
+    append_diag_line(&dir, line, MAX_DIAG_LOG_BYTES)
+}
+
+#[cfg(target_os = "android")]
+fn clear_shell_logs(_window: &WebviewWindow) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn clear_shell_logs(window: &WebviewWindow) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = window
+        .app_handle()
+        .path()
+        .app_log_dir()
+        .map_err(|_| "无法定位日志目录".to_string())?;
+    clear_diag_files(&dir)
+}
+
+#[cfg(target_os = "android")]
+fn shell_log_info(_window: &WebviewWindow) -> Result<DiagnosticLogInfo, String> {
+    Ok(DiagnosticLogInfo {
+        supported: false,
+        dir: String::new(),
+        files: 0,
+        bytes: 0,
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn shell_log_info(window: &WebviewWindow) -> Result<DiagnosticLogInfo, String> {
+    use tauri::Manager;
+    let dir = window
+        .app_handle()
+        .path()
+        .app_log_dir()
+        .map_err(|_| "无法定位日志目录".to_string())?;
+    let (files, bytes) = diag_log_stats(&dir);
+    Ok(DiagnosticLogInfo {
+        supported: true,
+        dir: tilde_home_path(&dir, home_dir().as_deref()),
+        files,
+        bytes,
+    })
+}
+
+/// Append one whitelisted diagnostic JSON line to the desktop log (Web/Android
+/// keep only the bounded page buffer; Android is a no-op here).
+#[tauri::command]
+fn append_diagnostic_log(window: WebviewWindow, line: String) -> Result<(), String> {
+    let clean = validate_diagnostic_line(&line)?;
+    append_shell_log(&window, &clean)
+}
+
+#[tauri::command]
+fn clear_diagnostic_log(window: WebviewWindow) -> Result<(), String> {
+    clear_shell_logs(&window)
+}
+
+#[tauri::command]
+fn diagnostic_log_info(window: WebviewWindow) -> Result<DiagnosticLogInfo, String> {
+    shell_log_info(&window)
+}
 
 /// Serializable outcome of a save-dialog write.
 #[derive(serde::Serialize)]
@@ -749,7 +1039,10 @@ pub fn run() {
             desktop_open_folder,
             desktop_save_file,
             sync_http_request,
-            open_external_url
+            open_external_url,
+            append_diagnostic_log,
+            clear_diagnostic_log,
+            diagnostic_log_info
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
@@ -976,6 +1269,72 @@ mod tests {
                 .decode(&response.body_base64)
                 .unwrap(),
             b"created"
+        );
+    }
+
+    #[test]
+    fn diagnostic_lines_are_validated_and_limited_to_whitelisted_fields() {
+        let ok = r#"{"v":1,"at":1798329600000,"level":"error","code":"save.failed","nums":{"bytes":128,"status":0},"bools":{"conflict":false},"enums":{"error":"quota"},"loc":["app.js:12:3"]}"#;
+        let clean = validate_diagnostic_line(ok).unwrap();
+        assert!(clean.contains("save.failed"));
+        assert!(clean.contains("app.js:12:3"));
+        assert!(!clean.contains('\n'));
+
+        for bad in [
+            "",
+            "not json",
+            r#"{"v":1,"at":0,"level":"info","code":"app.online"}"#,
+            r#"{"v":2,"at":10,"level":"info","code":"app.online"}"#,
+            r#"{"v":1,"at":10,"level":"debug","code":"app.online"}"#,
+            r#"{"v":1,"at":10,"level":"info","code":"Bad Code"}"#,
+            r#"{"v":1,"at":10,"level":"info","code":"app.online","message":"hello"}"#,
+            r#"{"v":1,"at":10,"level":"error","code":"save.failed","enums":{"error":"用户 token 文本"}}"#,
+            r#"{"v":1,"at":10,"level":"info","code":"app.start","enums":{"build":"20261227.04\n"}}"#,
+            r#"{"v":1,"at":10,"level":"error","code":"runtime.error","loc":["dir/app.js:1:1"]}"#,
+            r#"{"v":1,"at":10,"level":"info","code":"save.ok","nums":{"bytes":1e99}}"#,
+        ] {
+            assert!(
+                validate_diagnostic_line(bad).is_err(),
+                "should reject {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn diagnostic_log_rotates_and_keeps_only_two_files() {
+        let dir =
+            std::env::temp_dir().join(format!("pixweft-diag-log-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let line_a = r#"{"v":1,"at":10,"level":"info","code":"app.start"}"#;
+        let line_b = r#"{"v":1,"at":11,"level":"info","code":"app.ready"}"#;
+        append_diag_line(&dir, line_a, 40).unwrap();
+        append_diag_line(&dir, line_b, 40).unwrap();
+        assert!(dir.join(DIAG_LOG_FILE).exists());
+        assert!(dir.join(DIAG_LOG_BACKUP).exists());
+        append_diag_line(&dir, line_a, 40).unwrap();
+        let (files, bytes) = diag_log_stats(&dir);
+        assert_eq!(files, 2);
+        assert!(bytes > 0);
+        clear_diag_files(&dir).unwrap();
+        assert_eq!(diag_log_stats(&dir), (0, 0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diagnostic_log_dir_replaces_home_with_tilde() {
+        let home = Path::new("example-home");
+        assert_eq!(tilde_home_path(Path::new("example-home"), Some(home)), "~");
+        assert_eq!(
+            tilde_home_path(Path::new("example-home/app/logs"), Some(home)),
+            "~/app/logs"
+        );
+        assert_eq!(
+            tilde_home_path(Path::new(r"example-home\AppData\Logs"), Some(home)),
+            "~/AppData/Logs"
+        );
+        assert_eq!(
+            tilde_home_path(Path::new("elsewhere/logs"), Some(home)),
+            "elsewhere/logs"
         );
     }
 

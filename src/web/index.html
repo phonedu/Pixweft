@@ -1436,6 +1436,27 @@
           </div>
 
           <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>
+            <p class="settings-section">本机诊断记录</p>
+          </div>
+          <div class="settings-group help-card diag-card" id="diag-card">
+            <div class="settings-row diag-switch-row">
+              <span>记录本机诊断</span>
+              <label class="settings-switch"><input id="diag-enabled" type="checkbox"> 启用</label>
+            </div>
+            <p class="help-note">仅保存在本机，用于排查异常；不记录作品或工程名、文件路径、令牌、密码、设备标识或错误原文，也不会自动上传。关闭后停止新增记录，已有记录保留到手动清除。</p>
+            <div id="diag-status" class="diag-status" aria-live="polite">正在读取…</div>
+            <div id="diag-shell" class="diag-shell">当前环境仅使用本机有界记录（最多 200 条 / 64 KB）。</div>
+            <details id="diag-details" class="diag-details">
+              <summary>最近记录</summary>
+              <ul id="diag-recent" class="diag-list"></ul>
+            </details>
+            <div class="settings-actions diag-actions">
+              <button id="diag-clear" type="button">清除本机诊断记录</button>
+            </div>
+          </div>
+
+          <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/><path d="M8 11h8M8 15h5"/></svg>
             <p class="settings-section">反馈与支持</p>
           </div>

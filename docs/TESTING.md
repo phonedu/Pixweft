@@ -17,13 +17,14 @@
 - `test:ai`：先构建 `pixel-ai`，再由 `scripts/pixel-ai-eval.mjs` 启动真实二进制通过 `POST /mcp` 跑 30 条离线评测（协议、25 个工具、diff/QA、事务原子性、撤销/重做哈希、首连/覆盖/批量确认）；通过率阈值 80%，当前 30/30。`cargo test -p pixel-ai` 另含 8 项真实二进制协议/安全/全流程集成测试。
 - `test:sync`：同步核心、provider 与矩阵测试（三态决策/冲突 key/守卫、v2 多后端状态与旧单后端迁移、条件写冲突、后端切换保留基线与认领、旧 name-key 兼容；内存 provider/fake Gitee HTTP/fake GitHub Contents API/fake WebDAV 条件请求，以及首同步/双设备收敛与冲突/断网重试/删除守卫/切换后端去重矩阵；WebDAV provider 的 MKCOL、ETag 条件写、HEAD/GET、PROPFIND、DELETE 与凭据边界，WebDAV 仅桌面/Android 壳可用、网页/PWA 不可用的平台开关，以及原生传输 adapter 的请求白名单、URL/凭据校验、base64 编解码与 fake WebDAV 端到端）；`npm run check:desktop`/`cargo test -p pixel-desktop` 覆盖 Rust 传输命令的方法/URL/请求头/大小上限校验，以及本地 mock HTTP 的条件 PUT 往返与响应头/base64 映射。
 - `test:themes`：主题规则单元测试（固定/可删除解析、元数据校验与展示、对比度门槛）。
+- `test:diagnostics`：本机诊断单元测试（固定事件目录、200 条环形上限、64 KB/配额丢弃、未知事件与字段/原文丢弃、错误码映射与 HTTP 状态、异常栈只留应用 basename+行列、开关停写/恢复、清除与节流；`scripts/diagnostics.test.mjs`）。
 - `test:theme-repo`：主题仓库客户端单元测试（id/url 白名单、索引解析、版本比较、拉取超时/大小/HTTP 错误、主题校验与对比度、预览 PNG 校验）。
 - `check:commands`：web/wasm/cli 壳层不得绕过命令总线直接调用低层变更 API。
 - `check:rust`：`cargo fmt --all -- --check`、`cargo clippy --workspace --exclude pixel-desktop --all-targets -- -D warnings`、`cargo build -p pixel-cli`、`cargo test --workspace --exclude pixel-desktop`、`cargo check -p pixel-wasm --target wasm32-unknown-unknown`。其中 `pixel-cli` 含单元测试与真实二进制 E2E（`inspect`/`export`/`qa`/`batch`/`schema`/`verify-watermark`、三预设精灵表与 padding/extrude/模板、47 条命令 schema 与单命令过滤、未知命令退出码、单 JSON、源文件只读、覆盖预检与退出码 `0/2/3/4/5/6`）。
 
-`npm run check:desktop`（完整桌面门禁）：在静态检查之外运行 `cargo clippy -p pixel-desktop --all-targets -- -D warnings` 与 `cargo test -p pixel-desktop --lib`；需要 Windows WebView2 或 Linux webkit2gtk/GTK 开发库。
+`npm run check:desktop`（完整桌面门禁）：在静态检查之外运行 `cargo clippy -p pixel-desktop --all-targets -- -D warnings` 与 `cargo test -p pixel-desktop --lib`（含诊断日志行校验、2 MB 轮转最多两份与 `~` 主目录缩写单测）；需要 Windows WebView2 或 Linux webkit2gtk/GTK 开发库。
 
-`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（编辑与导出、选择与工具、首页工程与同步、时间轴动画、图层、交互守卫、工具与设置、主题与背景、画布视图工具、元数据性能与移动端/离线）。当前包含 128 项检查（以脚本输出为准）。
+`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（编辑与导出、选择与工具、首页工程与同步、时间轴动画、图层、交互守卫、工具与设置、主题与背景、画布视图工具、元数据性能与移动端/离线）。当前包含 138 项检查（以脚本输出为准；帮助与反馈场景覆盖桌面/390px 诊断开关、脱敏记录、最近记录、二次确认清除与其它 localStorage 键隔离）。
 
 `npm run check:full` = `check` + `test:e2e`。门禁红即停；未执行的门禁不得写成通过。
 

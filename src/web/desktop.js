@@ -196,6 +196,24 @@ export async function pickFolderFiles() {
   return decodeFolderFrame(raw);
 }
 
+/** Append one validated diagnostic JSON line to the desktop shell's rotated log file. */
+export function appendDiagnosticLog(entry) {
+  if (!isDesktop() || isAndroid()) return Promise.resolve();
+  return invoke('append_diagnostic_log', { line: JSON.stringify(entry) });
+}
+
+/** Remove the desktop shell's diagnostic log files (active + one backup). */
+export function clearDiagnosticLogs() {
+  if (!isDesktop() || isAndroid()) return Promise.resolve();
+  return invoke('clear_diagnostic_log');
+}
+
+/** Describe the shell log location/count without exposing home paths. */
+export async function diagnosticLogInfo() {
+  if (!isDesktop() || isAndroid()) return { supported: false, dir: '', files: 0, bytes: 0 };
+  return invoke('diagnostic_log_info');
+}
+
 /** Open an official https link: system browser in the desktop/Android shell, new tab on the web. */
 export async function openExternalUrl(url) {
   const href = String(url || '');

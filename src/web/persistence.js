@@ -28,6 +28,7 @@ import {
   parseBackupArchive,
 } from './backup.js';
 import { saveBytes } from './desktop.js';
+import { diag, diagError } from './diagnostics.js';
 import {
   activeDoc,
   activateDoc,
@@ -250,7 +251,8 @@ export function saveDraft() {
       savedAt: Date.now(),
     }));
     return true;
-  } catch {
+  } catch (e) {
+    diagError('save.draft_failed', e);
     return false;
   }
 }
@@ -369,31 +371,46 @@ const saveCoordinator = createSaveCoordinator({
       updateDirty();
       updateSaveStatus();
     }
+    if (status.status === 'error' && status.error) {
+      diagError('save.failed', status.error, { bools: { conflict: Boolean(status.error.conflict) } });
+    }
   },
-  onSaved: ({ doc }) => {
+  onSaved: ({ doc, bytes }) => {
     if (doc.id === state.activeDocId) {
       mirrorDoc(doc);
       hideRecovery();
       clearDraft();
     }
+    diag('save.ok', { nums: { bytes: bytes ? bytes.length : 0 } });
     updateDirty();
     updateSaveStatus();
     syncTabState();
   },
-  onConflictCopy: ({ doc, notice }) => {
+  onConflictCopy: ({ doc, notice, bytes }) => {
     if (doc.id === state.activeDocId) {
       mirrorDoc(doc);
       hideRecovery();
       clearDraft();
     }
+    diag('save.conflict_copy', {
+      enums: { error: 'conflict' },
+      nums: { bytes: bytes ? bytes.length : 0 },
+    });
     updateDirty();
     updateSaveStatus();
     syncTabState();
     toast(notice);
     showSaveNotice(notice);
   },
-  logError: (error) => console.error(error),
-  logSnapshotError: (error) => console.warn('snapshot', error),
+  logError: (error) => {
+    console.error(error);
+    const phase = error && error.conflict ? 'copy' : 'write';
+    diagError('save.failed', error, { enums: { phase }, bools: { conflict: Boolean(error && error.conflict) } });
+  },
+  logSnapshotError: (error) => {
+    console.warn('snapshot', error);
+    diagError('save.snapshot_failed', error);
+  },
   snapshotMinMs: SNAPSHOT_MIN_MS,
   trailingMs: SAVE_TRAILING_MS,
   minIntervalMs: SAVE_MIN_INTERVAL_MS,
@@ -1000,6 +1017,7 @@ export async function importRemoteProject({ bytes, key, sha, hash, backendId }) 
   try {
     session = Session.from_bytes(bytes);
   } catch (e) {
+    diagError('import.failed', e, { enums: { source: 'remote' }, nums: { bytes: bytes ? bytes.length : 0 } });
     toast(`云端工程无法打开：${e.message || e}`);
     return null;
   }
@@ -2117,7 +2135,12 @@ async function removeProjectsByIds(ids) {
   cancelScheduledSave();
   await saveCoordinator.flush();
   for (const id of ids) {
-    await store.removeProject(id);
+    try {
+      await store.removeProject(id);
+    } catch (e) {
+      diagError('save.delete_failed', e);
+      throw e;
+    }
     try { await store.removeSnapshots(id); } catch { /* best-effort */ }
     forgetRecentProject(id);
     if (localStorage.getItem(LAST_PROJECT_KEY) === id) {
@@ -2772,10 +2795,12 @@ export async function importFolderFiles(items) {
   try {
     normalized = normalizeFolderItems(items);
   } catch (e) {
+    diagError('import.failed', e, { enums: { source: 'folder' } });
     toast(`无法导入文件夹：${e.message || e}`);
     return;
   }
   if (!normalized.length) {
+    diag('import.failed', { enums: { source: 'folder', error: 'invalid' } });
     toast('文件夹里没有可导入的 .pxproj 工程');
     return;
   }
@@ -2797,8 +2822,10 @@ export async function exportProject() {
   const name = android ? `${currentName()}.pxproj.zip` : `${currentName()}.pxproj`;
   try {
     if (!(await download(state.session.to_bytes(), name, 'application/octet-stream'))) return;
+    diag('export.done', { enums: { format: 'pxproj' } });
     toast(android ? '已导出工程（.pxproj.zip）' : '已导出 .pxproj');
   } catch (e) {
+    diagError('export.failed', e, { enums: { format: 'pxproj' } });
     toast(`导出失败：${e.message || e}`);
   }
 }
@@ -3080,6 +3107,7 @@ export async function runExport() {
     ? $('#export-preset').value
     : 'deliver';
   const exportedAt = Date.now();
+  const diagFormat = packageIt ? 'package' : (['png', 'gif', 'apng', 'sheet'].includes(format) ? format : 'other');
   const indices = format === 'png' ? [ui.frame] : exportIndices();
   if (format !== 'png' && !indices.length) {
     toast('没有可导出的帧');
@@ -3309,12 +3337,18 @@ export async function runExport() {
       try {
         jsonSaved = await download(outputs[1].bytes, outputs[1].name, 'application/json');
       } catch (e) {
+        diagError('export.failed', e, { enums: { format: 'sheet' } });
         jsonError = e;
       }
       if (jsonSaved) toast('已导出精灵表 PNG + JSON');
       else if (jsonError) toast(`PNG 已导出，JSON 保存失败：${jsonError.message || jsonError}`);
       else toast('已导出精灵表 PNG；未保存 JSON');
     }
+    diag('export.done', {
+      enums: { format: diagFormat },
+      nums: { frames: indices.length },
+      bools: { package: packageIt, watermark: overlaySet, metadata: metadataSet, trace: traceSet },
+    });
     if (traceOn) {
       appendTraceEntry({
         id: exportTraceId,
@@ -3327,6 +3361,7 @@ export async function runExport() {
     }
     closeExportDialog();
   } catch (e) {
+    diagError('export.failed', e, { enums: { format: diagFormat } });
     toast(`导出失败：${e.message || e}`);
   } finally {
     if (overlaySet) state.session.clear_export_watermark();
@@ -3346,6 +3381,7 @@ export async function backupAllProjects() {
   try {
     projects = await store.listProjects();
   } catch (e) {
+    diagError('storage.failed', e, { enums: { op: 'list' } });
     toast(`读取本地工程失败：${e.message || e}`);
     return;
   }
@@ -3384,9 +3420,12 @@ export async function backupAllProjects() {
   });
   const stamp = new Date().toISOString().slice(0, 10);
   try {
-    if (!(await download(storeZip(entries), `pixweft-backup-${stamp}.zip`, 'application/zip'))) return;
+    const zip = storeZip(entries);
+    if (!(await download(zip, `pixweft-backup-${stamp}.zip`, 'application/zip'))) return;
+    diag('backup.done', { nums: { count: manifest.length, bytes: zip.length || zip.byteLength || 0 } });
     toast(`已备份 ${manifest.length} 个工程`);
   } catch (e) {
+    diagError('backup.failed', e, { nums: { count: manifest.length } });
     toast(`备份失败：${e.message || e}`);
   }
 }
@@ -3395,11 +3434,13 @@ export async function backupAllProjects() {
 export async function importPngAsLayer(file) {
   if (!file || !state.session) return;
   if (file.size > 8 * 1024 * 1024) {
+    diag('import.failed', { enums: { source: 'layer', error: 'too-large' }, nums: { bytes: file.size } });
     toast('PNG 过大（超过 8 MiB）');
     return;
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (!isPngBytes(bytes)) {
+    diag('import.failed', { enums: { source: 'layer', error: 'invalid' }, nums: { bytes: bytes.length } });
     toast('不是有效的 PNG');
     return;
   }
@@ -3408,8 +3449,10 @@ export async function importPngAsLayer(file) {
     const layerId = state.session.import_png_as_layer(layerIndex(), ui.frame, bytes, name);
     ui.layerId = layerId;
     afterEdit(true);
+    diag('import.done', { enums: { source: 'layer' }, nums: { bytes: bytes.length, count: 1 } });
     toast(`已导入 PNG 图层：${name}`);
   } catch (e) {
+    diagError('import.failed', e, { enums: { source: 'layer' }, nums: { bytes: bytes.length } });
     toast(`导入图层失败：${e.message || e}`);
   }
 }
