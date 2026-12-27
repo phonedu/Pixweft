@@ -214,6 +214,12 @@ export async function diagnosticLogInfo() {
   return invoke('diagnostic_log_info');
 }
 
+/** Read the two fixed desktop diagnostics log files for a user-initiated export. */
+export async function readDiagnosticLogs() {
+  if (!isDesktop() || isAndroid()) return [];
+  return invoke('read_diagnostic_logs');
+}
+
 /** Open an official https link: system browser in the desktop/Android shell, new tab on the web. */
 export async function openExternalUrl(url) {
   const href = String(url || '');

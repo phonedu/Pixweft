@@ -1447,11 +1447,22 @@
             <p class="help-note">仅保存在本机，用于排查异常；不记录作品或工程名、文件路径、令牌、密码、设备标识或错误原文，也不会自动上传。关闭后停止新增记录，已有记录保留到手动清除。</p>
             <div id="diag-status" class="diag-status" aria-live="polite">正在读取…</div>
             <div id="diag-shell" class="diag-shell">当前环境仅使用本机有界记录（最多 200 条 / 64 KB）。</div>
+            <div class="diag-options" role="group" aria-label="诊断信息附带内容">
+              <label class="settings-switch"><input id="diag-include-entries" type="checkbox" checked> 附带最近诊断记录</label>
+              <label class="settings-switch"><input id="diag-include-logs" type="checkbox"> 附带桌面壳日志</label>
+            </div>
+            <p class="help-note">预览可直接修改后再复制或导出；导出包仅在本机生成，不会自动上传，也不会把内容写入网址。分享前请自行检查是否含有不愿公开的信息。</p>
+            <details id="diag-preview-details" class="diag-details">
+              <summary>诊断信息预览（Markdown，可编辑）</summary>
+              <textarea id="diag-preview" class="diag-preview" rows="12" spellcheck="false" aria-label="诊断信息 Markdown 预览" placeholder="正在生成诊断信息预览…"></textarea>
+            </details>
             <details id="diag-details" class="diag-details">
               <summary>最近记录</summary>
               <ul id="diag-recent" class="diag-list"></ul>
             </details>
             <div class="settings-actions diag-actions">
+              <button id="diag-copy" type="button">复制 Markdown</button>
+              <button id="diag-export" type="button">导出诊断包 ZIP</button>
               <button id="diag-clear" type="button">清除本机诊断记录</button>
             </div>
           </div>
@@ -1477,11 +1488,13 @@
           
           <div class="settings-group">
             <div class="settings-row"><span>版本</span><span id="settings-build" class="settings-value">—</span></div>
+            <div class="settings-row"><span>运行日志</span><button id="about-diagnostics-link" class="settings-value help-link link-button" type="button">显示</button></div>
             <div class="settings-row"><span>官网</span><a class="settings-value help-link" data-external href="https://phonedu.github.io/Pixweft/" target="_blank" rel="noopener noreferrer">phonedu.github.io/Pixweft</a></div>
             <div class="settings-row"><span>源码与更新</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="settings-row"><span>版权</span><span class="settings-value">Copyright © 2026 phonedu</span></div>
             <div class="settings-row"><span>许可</span><span class="settings-value">Mozilla Public License 2.0</span></div>
           </div>
+          <p class="help-note about-note">反馈问题时可在「帮助与反馈 → 本机诊断记录」预览、复制或导出脱敏诊断信息；不会自动上传，发送前请检查内容。</p>
         </section>
       </div>
     </div>

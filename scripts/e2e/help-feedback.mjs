@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import * as harness from "./harness.mjs";
+import { readStoredZip } from "../../src/web/zip.js";
 
 const { assert, runStep } = harness;
 
@@ -45,6 +47,7 @@ export async function run(ctx) {
   const desktop = await browser.newContext({
     viewport: { width: 1280, height: 800 },
     serviceWorkers: "block",
+    acceptDownloads: true,
   });
   const dp = await desktop.newPage();
   dp.on("pageerror", (error) => pageErrors.push(String(error)));
@@ -286,27 +289,154 @@ export async function run(ctx) {
       assert(cleared.keep === "keep-me", "clear removed another localStorage key");
     });
 
+    await runStep("desktop diagnostics preview edits markdown, copies it and exports a sanitized zip", async () => {
+      await openHelpPage(dp, base);
+      const seeded = await dp.evaluate(() => {
+        const api = window.__pt.diagnostics;
+        const before = api.snapshot();
+        api.record('save.failed', {
+          enums: { error: 'quota', phase: 'write' },
+          nums: { bytes: 77 },
+          bools: { conflict: true },
+        });
+        api.recordError('command.failed', { name: 'Error', message: 'PRIVATE-PROJECT /secret/path token=abc' });
+        const after = api.snapshot();
+        return { before: before.count, after: after.count };
+      });
+      assert(seeded.after === seeded.before + 2, `preview seed records missing: ${JSON.stringify(seeded)}`);
+      await dp.waitForFunction(() => {
+        const area = document.querySelector('#diag-preview');
+        return area && area.value.includes('# Pixweft 诊断报告') && area.value.includes('save.failed');
+      });
+      const options = await dp.evaluate(() => ({
+        entries: document.querySelector('#diag-include-entries')?.checked,
+        logsDisabled: document.querySelector('#diag-include-logs')?.disabled,
+        logsChecked: document.querySelector('#diag-include-logs')?.checked,
+      }));
+      assert(options.entries === true && options.logsDisabled === true && options.logsChecked === false,
+        `web diagnostics options wrong: ${JSON.stringify(options)}`);
+
+      await dp.evaluate(() => {
+        window.__copiedDiag = [];
+        try {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { writeText: async (text) => { window.__copiedDiag.push(text); } },
+          });
+        } catch {}
+        document.querySelector('#diag-preview-details').open = true;
+        const area = document.querySelector('#diag-preview');
+        area.value += '\n用户补充：复现步骤见上。\n';
+        area.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('#diag-copy').click();
+      });
+      await dp.waitForFunction(() => window.__copiedDiag && window.__copiedDiag.length > 0);
+      const copied = await dp.evaluate(() => ({
+        text: window.__copiedDiag[0] || '',
+        stillEdited: (document.querySelector('#diag-preview')?.value || '').includes('用户补充'),
+      }));
+      assert(copied.text.includes('# Pixweft 诊断报告') && copied.text.includes('用户补充：复现步骤见上。'),
+        "copied markdown did not use the edited preview");
+      assert(copied.text.includes('save.failed') && copied.text.includes('command.failed'),
+        "copied markdown missing expected sanitized events");
+      assert(!copied.text.includes('PRIVATE-PROJECT') && !copied.text.includes('/secret/path')
+        && !copied.text.includes('token=abc'), "copied markdown leaked raw error text");
+      assert(copied.stillEdited, "copying must not overwrite the edited preview");
+
+      const downloadPromise = dp.waitForEvent("download");
+      await dp.evaluate(() => document.querySelector('#diag-export').click());
+      const download = await downloadPromise;
+      assert(/^pixweft-diagnostics-\d{8}-\d{6}\.zip$/.test(download.suggestedFilename()),
+        `bundle filename wrong: ${download.suggestedFilename()}`);
+      const zipBytes = new Uint8Array(readFileSync(await download.path()));
+      const decoder = new TextDecoder();
+      const files = new Map(readStoredZip(zipBytes).map((file) => [file.name, decoder.decode(file.bytes)]));
+      assert([...files.keys()].join(",") === "report.md,diagnostics-recent.json,manifest.json",
+        `diagnostics zip entries wrong: ${JSON.stringify([...files.keys()])}`);
+      assert(files.get("report.md").includes('用户补充：复现步骤见上。'), "bundle report lost user edits");
+      assert(files.get("report.md").includes('版本构建：20261227.05') || files.get("report.md").includes('版本构建：'),
+        "bundle report missing build info");
+      assert(files.get("report.md").includes('save.failed') && files.get("report.md").includes('error=quota'),
+        "bundle report missing sanitized diagnostic event");
+      const recent = JSON.parse(files.get("diagnostics-recent.json"));
+      assert(recent.count === seeded.after
+        && recent.entries.some((entry) => entry.code === 'save.failed')
+        && recent.entries.some((entry) => entry.code === 'command.failed')
+        && recent.entries.every((entry) => !('message' in entry)),
+        `bundle recent json wrong: ${JSON.stringify(recent).slice(0, 240)}`);
+      assert(!files.get("diagnostics-recent.json").includes('PRIVATE-PROJECT')
+        && !files.get("diagnostics-recent.json").includes('/secret/path')
+        && !files.get("diagnostics-recent.json").includes('token=abc'),
+        "bundle recent json leaked raw error text");
+      const manifest = JSON.parse(files.get("manifest.json"));
+      assert(manifest.app === "Pixweft" && manifest.build === "20261227.05"
+        && manifest.includeEntries === true && manifest.includeShellLogs === false
+        && manifest.files.map((file) => file.name).join(",") === "report.md,diagnostics-recent.json",
+        `bundle manifest wrong: ${JSON.stringify(manifest)}`);
+
+      await dp.evaluate(() => document.querySelector('#diag-include-entries').click());
+      await dp.waitForFunction(() => (document.querySelector('#diag-preview')?.value || '').includes('未附带最近诊断记录'));
+      const secondDownload = dp.waitForEvent("download");
+      await dp.evaluate(() => document.querySelector('#diag-export').click());
+      const second = await secondDownload;
+      const secondFiles = new Map(readStoredZip(new Uint8Array(readFileSync(await second.path())))
+        .map((file) => [file.name, decoder.decode(file.bytes)]));
+      assert([...secondFiles.keys()].join(",") === "report.md,manifest.json",
+        `bundle without entries included extra files: ${JSON.stringify([...secondFiles.keys()])}`);
+      assert(secondFiles.get("report.md").includes('未附带最近诊断记录'), "report without entries not marked");
+      const secondManifest = JSON.parse(secondFiles.get("manifest.json"));
+      assert(secondManifest.includeEntries === false && secondManifest.entryCount === 0,
+        `manifest without entries wrong: ${JSON.stringify(secondManifest)}`);
+      await dp.evaluate(() => document.querySelector('#diag-include-entries').click());
+      await dp.waitForFunction(() => (document.querySelector('#diag-preview')?.value || '').includes('save.failed'));
+
+      const about = await dp.evaluate(() => {
+        window.__openSettings("about");
+        document.querySelector('#about-diagnostics-link').click();
+        return document.querySelector('#about-diagnostics-link')?.textContent?.trim();
+      });
+      assert(about === "显示", `about diagnostics link label wrong: ${about}`);
+      await dp.waitForFunction(() => document.querySelector('.settings-panel.on')?.dataset?.settingsPanel === "help"
+        && document.querySelector('#diag-preview-details')?.open === true);
+      const jumped = await dp.evaluate(() => ({
+        panel: document.querySelector('.settings-panel.on')?.dataset?.settingsPanel,
+        open: document.querySelector('#diag-preview-details')?.open,
+        hasPreview: (document.querySelector('#diag-preview')?.value || '').includes('# Pixweft 诊断报告'),
+      }));
+      assert(jumped.panel === "help" && jumped.open === true && jumped.hasPreview,
+        `about run-log entry did not reveal diagnostics preview: ${JSON.stringify(jumped)}`);
+    });
+
     await runStep("narrow help diagnostics fits 390px, records online/offline and clears with confirmation", async () => {
       await mp.evaluate(() => {
         localStorage.setItem('pixeltool:e2e-keep', 'keep-me');
         window.dispatchEvent(new Event('offline'));
         window.dispatchEvent(new Event('online'));
         document.querySelector('#diag-details').open = true;
+        document.querySelector('#diag-preview-details').open = true;
       });
-      await mp.waitForFunction(() => document.querySelectorAll('#diag-recent .diag-item').length >= 2);
+      await mp.waitForFunction(() => document.querySelectorAll('#diag-recent .diag-item').length >= 2
+        && (document.querySelector('#diag-preview')?.value || '').includes('# Pixweft 诊断报告'));
       const narrow = await mp.evaluate(() => {
         const content = document.querySelector(".settings-content");
         const panel = document.querySelector(".settings-panel.on");
         const toggle = document.querySelector('#diag-enabled');
         const clear = document.querySelector('#diag-clear');
+        const copy = document.querySelector('#diag-copy');
+        const exportButton = document.querySelector('#diag-export');
+        const preview = document.querySelector('#diag-preview');
         const list = document.querySelector('#diag-recent');
         const raw = localStorage.getItem('pixeltool:diagnostics') || '';
         return {
           overflow: content.scrollWidth - content.clientWidth,
           panelOverflow: panel.scrollWidth - panel.clientWidth,
           listOverflow: list.scrollWidth - list.clientWidth,
+          previewOverflow: preview.scrollWidth - preview.clientWidth,
           toggleBox: toggle.getBoundingClientRect().toJSON(),
           clearBox: clear.getBoundingClientRect().toJSON(),
+          copyBox: copy.getBoundingClientRect().toJSON(),
+          exportBox: exportButton.getBoundingClientRect().toJSON(),
+          previewBox: preview.getBoundingClientRect().toJSON(),
           contentBox: content.getBoundingClientRect().toJSON(),
           status: document.querySelector('#diag-status')?.textContent || '',
           raw,
@@ -319,6 +449,11 @@ export async function run(ctx) {
         `narrow diagnostics toggle clipped: ${JSON.stringify(narrow.toggleBox)}`);
       assert(narrow.clearBox.height >= 44 && narrow.clearBox.right <= narrow.contentBox.right + 1,
         `narrow diagnostics clear button clipped/tiny: ${JSON.stringify(narrow.clearBox)}`);
+      assert(narrow.previewOverflow <= 1 && narrow.previewBox.width > 0 && narrow.previewBox.right <= narrow.contentBox.right + 1,
+        `narrow diagnostics preview clipped: ${JSON.stringify(narrow.previewBox)}`);
+      assert(narrow.copyBox.height >= 44 && narrow.exportBox.height >= 44
+        && narrow.copyBox.right <= narrow.contentBox.right + 1 && narrow.exportBox.right <= narrow.contentBox.right + 1,
+        `narrow diagnostics export buttons clipped/tiny: ${JSON.stringify({ copy: narrow.copyBox, export: narrow.exportBox })}`);
       assert(narrow.raw.includes('"code":"app.offline"') && narrow.raw.includes('"code":"app.online"'),
         "online/offline events were not recorded");
       assert(narrow.status.includes("记录中") && narrow.status.includes("已保存"), `narrow status wrong: ${narrow.status}`);

@@ -54,8 +54,8 @@ IO/存储层（pixel-io + Web storage/sync）
 | `persistence.js` / `export-policy.js` / `delivery.js` / `storage.js` / `docs.js` / `zip.js` | 自动保存/导入导出/快照恢复/草稿的 IndexedDB 与 DOM 适配；无 DOM 导出策略（文件名/帧范围/精灵表尺寸与预设/模板校验/追踪校验/四预设）；无 DOM 交付档案（包名、README/LICENSE、manifest 清单）；IndexedDB；多标签文档；ZIP |
 | `save-coordinator.js` | 无依赖保存协议：串行写入队列、300ms/1s 自动保存节流、revision 代际守卫、10s 快照节流、冲突副本、同步入队与可观察状态迁移；store/clock/serializer/identity/sync/UI 钩子全部注入 |
 | `author.js` | 作者档案、可见署名、导出元数据与追踪 ID/台账；交付档案复用同一作者字段（不含签名图） |
-| `diagnostics.js` | 本地诊断环形缓冲与固定事件白名单：最多 200 条 / 64 KB、按事件节流、开关与清除、独立 localStorage 键；异常只映射固定错误码与同源应用 `file:line:col`，不保存消息/工程名/路径/凭据；可注入 storage/clock/壳写入与清除钩子 |
-| `desktop.js` | Tauri 壳桥接：拦截文件选择、原生打开/保存命令、Android base64 JSON 保存回退、窗口标题同步、桌面诊断日志写入/清除/信息查询；浏览器保持下载 fallback |
+| `diagnostics.js` | 本地诊断环形缓冲与固定事件白名单：最多 200 条 / 64 KB、按事件节流、开关与清除、独立 localStorage 键；异常只映射固定错误码与同源应用 `file:line:col`，不保存消息/工程名/路径/凭据；提供 Markdown 报告与诊断包 ZIP 纯函数（再次白名单清洗条目与壳日志、固定文件名、manifest 清单），不联网、不上传；可注入 storage/clock/壳写入与清除钩子 |
+| `desktop.js` | Tauri 壳桥接：拦截文件选择、原生打开/保存命令、Android base64 JSON 保存回退、窗口标题同步、桌面诊断日志写入/清除/信息查询/固定日志读取；浏览器保持下载 fallback |
 | `commands.js` | 壳层命令注册表、快捷键绑定、命令面板 |
 | `modal.js` | 对话框焦点/Esc 管理 |
 | `sw.js` | Service Worker（仅浏览器/PWA）：预缓存壳资产、network-first、版本清理；桌面/Android 不注册 |

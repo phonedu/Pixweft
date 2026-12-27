@@ -30,7 +30,7 @@
 - **选择文件夹批量导入**：在「设置 → 导入与存储 → 导入…」选择「选择文件夹」，递归导入所选文件夹内的 `.pxproj`（桌面原生目录、Android SAF 目录树、Web 文件夹选择）；最多 512 个/单文件 ≤288 MiB/总量 ≤512 MiB，跳过 `._*`/`__MACOSX`/符号链接；只复制不修改来源，删除或移动来源文件夹后软件内工程仍可打开。
 
 
-localStorage（每个壳/origin 各自一份）：`pixeltool:last`、`pixeltool:theme`、`pixeltool:themeCache`、`pixeltool:themeHcDeleted`、`pixeltool:sync:v2:state`（每后端基线与上次结果，不含令牌）、`pixeltool:sync:v2:secrets`（本机后端凭据）、`pixeltool:sync:device`、`pixeltool:trace-ledger`、`pixeltool:diagnostics` / `pixeltool:diagnostics:enabled`（本机诊断记录与开关，独立于工程库与同步数据，不上传）、`lossAck:import-png` 等偏好与同步状态；旧版 `pixeltool:sync:cred`/`pixeltool:sync:state` 首次读取时迁移一次。桌面壳诊断日志另存于应用日志目录 `diagnostics.log`（轮转 `diagnostics.log.1`，2 MB × 2），Android/网页仅用 localStorage 有界记录。浏览器清除站点数据，或桌面/Android 清除应用数据/卸载，会删除该壳的本机工程、快照、主题与同步凭据；先导出。卸载桌面/Android 不会删除之前保存到系统文件夹的 `.pxproj`。
+localStorage（每个壳/origin 各自一份）：`pixeltool:last`、`pixeltool:theme`、`pixeltool:themeCache`、`pixeltool:themeHcDeleted`、`pixeltool:sync:v2:state`（每后端基线与上次结果，不含令牌）、`pixeltool:sync:v2:secrets`（本机后端凭据）、`pixeltool:sync:device`、`pixeltool:trace-ledger`、`pixeltool:diagnostics` / `pixeltool:diagnostics:enabled`（本机诊断记录与开关，独立于工程库与同步数据，不上传）、`lossAck:import-png` 等偏好与同步状态；旧版 `pixeltool:sync:cred`/`pixeltool:sync:state` 首次读取时迁移一次。桌面壳诊断日志另存于应用日志目录 `diagnostics.log`（轮转 `diagnostics.log.1`，2 MB × 2），Android/网页仅用 localStorage 有界记录。诊断预览、复制与诊断包导出不新增存储键或网络请求：报告由当前内存快照与固定环境字段即时生成；导出时可选附带再次清洗的最近记录与桌面壳两个固定日志文件，ZIP 只交给系统保存对话框/浏览器下载，不进入工程库、备份或同步目录。浏览器清除站点数据，或桌面/Android 清除应用数据/卸载，会删除该壳的本机工程、快照、主题与同步凭据；先导出。卸载桌面/Android 不会删除之前保存到系统文件夹的 `.pxproj`。
 
 ## 跨设备
 

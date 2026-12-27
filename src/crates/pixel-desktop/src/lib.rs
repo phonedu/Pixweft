@@ -68,6 +68,15 @@ struct DiagnosticLogInfo {
     bytes: u64,
 }
 
+/// One validated, bounded diagnostics log file returned for an explicit export.
+#[derive(serde::Serialize)]
+struct DiagnosticLogFile {
+    name: String,
+    bytes: u64,
+    lines: u32,
+    content: String,
+}
+
 fn valid_diag_code(code: &str) -> bool {
     let bytes = code.as_bytes();
     !bytes.is_empty()
@@ -217,6 +226,71 @@ fn diag_log_stats(dir: &Path) -> (u32, u64) {
     (files, bytes)
 }
 
+/// Read the two fixed diagnostics log files, keeping only lines that still pass
+/// the whitelist check. Unreadable, oversized or empty files are skipped.
+fn read_diag_files(dir: &Path) -> Vec<DiagnosticLogFile> {
+    let mut out = Vec::new();
+    for name in [DIAG_LOG_FILE, DIAG_LOG_BACKUP] {
+        let path = dir.join(name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        // Reject symlinks as well as directories/devices: only regular files
+        // created at the two fixed names in the app log directory are read.
+        if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_DIAG_LOG_BYTES {
+            continue;
+        }
+        let Ok(file) = fs::File::open(&path) else {
+            continue;
+        };
+        let mut raw = Vec::new();
+        if file
+            .take(MAX_DIAG_LOG_BYTES + 1)
+            .read_to_end(&mut raw)
+            .is_err()
+            || raw.len() as u64 > MAX_DIAG_LOG_BYTES
+        {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(raw) else {
+            continue;
+        };
+        let mut clean_lines = Vec::new();
+        for line in text.lines() {
+            if let Ok(clean) = validate_diagnostic_line(line) {
+                clean_lines.push(clean);
+            }
+        }
+        if clean_lines.is_empty() {
+            continue;
+        }
+        let content = format!("{}\n", clean_lines.join("\n"));
+        out.push(DiagnosticLogFile {
+            name: name.to_string(),
+            bytes: content.len() as u64,
+            lines: clean_lines.len() as u32,
+            content,
+        });
+    }
+    out
+}
+
+#[cfg(target_os = "android")]
+fn shell_log_files(_window: &WebviewWindow) -> Result<Vec<DiagnosticLogFile>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(target_os = "android"))]
+fn shell_log_files(window: &WebviewWindow) -> Result<Vec<DiagnosticLogFile>, String> {
+    use tauri::Manager;
+    let dir = window
+        .app_handle()
+        .path()
+        .app_log_dir()
+        .map_err(|_| "无法定位日志目录".to_string())?;
+    Ok(read_diag_files(&dir))
+}
+
 fn tilde_home_path(dir: &Path, home: Option<&Path>) -> String {
     let normalise = |path: &Path| {
         path.to_string_lossy()
@@ -318,6 +392,13 @@ fn clear_diagnostic_log(window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 fn diagnostic_log_info(window: WebviewWindow) -> Result<DiagnosticLogInfo, String> {
     shell_log_info(&window)
+}
+
+/// Return the bounded desktop diagnostics log files after re-validating every
+/// line. Only the two fixed filenames in the app log directory are ever read.
+#[tauri::command]
+fn read_diagnostic_logs(window: WebviewWindow) -> Result<Vec<DiagnosticLogFile>, String> {
+    shell_log_files(&window)
 }
 
 /// Serializable outcome of a save-dialog write.
@@ -1042,7 +1123,8 @@ pub fn run() {
             open_external_url,
             append_diagnostic_log,
             clear_diagnostic_log,
-            diagnostic_log_info
+            diagnostic_log_info,
+            read_diagnostic_logs
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
@@ -1317,6 +1399,33 @@ mod tests {
         assert!(bytes > 0);
         clear_diag_files(&dir).unwrap();
         assert_eq!(diag_log_stats(&dir), (0, 0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diagnostic_log_reader_returns_only_validated_lines_from_fixed_files() {
+        let dir =
+            std::env::temp_dir().join(format!("pixweft-diag-read-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let good = r#"{"v":1,"at":10,"level":"info","code":"app.start"}"#;
+        let bad = r#"{"v":1,"at":11,"level":"info","code":"app.online","message":"raw"}"#;
+        fs::write(
+            dir.join(DIAG_LOG_FILE),
+            format!("{good}\n{bad}\nnot-json\n"),
+        )
+        .unwrap();
+        fs::write(dir.join(DIAG_LOG_BACKUP), format!("{good}\n")).unwrap();
+        fs::write(dir.join("other.log"), good).unwrap();
+        let files = read_diag_files(&dir);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].name, DIAG_LOG_FILE);
+        assert_eq!(files[0].lines, 1);
+        assert!(files[0].content.contains("app.start"));
+        assert!(!files[0].content.contains("app.online"));
+        assert!(!files[0].content.contains("not-json"));
+        assert_eq!(files[1].name, DIAG_LOG_BACKUP);
+        assert_eq!(files[1].lines, 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

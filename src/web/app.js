@@ -6,7 +6,7 @@
 
 import init from './pkg/pixel_wasm.js';
 import { initModalFocus } from './modal.js';
-import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl, appendDiagnosticLog, clearDiagnosticLogs, diagnosticLogInfo } from './desktop.js';
+import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl, appendDiagnosticLog, clearDiagnosticLogs, diagnosticLogInfo, readDiagnosticLogs } from './desktop.js';
 import {
   initDiagnostics,
   diag,
@@ -17,6 +17,8 @@ import {
   getDiagnosticsSnapshot,
   getDiagnosticShellInfo,
   formatDiagnosticEntry,
+  buildDiagnosticReport,
+  buildDiagnosticBundle,
   DIAG_CHANGE_EVENT,
 } from './diagnostics.js';
 import { readFolderEntries } from './folder-import.js';
@@ -2670,6 +2672,9 @@ function saveAuthorForm() {
 let diagUiWired = false;
 let diagClearArmed = false;
 let diagClearTimer = 0;
+let diagPreviewDirty = false;
+let diagPreviewSeq = 0;
+let diagBusy = false;
 
 function diagClock(at) {
   const date = new Date(Number(at) || 0);
@@ -2688,13 +2693,157 @@ function resetDiagClearButton() {
   button.textContent = '清除本机诊断记录';
 }
 
+function syncDiagLogOption(info) {
+  const box = $('#diag-include-logs');
+  if (!box) return;
+  const available = Boolean(info && info.supported && Number(info.files) > 0);
+  if (!available) {
+    box.checked = false;
+    box.disabled = true;
+    const label = box.closest('label');
+    if (label) label.title = '当前环境没有可导出的桌面壳轮转日志';
+  } else {
+    box.disabled = false;
+    const label = box.closest('label');
+    if (label) label.title = '';
+  }
+}
+
 function renderDiagnosticShellInfo(info) {
+  syncDiagLogOption(info);
   const el = $('#diag-shell');
   if (!el) return;
   if (info && info.supported && info.dir) {
     el.textContent = `桌面壳日志：${info.dir}（${Number(info.files) || 0} 个文件，${formatSize(Number(info.bytes) || 0)}；单个文件满 2 MB 自动轮转，最多保留 2 份）`;
   } else {
     el.textContent = '当前环境仅使用本机有界记录（最多 200 条 / 64 KB）；桌面版另写桌面壳轮转日志（单文件 2 MB，最多 2 份）。';
+  }
+}
+
+async function refreshDiagnosticPreview({ force = false } = {}) {
+  const area = $('#diag-preview');
+  if (!area) return '';
+  if (!force && diagPreviewDirty) return area.value;
+  const seq = ++diagPreviewSeq;
+  let info = null;
+  try {
+    info = await Promise.resolve(getDiagnosticShellInfo());
+  } catch { info = null; }
+  if (seq !== diagPreviewSeq) return area.value;
+  renderDiagnosticShellInfo(info);
+  if (diagPreviewDirty && !force) return area.value;
+  const includeEntries = $('#diag-include-entries')?.checked !== false;
+  const report = buildDiagnosticReport({
+    snapshot: getDiagnosticsSnapshot(),
+    shellInfo: info,
+    build: BUILD,
+    generatedAt: Date.now(),
+    includeEntries,
+  });
+  area.value = report;
+  diagPreviewDirty = false;
+  return report;
+}
+
+function bundleStamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+async function copyDiagnosticMarkdown() {
+  const button = $('#diag-copy');
+  if (!button || diagBusy) return;
+  diagBusy = true;
+  button.disabled = true;
+  try {
+    const area = $('#diag-preview');
+    if (!area?.value) await refreshDiagnosticPreview({ force: true });
+    const text = $('#diag-preview')?.value || '';
+    if (!text) {
+      toast('暂无可复制的诊断信息');
+      return;
+    }
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch { copied = false; }
+    if (!copied) {
+      try {
+        const target = $('#diag-preview');
+        if (target) {
+          target.focus();
+          target.select();
+          target.setSelectionRange(0, target.value.length);
+          copied = Boolean(document.execCommand('copy'));
+        }
+      } catch { copied = false; }
+    }
+    if (copied) {
+      toast('已复制诊断 Markdown，可粘贴到问题反馈中');
+    } else {
+      const details = $('#diag-preview-details');
+      if (details) details.open = true;
+      const target = $('#diag-preview');
+      target?.focus();
+      target?.select();
+      toast('自动复制失败，请手动选中预览文本复制');
+    }
+  } finally {
+    diagBusy = false;
+    button.disabled = false;
+  }
+}
+
+async function exportDiagnosticPackage() {
+  const button = $('#diag-export');
+  if (!button || diagBusy) return;
+  diagBusy = true;
+  button.disabled = true;
+  try {
+    const area = $('#diag-preview');
+    if (!area) return;
+    if (!area.value.trim()) await refreshDiagnosticPreview({ force: true });
+    const reportText = $('#diag-preview')?.value || '';
+    if (!reportText.trim()) {
+      toast('暂无可导出的诊断信息');
+      return;
+    }
+    const includeEntries = $('#diag-include-entries')?.checked !== false;
+    const logBox = $('#diag-include-logs');
+    let shellLogs = [];
+    if (logBox && logBox.checked && !logBox.disabled) {
+      try {
+        const raw = await readDiagnosticLogs();
+        shellLogs = Array.isArray(raw) ? raw : [];
+      } catch (error) {
+        diagError('shell.failed', error, { enums: { op: 'log' } });
+        shellLogs = [];
+      }
+      if (!shellLogs.length) toast('未读取到桌面壳日志，将仅导出页面诊断信息');
+    }
+    const bytes = buildDiagnosticBundle({
+      reportText,
+      entries: getDiagnosticsSnapshot().entries,
+      includeEntries,
+      shellLogs,
+      generatedAt: Date.now(),
+      build: BUILD,
+    });
+    const saved = await saveBytes(bytes, `pixweft-diagnostics-${bundleStamp()}.zip`, 'application/zip');
+    if (!saved) {
+      toast('已取消导出诊断包');
+      return;
+    }
+    toast('已导出诊断包（请检查后再发送，不会自动上传）');
+  } catch (error) {
+    diagError('export.failed', error, { enums: { format: 'other' } });
+    toast('导出诊断包失败，请重试');
+  } finally {
+    diagBusy = false;
+    button.disabled = false;
   }
 }
 
@@ -2733,12 +2882,7 @@ function renderDiagnosticsUi() {
       }
     }
   }
-  const info = getDiagnosticShellInfo();
-  if (info && typeof info.then === 'function') {
-    info.then(renderDiagnosticShellInfo).catch(() => renderDiagnosticShellInfo(null));
-  } else {
-    renderDiagnosticShellInfo(info);
-  }
+  void refreshDiagnosticPreview();
 }
 
 function initDiagnosticsUi() {
@@ -2751,6 +2895,21 @@ function initDiagnosticsUi() {
     renderDiagnosticsUi();
     toast(toggle.checked ? '已开启本机诊断记录' : '已暂停本机诊断记录');
   });
+  const includeEntries = $('#diag-include-entries');
+  if (includeEntries) {
+    includeEntries.addEventListener('change', () => {
+      diagPreviewDirty = false;
+      void refreshDiagnosticPreview({ force: true });
+    });
+  }
+  const preview = $('#diag-preview');
+  if (preview) {
+    preview.addEventListener('input', () => { diagPreviewDirty = true; });
+  }
+  const copy = $('#diag-copy');
+  if (copy) copy.addEventListener('click', () => { void copyDiagnosticMarkdown(); });
+  const exportPackage = $('#diag-export');
+  if (exportPackage) exportPackage.addEventListener('click', () => { void exportDiagnosticPackage(); });
   const clear = $('#diag-clear');
   if (clear) {
     clear.addEventListener('click', () => {
@@ -2764,8 +2923,25 @@ function initDiagnosticsUi() {
       }
       resetDiagClearButton();
       clearDiagnostics();
+      diagPreviewDirty = false;
       renderDiagnosticsUi();
       toast('已清除本机诊断记录');
+    });
+  }
+  const aboutLink = $('#about-diagnostics-link');
+  if (aboutLink) {
+    aboutLink.addEventListener('click', () => {
+      openSettings('help', { detail: true });
+      const reveal = () => {
+        const details = $('#diag-preview-details');
+        if (details) details.open = true;
+        const card = $('#diag-card');
+        if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'start' });
+        diagPreviewDirty = false;
+        void refreshDiagnosticPreview({ force: true });
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reveal);
+      else reveal();
     });
   }
   window.addEventListener(DIAG_CHANGE_EVENT, renderDiagnosticsUi);

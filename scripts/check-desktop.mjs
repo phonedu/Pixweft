@@ -106,7 +106,7 @@ if (!errors.length) {
 
   const lib = read("src/crates/pixel-desktop/src/lib.rs");
   const commands = [...lib.matchAll(/#\[tauri::command\][\s\S]*?fn\s+(\w+)/g)].map((m) => m[1]);
-  const expected = ["append_diagnostic_log", "clear_diagnostic_log", "diagnostic_log_info", "desktop_open_file", "desktop_open_folder", "desktop_save_file", "sync_http_request", "open_external_url"];
+  const expected = ["append_diagnostic_log", "clear_diagnostic_log", "diagnostic_log_info", "read_diagnostic_logs", "desktop_open_file", "desktop_open_folder", "desktop_save_file", "sync_http_request", "open_external_url"];
   if (commands.join(",") !== expected.join(",")) {
     errors.push(`custom commands must be exactly ${expected.join(", ")} (got ${commands.join(", ") || "none"})`);
   }
@@ -115,6 +115,9 @@ if (!errors.length) {
   }
   if (!lib.includes("fn validate_diagnostic_line") || !lib.includes("const MAX_DIAG_LOG_BYTES: u64 = 2 * 1024 * 1024")) {
     errors.push("diagnostic log commands must validate whitelisted lines and rotate at 2 MiB");
+  }
+  if (!lib.includes("fn read_diag_files") || !lib.includes("fn read_diagnostic_logs") || !lib.includes("DIAG_LOG_BACKUP")) {
+    errors.push("diagnostics export must read only the two fixed validated shell log files");
   }
   if (!lib.includes("blocking_pick_folder") || !lib.includes("MAX_FOLDER_FILES")) {
     errors.push("desktop folder command must use the native folder picker and bounded scan limits");
@@ -130,10 +133,10 @@ if (!errors.length) {
 
   const bridge = read("src/web/desktop.js");
   const invokes = [...new Set([...bridge.matchAll(/invoke\('([^']+)'/g)].map((m) => m[1]))].sort();
-  if (invokes.join(",") !== "append_diagnostic_log,clear_diagnostic_log,desktop_open_file,desktop_open_folder,desktop_save_file,diagnostic_log_info,open_external_url") {
-    errors.push(`web bridge must invoke only the eight desktop commands (got ${invokes.join(", ") || "none"})`);
+  if (invokes.join(",") !== "append_diagnostic_log,clear_diagnostic_log,desktop_open_file,desktop_open_folder,desktop_save_file,diagnostic_log_info,open_external_url,read_diagnostic_logs") {
+    errors.push(`web bridge must invoke only the nine desktop commands (got ${invokes.join(", ") || "none"})`);
   }
-  for (const cmd of ["desktop_open_file", "desktop_open_folder", "desktop_save_file", "open_external_url", "append_diagnostic_log", "clear_diagnostic_log", "diagnostic_log_info"]) {
+  for (const cmd of ["desktop_open_file", "desktop_open_folder", "desktop_save_file", "open_external_url", "append_diagnostic_log", "clear_diagnostic_log", "diagnostic_log_info", "read_diagnostic_logs"]) {
     if (!bridge.includes(`'${cmd}'`)) errors.push(`web bridge missing ${cmd}`);
   }
   const transport = read("src/web/sync/transport.js");

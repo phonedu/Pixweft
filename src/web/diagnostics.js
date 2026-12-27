@@ -7,6 +7,8 @@
 // isolated localStorage key (plus the desktop shell's rotated log file) and is
 // never uploaded or written into `.pxproj` / the project store.
 
+import { storeZip } from './zip.js';
+
 export const DIAG_SCHEMA_VERSION = 1;
 export const DIAG_KEY = 'pixeltool:diagnostics';
 export const DIAG_ENABLED_KEY = 'pixeltool:diagnostics:enabled';
@@ -565,12 +567,18 @@ export function createDiagnostics(options = {}) {
   return { record, recordError, isEnabled, setEnabled, clear, getSnapshot, setShell, shellInfo, readEntries };
 }
 
-export function formatDiagnosticEntry(entry) {
+export function formatDiagnosticEntry(entry, options = {}) {
   if (!entry || !DIAG_EVENTS[entry.code]) return '';
+  const fullDate = Boolean(options.date);
   const date = new Date(entry.at);
-  const time = Number.isFinite(date.getTime())
-    ? [date.getHours(), date.getMinutes(), date.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':')
+  const validDate = Number.isFinite(date.getTime());
+  const pad = (n) => String(n).padStart(2, '0');
+  const clock = validDate
+    ? [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(':')
     : '--:--:--';
+  const time = fullDate && validDate
+    ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
+    : clock;
   const label = DIAG_EVENTS[entry.code].label;
   const fields = [];
   if (entry.enums) {
@@ -584,6 +592,183 @@ export function formatDiagnosticEntry(entry) {
   }
   if (entry.loc?.length) fields.push(`at=${entry.loc.join(',')}`);
   return `${time} [${entry.level}] ${label} (${entry.code})${fields.length ? ' · ' + fields.join(' ') : ''}`;
+}
+
+/** Re-sanitise a list of entries before putting them into a report or archive. */
+export function sanitizeDiagnosticEntries(entries) {
+  if (!Array.isArray(entries)) return [];
+  const out = [];
+  for (const raw of entries) {
+    const clean = sanitizeEntry(raw);
+    if (clean) out.push(clean);
+  }
+  return out;
+}
+
+function safeShellDir(dir) {
+  if (typeof dir !== 'string') return '';
+  const value = dir.trim();
+  if (!value || value.length > 240) return '';
+  if (!/^~(?:\/[A-Za-z0-9._ -]+)*$/.test(value)) return '';
+  return value;
+}
+
+function shellInfoForReport(shellInfo) {
+  if (!shellInfo || typeof shellInfo !== 'object' || !shellInfo.supported) return null;
+  const files = Number.isFinite(Number(shellInfo.files)) ? Math.max(0, Math.trunc(Number(shellInfo.files))) : 0;
+  const bytes = Number.isFinite(Number(shellInfo.bytes)) ? Math.max(0, Math.trunc(Number(shellInfo.bytes))) : 0;
+  const dir = safeShellDir(shellInfo.dir);
+  return { dir: dir || '（路径已隐藏）', files, bytes };
+}
+
+function formatLocalTimestamp(at, withOffset = false) {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return '—';
+  const pad = (n) => String(n).padStart(2, '0');
+  const base = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  if (!withOffset) return base;
+  const offset = -date.getTimezoneOffset();
+  const sign = offset >= 0 ? '+' : '-';
+  const abs = Math.abs(offset);
+  return `${base} (UTC${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)})`;
+}
+
+function formatSizeShort(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
+ * Build the sanitized Markdown report shown in the preview and copied/exported
+ * only after an explicit user action. Only whitelisted entries and fixed
+ * metadata fields are rendered; shell paths are limited to `~`-relative text.
+ */
+export function buildDiagnosticReport(options = {}) {
+  const snapshot = options.snapshot && typeof options.snapshot === 'object' ? options.snapshot : {};
+  const generatedAt = Number.isFinite(Number(options.generatedAt)) ? Number(options.generatedAt) : Date.now();
+  const build = typeof options.build === 'string' ? options.build : '';
+  const includeEntries = options.includeEntries !== false;
+  const rawEntries = Array.isArray(options.entries) ? options.entries : snapshot.entries;
+  const entries = sanitizeDiagnosticEntries(rawEntries);
+  const start = [...entries].reverse().find((entry) => entry.code === 'app.start');
+  const enums = start?.enums || {};
+  const nums = start?.nums || {};
+  const bools = start?.bools || {};
+  const shellInfo = shellInfoForReport(options.shellInfo);
+
+  const lines = [
+    '# Pixweft 诊断报告',
+    '',
+    '> 本报告在本机生成，不会自动上传，也不会写入任何网址。发送前请检查并按需删减内容。',
+    '> 报告只包含固定事件码、白名单数值/枚举/应用内位置与脱敏后的环境摘要，不包含作品或工程名、文件路径、URL、令牌、密码、设备标识或错误原文。',
+    '',
+    '## 基本信息',
+    '',
+    `- 生成时间：${formatLocalTimestamp(generatedAt, true)}`,
+    `- 版本构建：${build || enums.build || '—'}`,
+    `- 运行壳：${enums.shell || '未知'} / 系统：${enums.os || '未知'}`,
+    `- 语言与主题：${enums.lang || '未知'} / ${enums.theme || '未知'}`,
+  ];
+  if (Number.isFinite(nums.viewportW) && Number.isFinite(nums.viewportH)) {
+    const dpr = Number.isFinite(nums.dpr10) ? `，缩放 ${(nums.dpr10 / 10).toFixed(1)}x` : '';
+    lines.push(`- 窗口：${nums.viewportW}×${nums.viewportH}${dpr}`);
+  } else {
+    lines.push('- 窗口：未知');
+  }
+  const online = typeof bools.online === 'boolean' ? (bools.online ? '在线' : '离线') : '未知';
+  const standalone = typeof bools.standalone === 'boolean' ? (bools.standalone ? '独立窗口' : '浏览器标签') : '未知';
+  lines.push(`- 网络与形态：${online} / ${standalone}`);
+  const enabled = snapshot.enabled !== false;
+  const count = entries.length;
+  const bytes = Number.isFinite(Number(snapshot.bytes)) ? Number(snapshot.bytes) : 0;
+  const newestAt = Number.isFinite(Number(snapshot.newestAt)) ? Number(snapshot.newestAt) : 0;
+  lines.push(`- 本机诊断：${enabled ? '开启' : '已暂停'} · ${count} 条 · ${formatSizeShort(bytes)}${newestAt ? ` · 最近写入 ${formatLocalTimestamp(newestAt)}` : ''}`);
+  if (shellInfo) {
+    lines.push(`- 桌面壳日志：${shellInfo.dir}（${shellInfo.files} 个文件，${formatSizeShort(shellInfo.bytes)}；单文件 2 MB，最多保留 2 份轮转）`);
+  } else {
+    lines.push('- 桌面壳日志：当前环境无桌面壳轮转日志');
+  }
+  lines.push('', '## 最近诊断记录', '');
+  if (!includeEntries) {
+    lines.push('未附带最近诊断记录（导出时可在选项中勾选附带）。');
+  } else if (!entries.length) {
+    lines.push('暂无诊断记录。');
+  } else {
+    for (const entry of entries) lines.push(`- ${formatDiagnosticEntry(entry, { date: true })}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/** Keep only valid, whitelisted JSON lines from one shell log file. */
+export function sanitizeShellLogText(content) {
+  if (typeof content !== 'string' || !content) return '';
+  const lines = [];
+  for (const raw of content.split(/\r?\n/)) {
+    if (!raw || raw.length > 2048) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const clean = sanitizeEntry(parsed);
+    if (!clean) continue;
+    lines.push(JSON.stringify(clean));
+  }
+  return lines.length ? `${lines.join('\n')}\n` : '';
+}
+
+/**
+ * Build the local diagnostics ZIP. `report.md` uses the (possibly user-edited)
+ * preview text; recent entries and desktop logs are re-sanitised and bounded.
+ * No network access or project data is involved.
+ */
+export function buildDiagnosticBundle(options = {}) {
+  const encoder = new TextEncoder();
+  const generatedAt = Number.isFinite(Number(options.generatedAt)) ? Number(options.generatedAt) : Date.now();
+  const build = typeof options.build === 'string' ? options.build : '';
+  const includeEntries = options.includeEntries !== false;
+  const rawReport = typeof options.reportText === 'string' ? options.reportText : '';
+  const report = rawReport.endsWith('\n') || !rawReport ? rawReport : `${rawReport}\n`;
+  const files = [];
+  const reportBytes = encoder.encode(report);
+  files.push({ name: 'report.md', data: reportBytes });
+  const entries = sanitizeDiagnosticEntries(options.entries);
+  if (includeEntries) {
+    const payload = `${JSON.stringify({
+      schema: 1,
+      app: 'Pixweft',
+      build,
+      exportedAt: generatedAt,
+      count: entries.length,
+      entries,
+    }, null, 2)}\n`;
+    files.push({ name: 'diagnostics-recent.json', data: encoder.encode(payload) });
+  }
+  const includedLogs = [];
+  for (const log of Array.isArray(options.shellLogs) ? options.shellLogs : []) {
+    if (!log || typeof log !== 'object') continue;
+    const name = log.name === 'diagnostics.log' || log.name === 'diagnostics.log.1' ? log.name : '';
+    if (!name || includedLogs.some((item) => item.name === name)) continue;
+    const content = sanitizeShellLogText(log.content);
+    if (!content) continue;
+    includedLogs.push({ name, data: encoder.encode(content) });
+  }
+  for (const log of includedLogs) files.push(log);
+  const manifest = {
+    schema: 1,
+    app: 'Pixweft',
+    build,
+    generatedAt,
+    includeEntries: Boolean(includeEntries),
+    includeShellLogs: includedLogs.length > 0,
+    entryCount: includeEntries ? entries.length : 0,
+    files: files.map((file) => ({ name: file.name, bytes: file.data.length })),
+  };
+  files.push({ name: 'manifest.json', data: encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`) });
+  return storeZip(files);
 }
 
 const defaultDiag = createDiagnostics();

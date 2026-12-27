@@ -12,7 +12,11 @@ import {
   diagnosticErrorCode,
   sanitizeStack,
   formatDiagnosticEntry,
+  buildDiagnosticReport,
+  buildDiagnosticBundle,
+  sanitizeShellLogText,
 } from '../src/web/diagnostics.js';
+import { readStoredZip } from '../src/web/zip.js';
 
 function memoryStorage(limit = Infinity) {
   const map = new Map();
@@ -259,4 +263,145 @@ test('formatted lines are human-readable and contain no raw payload', () => {
   assert.match(line, /conflict=on/);
   assert.equal(formatDiagnosticEntry({ code: 'unknown.code' }), '');
   assert.equal(typeof DIAG_CHANGE_EVENT, 'string');
+});
+
+test('diagnostic report uses only sanitized entries, fixed metadata and masked shell paths', () => {
+  const storage = memoryStorage();
+  const clock = fakeClock();
+  const d = createDiagnostics({ storage, now: clock.now });
+  const start = d.record('app.start', {
+    nums: { viewportW: 1280, viewportH: 720, dpr10: 20 },
+    bools: { online: true, standalone: false },
+    enums: { shell: 'desktop', os: 'windows', lang: 'zh', theme: 'dark', build: '20261227.05' },
+  });
+  clock.advance(1000);
+  const failure = d.record('save.failed', {
+    nums: { bytes: 128 },
+    bools: { conflict: true },
+    enums: { error: 'quota', phase: 'write' },
+    message: 'RAW_MARKER',
+    path: 'RAW_MARKER_PATH',
+  });
+  const snapshot = {
+    enabled: true,
+    bytes: 512,
+    newestAt: clock.now(),
+    entries: [
+      start,
+      { code: 'unknown.event', at: clock.now(), level: 'info' },
+      failure,
+      { ...failure, at: clock.now(), message: 'RAW_MARKER_2', enums: { error: 'RAW_MARKER_ENUM' } },
+    ],
+  };
+  const report = buildDiagnosticReport({
+    snapshot,
+    shellInfo: { supported: true, dir: 'home/person/logs', files: 2, bytes: 2048 },
+    build: '20261227.05',
+    generatedAt: clock.now(),
+    includeEntries: true,
+  });
+  assert.match(report, /^# Pixweft 诊断报告/);
+  assert.match(report, /版本构建：20261227\.05/);
+  assert.match(report, /运行壳：desktop \/ 系统：windows/);
+  assert.match(report, /窗口：1280×720，缩放 2\.0x/);
+  assert.match(report, /本机诊断：开启 · 3 条/);
+  assert.match(report, /保存失败 \(save\.failed\)/);
+  assert.match(report, /error=quota/);
+  assert.match(report, /路径已隐藏/);
+  assert.ok(!report.includes('person'));
+  assert.ok(!report.includes('RAW_MARKER'));
+  assert.ok(!report.includes('unknown.event'));
+
+  const masked = buildDiagnosticReport({
+    snapshot: { ...snapshot, entries: [start, failure] },
+    shellInfo: { supported: true, dir: '~/app/logs', files: 1, bytes: 100 },
+    build: '20261227.05',
+    generatedAt: clock.now(),
+    includeEntries: false,
+  });
+  assert.match(masked, /桌面壳日志：~\/app\/logs/);
+  assert.match(masked, /未附带最近诊断记录/);
+  assert.ok(!masked.includes('save.failed'));
+
+  const unsupported = buildDiagnosticReport({
+    snapshot: { enabled: false, bytes: 0, newestAt: 0, entries: [] },
+    shellInfo: { supported: false, dir: '', files: 0, bytes: 0 },
+    generatedAt: clock.now(),
+    includeEntries: true,
+  });
+  assert.match(unsupported, /当前环境无桌面壳轮转日志/);
+  assert.match(unsupported, /本机诊断：已暂停 · 0 条/);
+  assert.match(unsupported, /暂无诊断记录/);
+});
+
+test('diagnostic bundle packages edited report, sanitized entries and validated shell logs', () => {
+  const storage = memoryStorage();
+  const clock = fakeClock();
+  const d = createDiagnostics({ storage, now: clock.now });
+  const failure = d.record('save.failed', {
+    nums: { bytes: 128 },
+    enums: { error: 'quota', phase: 'write' },
+    message: 'RAW_MARKER',
+  });
+  const recent = d.record('app.start', {
+    nums: { viewportW: 800, viewportH: 600, dpr10: 10 },
+    bools: { online: true, standalone: false },
+    enums: { shell: 'desktop', os: 'windows', lang: 'zh', theme: 'dark', build: '20261227.05' },
+  });
+  const entries = [recent, failure, { code: 'bad.event', at: 1, level: 'info' }];
+  const validLine = JSON.stringify(failure);
+  const badCodeLine = JSON.stringify({ ...failure, code: 'bad.event' });
+  const extraLine = JSON.stringify({ ...failure, message: 'RAW_MARKER_LOG' });
+  const decoder = new TextDecoder();
+  const decodeFiles = (bytes) => new Map(readStoredZip(bytes).map((file) => [file.name, decoder.decode(file.bytes)]));
+
+  const bytes = buildDiagnosticBundle({
+    reportText: '# Edited report\n\nRAW_USER_EDIT',
+    entries,
+    includeEntries: true,
+    shellLogs: [
+      { name: 'diagnostics.log', content: `${validLine}\n${badCodeLine}\nnot json\n${extraLine}\n` },
+      { name: 'other.log', content: validLine },
+      { name: 'diagnostics.log.1', content: JSON.stringify(recent) },
+    ],
+    generatedAt: clock.now(),
+    build: '20261227.05',
+  });
+  const files = decodeFiles(bytes);
+  assert.deepEqual([...files.keys()], ['report.md', 'diagnostics-recent.json', 'diagnostics.log', 'diagnostics.log.1', 'manifest.json']);
+  assert.equal(files.get('report.md'), '# Edited report\n\nRAW_USER_EDIT\n');
+  const recentJson = JSON.parse(files.get('diagnostics-recent.json'));
+  assert.equal(recentJson.count, 2);
+  assert.equal(recentJson.build, '20261227.05');
+  assert.ok(!files.get('diagnostics-recent.json').includes('RAW_MARKER'));
+  assert.ok(!files.get('diagnostics-recent.json').includes('bad.event'));
+  const log = files.get('diagnostics.log');
+  assert.equal(log.trim().split('\n').length, 2);
+  assert.ok(log.includes('save.failed'));
+  assert.ok(!log.includes('bad.event'));
+  assert.ok(!log.includes('RAW_MARKER_LOG'));
+  assert.ok(!log.includes('not json'));
+  const manifest = JSON.parse(files.get('manifest.json'));
+  assert.deepEqual(manifest.files.map((file) => file.name), ['report.md', 'diagnostics-recent.json', 'diagnostics.log', 'diagnostics.log.1']);
+  assert.equal(manifest.includeEntries, true);
+  assert.equal(manifest.includeShellLogs, true);
+  assert.equal(manifest.entryCount, 2);
+  assert.equal(manifest.files[0].bytes, new TextEncoder().encode(files.get('report.md')).length);
+
+  const noEntries = decodeFiles(buildDiagnosticBundle({
+    reportText: '# Only report',
+    entries,
+    includeEntries: false,
+    shellLogs: [],
+    generatedAt: clock.now(),
+    build: '20261227.05',
+  }));
+  assert.deepEqual([...noEntries.keys()], ['report.md', 'manifest.json']);
+  const noManifest = JSON.parse(noEntries.get('manifest.json'));
+  assert.equal(noManifest.includeEntries, false);
+  assert.equal(noManifest.includeShellLogs, false);
+  assert.equal(noManifest.entryCount, 0);
+
+  assert.equal(sanitizeShellLogText(''), '');
+  assert.equal(sanitizeShellLogText('not json\n{"code":"bad"}'), '');
 });
