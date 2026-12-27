@@ -42,7 +42,7 @@ try {
   } else if (!custom) {
     localStorage.removeItem('pixeltool:themeCache');
   }
-  const colors = { dark: '#1C1C1E', light: '#F2F2F7', hc: '#16130F' };
+  const colors = { dark: '#17212D', light: '#F5F8FB', hc: '#16130F' };
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', meta || colors[theme] || colors.dark);
   try {
     window.pixweftSystemBars?.setDark(theme !== 'light');

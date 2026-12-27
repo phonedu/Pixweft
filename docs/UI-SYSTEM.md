@@ -1,6 +1,6 @@
 # UI 系统与贡献规范
 
-> Pixweft 的界面采用 Apple 深色方向、固定三主题 + 可删除主题与语义令牌体系。布局与组件规则是贡献者契约：令牌值唯一来源是 `src/web/tokens.css`，本页只登记名称与用法；`npm run check:ui-doc` 校验两边一致。
+> Pixweft 的界面采用 Frost Contour 冰蓝石板方向：深/浅两套主题共用同一冷蓝灰中性色相与钢蓝强调色，固定三主题 + 可删除主题与语义令牌体系。布局与组件规则是贡献者契约：令牌值唯一来源是 `src/web/tokens.css`，本页只登记名称与用法；`npm run check:ui-doc` 校验两边一致。
 
 ## 1. 设计原则
 
@@ -21,17 +21,17 @@
 
 | 令牌 | 用途 |
 |---|---|
-| `--blue-50` / `--blue-100` / `--blue-200` / `--blue-300` / `--blue-400` / `--blue-500` / `--blue-600` / `--blue-700` / `--blue-800` / `--blue-900` / `--blue-950` | Pixel Blue 11 级原始色阶（500 品牌基准、600 实心按钮、300 文字） |
-| `--gray-50` / `--gray-100` / `--gray-200` / `--gray-300` / `--gray-400` / `--gray-500` / `--gray-600` / `--gray-700` / `--gray-750` / `--gray-800` / `--gray-900` / `--gray-950` | 冷中性 12 级原始灰阶 |
+| `--blue-50` / `--blue-100` / `--blue-200` / `--blue-300` / `--blue-400` / `--blue-500` / `--blue-600` / `--blue-700` / `--blue-800` / `--blue-900` / `--blue-950` | Frost Blue 11 级原始色阶（400 深色图形与焦点基准、600 实心按钮与浅色图形、300 深色文字） |
+| `--gray-50` / `--gray-100` / `--gray-200` / `--gray-300` / `--gray-400` / `--gray-500` / `--gray-600` / `--gray-700` / `--gray-750` / `--gray-800` / `--gray-900` / `--gray-950` | 冷蓝灰 12 级原始灰阶（深/浅主题共用同一色相） |
 | `--green-500` / `--orange-500` / `--red-300` / `--red-500` / `--cyan-400` / `--amber-400` | 状态与辅助原始色 |
 | `--text-primary` / `--text-secondary` / `--text-tertiary` / `--text-disabled` | 一级/二级/三级/禁用文字 |
 | `--on-brand` | 主色填充上的文字 |
 | `--brand` / `--brand-fill` / `--brand-fill-hover` / `--brand-fill-active` | 品牌图形与描边 / 实心按钮三态 |
-| `--brand-text` / `--focus` | 深色面板内文字链接 / 焦点环 |
+| `--brand-text` / `--focus` | 面板内文字链接 / 焦点环 |
 | `--aux-cyan` / `--aux-amber` | 链接 Cel 与信息 / 标签默认色 |
 | `--status-success` / `--status-warning` / `--status-danger` / `--status-danger-fill` / `--status-danger-text` / `--status-info` | 成功 / 警告 / 错误图形 / 错误按钮填充 / 错误文字 / 信息 |
 | `--surface-desk` / `--surface-chrome` / `--surface-panel` / `--surface-panel-alpha` / `--surface-menu` / `--surface-status` | 画布底 / 顶栏与轨 / 面板实色 / 面板材质 / 菜单 / 状态胶囊 |
-| `--line-hairline` / `--line-soft` / `--line-strong` | 0.5px 发丝边 / 弱描边 / 强描边 |
+| `--line-hairline` / `--line-soft` / `--line-strong` | 0.5px 发丝边 / 柔和描边（浅色为石板墨 alpha，不用青色） / 强描边 |
 | `--state-hover` / `--state-active` / `--state-selected` / `--state-disabled` | 悬停 / 按下 / 选中 / 禁用 |
 | `--field-focus-bg` | 输入聚焦底 |
 | `--swatch-empty` | 透明/空色块底 |
@@ -69,6 +69,7 @@
 规则：
 
 - 每个语义只有一个规范名；禁止别名/同义名/语义间重定向。唯一允许派生是语义名引用原始色阶；组件与 JS 不得直接消费原始色阶。
+- 深浅主题只在同一蓝灰石板色相内取明度阶梯：`--surface-desk < --surface-chrome < --surface-panel < --surface-menu`（深色逐级提亮，浅色 desk 为冷蓝白、chrome 更白、panel/menu 为纸白），不再混用中性灰面板与藏青底；主色只用 Frost Blue，浅色对白字 4.81:1，深色 `--brand-text` 最差卡片底 5.61:1。
 - 浅色/高对比/自定义主题只覆写语义块，不修改组件选择器、不新增变量名。
 - `check:ui-raw` 禁止组件/屏幕 CSS 写颜色与圆角字面量（`0`/`50%` 例外），并校验 transition/animation 必须使用 motion/ease 令牌、只动画允许的颜色/透明度/transform 属性，禁止布局与 blur/filter 动画。
 - 动效只用 `--motion-*` 与 `--ease-*` 令牌；只动画 `transform`/`opacity`/颜色，不动画布局、`blur`/`backdrop-filter`，不进入画布绘制路径，不阻塞输入与保存；单次过渡上限 `--motion-320`；`prefers-reduced-motion: reduce` 时全部降级为近零且无延迟。
@@ -106,6 +107,7 @@
 - 时间轴：标签条、三段工具栏（左/中/右）、帧头与层行 Cel 格、当前 Cell 摘要、底栏；桌面/手机尺寸与滚动；多选 Shift/Ctrl/触摸；更多菜单锚定触发按钮。可见性单一状态：更多菜单项关闭时文案「显示时间轴」、展开时「关闭时间轴」，点击切换并收起菜单；面板 X 与菜单项同为完整关闭；关闭时停止播放、收起时间轴弹层并清空时间轴多选临时状态；默认关闭；设置 → 编辑「打开工程时显示」默认关闭，开启后桌面/手机下次打开工程展开；旋转屏幕保持当前开关状态与各自高度。
 - 导出对话框：按格式显示相关项；背景/文件名常驻；「署名与溯源」卡片含总开关（默认开启、记住选择）+「快捷预设 → 可见署名（形式/位置/不透明度 + 作者提示）→ 写作者元数据 → 嵌入追踪 ID（编号/换一个/接收方/提示）」分组；总开关关闭时收起选项并显示“本次只导出画面本身”说明，子项未勾选时收起其从属字段；追踪预设拒绝 GIF/文档背景。选择格式「发布预处理（ZIP）」时隐藏倍率/帧范围/原背景/循环/交付档案 ZIP 行与追踪 ID 组，显示 2 列平台预设卡片（小红书 3:4、公众号头图 2.35:1、公众号次条 1:1、朋友圈单图 1:1、朋友圈九宫格 3×3、B 站图片动态、小黑盒封面 1:1，可多选并记住勾选）、填充背景、输出格式（自动/PNG/JPEG）与 Alt text 输入，底部提示一次生成 ZIP（图片 + `publish-report.md`）；元数据提示改为仅 PNG iTXt、JPEG 在报告说明；390px 两列卡片不横向溢出、无裁切；导出信息行显示已选平台数、发布包 ZIP 与源画布尺寸。
 - 入口归属：主操作/文件动作/导入/编辑/面板/颜色/设置/画布设置/标签/命令面板各有固定位置；应用设置≠画布设置；设置入口在首页。
+- 表单对话框：标签在上、输入框在下（间距 4px；输入框高 `--control-36`、1px `--line-hairline` 边、`--surface-menu` 底、14px 文字，聚焦改 `--brand` 边色并去掉外圈粗环），不得把 `<input>` 塞进 `<label>` 的同一文本行（新建分类标签/改名、标签、新建工程同为纵向字段）。
 - 首页底部胶囊：仅 ≤820px 且首页显示或设置打开时显示（`html[data-view="home"]` / `html[data-setopen="1"]`，只有一份 DOM）；三项等宽、触控区 ≥44×44，胶囊消费浮层材质（`--material-float-bg`/`--material-float-edge`/`--material-blur-thick`/`--shadow-float`），选中项为 `--state-selected` + `--brand-text`（首页显示时「首页」高亮，设置打开时「设置」高亮）；`aria-current="page"` 标记当前项，`nav` 有 `aria-label`，初始焦点落在对话框内（窄屏聚焦容器，避免触摸首屏出现焦点环）；浮在设置页（z-index 72）之上（实际 z-index 73），仍低于新建/导出等操作对话框（z-index 74+）。
 
 ## 5. 输入、快捷键与触控

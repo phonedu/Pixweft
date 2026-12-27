@@ -5,53 +5,53 @@
  * adds html[data-theme="light|hc"] overrides on the same names.
  */
 :root {
-  /* ---------- palette: Pixel Blue  ---------- */
-  --blue-50: #EAF3FF;
-  --blue-100: #D6E8FF;
-  --blue-200: #A9CFFF;
-  --blue-300: #7AB4FF;
-  --blue-400: #4A9BFF;
-  --blue-500: #0A84FF;
-  --blue-600: #0071E3;
-  --blue-700: #005EC0;
-  --blue-800: #004B9C;
-  --blue-900: #003A79;
-  --blue-950: #00264F;
+  /* ---------- palette: Frost Blue (Frost Contour derived) ---------- */
+  --blue-50: #EEF5FD;
+  --blue-100: #DCE9FB;
+  --blue-200: #BDD5F6;
+  --blue-300: #93B8ED;
+  --blue-400: #6FA6EA;
+  --blue-500: #3C82C6;
+  --blue-600: #2F6FD6;
+  --blue-700: #2861BE;
+  --blue-800: #2153A4;
+  --blue-900: #1B4689;
+  --blue-950: #12305F;
 
-  /* ---------- palette: cool neutrals ---------- */
-  --gray-50: #F2F2F7;
-  --gray-100: #E5E5EA;
-  --gray-200: #C7C7CC;
-  --gray-300: #AEAEB2;
-  --gray-400: #9F9FA6;
-  --gray-500: #8E8E93;
-  --gray-600: #636366;
-  --gray-700: #48484A;
-  --gray-750: #323236;
-  --gray-800: #2C2C2E;
-  --gray-900: #1C1C1E;
-  --gray-950: #17171A;
+  /* ---------- palette: slate neutrals (hue ~214, shared by both themes) ---------- */
+  --gray-50: #F2F6FA;
+  --gray-100: #E4ECF3;
+  --gray-200: #C9D6E2;
+  --gray-300: #A7B8C9;
+  --gray-400: #8597AB;
+  --gray-500: #687B90;
+  --gray-600: #506274;
+  --gray-700: #3B4C5F;
+  --gray-750: #2C3B4D;
+  --gray-800: #212D3C;
+  --gray-900: #17212D;
+  --gray-950: #101822;
 
   /* ---------- palette: status / auxiliary ---------- */
-  --green-500: #30D158;
-  --orange-500: #FF9F0A;
-  --red-300: #FF7A70;
-  --red-500: #FF453A;
-  --cyan-400: #64D2FF;
-  --amber-400: #FFD60A;
+  --green-500: #5FCB8A;
+  --orange-500: #F2B45A;
+  --red-300: #FF9A92;
+  --red-500: #FF7A70;
+  --cyan-400: #7CC8E0;
+  --amber-400: #F2C45C;
 
   /* ---------- semantic roles ---------- */
-  --text-primary: #FFFFFF;
-  --text-secondary: #AEAEB2;
-  --text-tertiary: #9F9FA6;
-  --text-disabled: #636366;
+  --text-primary: #EEF3F8;
+  --text-secondary: #A8B8CA;
+  --text-tertiary: #96A8BB;
+  --text-disabled: #5A6C7F;
   --on-brand: #FFFFFF;
-  --brand: var(--blue-500);
+  --brand: var(--blue-400);
   --brand-fill: var(--blue-600);
   --brand-fill-hover: var(--blue-700);
   --brand-fill-active: var(--blue-800);
   --brand-text: var(--blue-300);
-  --focus: #0A84FF;
+  --focus: var(--blue-300);
   --aux-cyan: var(--cyan-400);
   --aux-amber: var(--amber-400);
   --status-success: var(--green-500);
@@ -62,47 +62,47 @@
   --status-info: var(--blue-300);
 
   /* ---------- surfaces, lines, interaction states ---------- */
-  /* Theme work  overrides this block only; components never read the
+  /* Theme work overrides this block only; components never read the
      raw palette above. One name per role, no compatibility aliases. */
-  /* Cool-tinted desk: sits cooler than chrome so a white card gains a
-     visible edge on it. */
-  --surface-desk: #16202B;
+  /* Slate night: desk < chrome < panel < menu in one blue-slate family, so
+     cards read as steps of the same surface instead of neutral gray on navy. */
+  --surface-desk: #101822;
   --surface-chrome: var(--gray-900);
   --surface-panel: var(--gray-800);
-  --surface-panel-alpha: rgba(44, 44, 46, .90);
+  --surface-panel-alpha: rgba(33, 45, 60, .92);
   --surface-menu: var(--gray-750);
-  --surface-status: rgba(28, 28, 30, .78);
-  --state-hover: rgba(120, 120, 128, .20);
-  --state-active: rgba(120, 120, 128, .30);
-  --state-selected: rgba(10, 132, 255, .16);
-  --state-disabled: rgba(120, 120, 128, .12);
-  --line-hairline: rgba(255, 255, 255, .10);
-  --line-soft: rgba(255, 255, 255, .12);
-  --line-strong: rgba(255, 255, 255, .18);
-  --field-focus-bg: rgba(120, 120, 128, .16);
+  --surface-status: rgba(23, 33, 45, .84);
+  --state-hover: rgba(158, 188, 220, .14);
+  --state-active: rgba(158, 188, 220, .22);
+  --state-selected: rgba(76, 140, 240, .20);
+  --state-disabled: rgba(158, 188, 220, .08);
+  --line-hairline: rgba(188, 212, 238, .10);
+  --line-soft: rgba(188, 212, 238, .14);
+  --line-strong: rgba(188, 212, 238, .22);
+  --field-focus-bg: rgba(158, 188, 220, .12);
   --swatch-empty: #000000;
-  --toast-bg: rgba(44, 44, 46, .94);
-  --scrim: rgba(0, 0, 0, .52);
-  --scrim-soft: rgba(0, 0, 0, .35);
-  --hud-bg: rgba(0, 0, 0, .72);
-  --hud-text: #bfe3ff;
-  --mobile-save-bg: rgba(44, 44, 46, .78);
-  --material-float-bg: rgba(44, 44, 46, .80);
-  --material-float-strong-bg: rgba(44, 44, 46, .92);
-  --material-float-edge: rgba(255, 255, 255, .16);
-  --shadow-dot: rgba(0, 0, 0, .25);
+  --toast-bg: rgba(33, 45, 60, .96);
+  --scrim: rgba(5, 9, 15, .58);
+  --scrim-soft: rgba(5, 9, 15, .38);
+  --hud-bg: rgba(8, 13, 20, .78);
+  --hud-text: #bfe0ff;
+  --mobile-save-bg: rgba(33, 45, 60, .82);
+  --material-float-bg: rgba(33, 45, 60, .82);
+  --material-float-strong-bg: rgba(33, 45, 60, .94);
+  --material-float-edge: rgba(200, 222, 248, .16);
+  --shadow-dot: rgba(0, 0, 0, .28);
 
   /* ---------- canvas overlays ---------- */
-  --checker-a: #222225;
-  --checker-b: #28282b;
-  --canvas-grid: rgba(255, 255, 255, .06);
-  --canvas-edge: rgba(255, 255, 255, .16);
+  --checker-a: #18222E;
+  --checker-b: #1F2C3A;
+  --canvas-grid: rgba(200, 222, 248, .07);
+  --canvas-edge: rgba(200, 222, 248, .18);
   --select-ink: #ffffff;
   --select-ink-alt: #000000;
   --cursor-ink: rgba(0, 0, 0, .55);
   --onion-prev: #ff6b6b;
-  --onion-next: #4dabf7;
-  --guide: rgba(10, 132, 255, .6);
+  --onion-next: #5aa7f0;
+  --guide: rgba(111, 166, 234, .65);
 
   /* ---------- material / elevation ---------- */
   --material-blur: blur(20px) saturate(150%);
@@ -204,60 +204,60 @@ html[data-rail="right"] {
 /* ---------- theme: light  ---------- */
 html[data-theme="light"] {
   color-scheme: light;
-  --surface-desk: #E8F0F2;
-  --surface-chrome: #F2F2F7;
-  --surface-panel: #FBFBFD;
-  --surface-panel-alpha: rgba(251, 251, 253, .92);
+  --surface-desk: #EDF2F7;
+  --surface-chrome: #F5F8FB;
+  --surface-panel: #FFFFFF;
+  --surface-panel-alpha: rgba(255, 255, 255, .94);
   --surface-menu: #FFFFFF;
-  --surface-status: rgba(242, 242, 247, .94);
-  --text-primary: #1C1C1E;
-  --text-secondary: #4F4F56;
-  --text-tertiary: #5A5A62;
-  --text-disabled: #8A8A91;
+  --surface-status: rgba(245, 248, 251, .94);
+  --text-primary: #17212D;
+  --text-secondary: #46576B;
+  --text-tertiary: #586A7D;
+  --text-disabled: #8B9BAC;
   --on-brand: #FFFFFF;
-  --brand: #0A84FF;
-  --brand-fill: #0071E3;
-  --brand-fill-hover: #0066CC;
-  --brand-fill-active: #005EC0;
-  --brand-text: #0057B8;
-  --focus: #0057B8;
-  --state-hover: rgba(0, 0, 0, .06);
-  --state-active: rgba(0, 0, 0, .10);
-  --state-selected: rgba(0, 87, 184, .14);
-  --state-disabled: rgba(0, 0, 0, .04);
-  --status-success: #1B6E30;
+  --brand: #2F6FD6;
+  --brand-fill: #2F6FD6;
+  --brand-fill-hover: #2861BE;
+  --brand-fill-active: #2153A4;
+  --brand-text: #2153A4;
+  --focus: #2153A4;
+  --state-hover: rgba(23, 33, 45, .05);
+  --state-active: rgba(23, 33, 45, .09);
+  --state-selected: rgba(47, 111, 214, .12);
+  --state-disabled: rgba(23, 33, 45, .04);
+  --status-success: #1B6E43;
   --status-warning: #8A5A00;
-  --status-danger: #C9271E;
+  --status-danger: #C4342B;
   --status-danger-fill: #B3261E;
   --status-danger-text: #B3261E;
-  --status-info: #0057B8;
-  --aux-cyan: #0E7490;
+  --status-info: #2153A4;
+  --aux-cyan: #0F6E86;
   --aux-amber: #8A5A00;
-  --line-hairline: rgba(0, 0, 0, .14);
-  --line-soft: rgba(22, 100, 104, .16); /* cool ink: composites to ~#D7E3E6 on the white panel */
-  --line-strong: rgba(0, 0, 0, .26);
-  --field-focus-bg: rgba(0, 87, 184, .08);
+  --line-hairline: rgba(23, 33, 45, .12);
+  --line-soft: rgba(23, 33, 45, .18); /* slate ink: composites to ~#DDE1E6 on the white panel */
+  --line-strong: rgba(23, 33, 45, .26);
+  --field-focus-bg: rgba(47, 111, 214, .06);
   --swatch-empty: #FFFFFF;
-  --toast-bg: rgba(255, 255, 255, .97);
-  --scrim: rgba(0, 0, 0, .32);
-  --scrim-soft: rgba(0, 0, 0, .18);
-  --hud-bg: rgba(255, 255, 255, .90);
-  --hud-text: #0057B8;
-  --mobile-save-bg: rgba(255, 255, 255, .86);
-  --material-float-bg: rgba(255, 255, 255, .80);
-  --material-float-strong-bg: rgba(255, 255, 255, .93);
-  --material-float-edge: rgba(0, 0, 0, .10);
+  --toast-bg: rgba(255, 255, 255, .98);
+  --scrim: rgba(15, 23, 33, .34);
+  --scrim-soft: rgba(15, 23, 33, .18);
+  --hud-bg: rgba(255, 255, 255, .92);
+  --hud-text: #2153A4;
+  --mobile-save-bg: rgba(255, 255, 255, .88);
+  --material-float-bg: rgba(255, 255, 255, .82);
+  --material-float-strong-bg: rgba(255, 255, 255, .94);
+  --material-float-edge: rgba(23, 33, 45, .12);
   --shadow-dot: rgba(0, 0, 0, .18);
   --checker-a: #FFFFFF;
-  --checker-b: #E9E9EE;
-  --canvas-grid: rgba(0, 0, 0, .10);
-  --canvas-edge: rgba(0, 0, 0, .25);
+  --checker-b: #E7EDF3;
+  --canvas-grid: rgba(23, 33, 45, .10);
+  --canvas-edge: rgba(23, 33, 45, .26);
   --select-ink: #000000;
   --select-ink-alt: #FFFFFF;
   --cursor-ink: rgba(0, 0, 0, .55);
   --onion-prev: #C0392B;
-  --onion-next: #1F6FB2;
-  --guide: rgba(0, 87, 184, .55);
+  --onion-next: #2F6FD6;
+  --guide: rgba(47, 111, 214, .55);
   --shadow-float: 0 0 0 .5px rgba(0, 0, 0, .06),
                   0 1px 2px rgba(0, 0, 0, .06),
                   0 6px 16px -2px rgba(0, 0, 0, .06),

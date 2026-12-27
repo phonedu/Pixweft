@@ -1730,11 +1730,22 @@ html[data-hand="left"] #panels.collapsed {
 #settings-dialog .author-ledger-actions button:hover { background: var(--state-active); }
 #project-action-dialog .dialog { width: min(380px, 92vw); }
 #import-dialog .dialog { width: min(400px, 92vw); }
-#project-action-dialog .dialog-row { flex-wrap: wrap; }
+/* Project action (rename / new category): label sits above the field like
+ * the tag/new dialogs so the focus ring never touches the label text. */
+#project-action-name-row { flex-direction: column; align-items: stretch; gap: 4px; }
+#project-action-name-row label { color: var(--text-secondary); font-size: var(--font-12); }
 #project-action-dialog .dialog-row input {
-  background: var(--state-hover); color: var(--text-primary); border: .5px solid var(--line-hairline);
-  border-radius: var(--radius-8); padding: 5px 6px; font: inherit; width: 100%;
+  height: var(--control-36);
+  padding: 0 10px;
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-8);
+  background: var(--surface-menu);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-14);
+  width: 100%;
 }
+#project-action-dialog .dialog-row input:focus { border-color: var(--brand); outline: none; }
 #project-action-dialog #project-action-ok.danger { background: var(--status-danger-fill); color: var(--on-brand); }
 
 /* Mobile keyboards shrink the visual viewport without resizing the layout

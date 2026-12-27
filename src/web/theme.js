@@ -30,8 +30,8 @@ export const CUSTOM_PREFIX = 'custom:';
 const CACHE_VERSION = 1;
 
 const META_COLORS = {
-  dark: '#1C1C1E',
-  light: '#F2F2F7',
+  dark: '#17212D',
+  light: '#F5F8FB',
   hc: '#16130F',
 };
 

@@ -1073,6 +1073,19 @@ export async function run(ctx) {
         // Create a local-only category, move Alpha into it.
         await p.locator("#chipAdd").click();
         await p.waitForSelector("#project-action-dialog:not([hidden])");
+        // Label sits above the field with a clear gap; it must never collide
+        // with the input's top border or focus ring.
+        const actionField = await p.evaluate(() => {
+          const label = document.querySelector("#project-action-name-row label").getBoundingClientRect();
+          const input = document.querySelector("#project-action-name").getBoundingClientRect();
+          return {
+            gap: +(input.top - label.bottom).toFixed(1),
+            inputHeight: +input.height.toFixed(1),
+            inputWidth: +input.width.toFixed(1),
+          };
+        });
+        assert(actionField.gap >= 3 && actionField.gap <= 8 && actionField.inputHeight >= 34 && actionField.inputWidth >= 200,
+          `project action field layout invalid: ${JSON.stringify(actionField)}`);
         await p.locator("#project-action-name").fill("角色");
         await p.locator("#project-action-ok").click();
         await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden
