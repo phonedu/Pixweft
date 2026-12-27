@@ -116,7 +116,8 @@ Cel: id, layer, frame, offset(x,y), image, linkGroup(Option)
 ## 存储、恢复与同步
 
 - `.pxproj` 是 ZIP（`manifest.json` + `palette.json` + Cel PNG + 未知资源）；解析/写入在 `pixel-io`；文件路径（核心 `save`/桌面壳）用临时文件 + 原子替换 + 失败回滚；Android SAF content URI 流式截断写入，非原子（失败可能留下部分文件）。
-- 每个浏览器 origin 或桌面/Android 壳 WebView 数据目录各自拥有 IndexedDB `pixeltool`（DB v5）：`projects`（工程字节）、`projectMeta`（首页元数据/缩略图投影，未知字段保留）、`snapshots`（3 槽恢复快照）、`themes`（自定义与主题仓库导入主题，含仓库元数据）、`themeAssets`（背景 Blob）；壳/浏览器/设备之间不共享。
+- 每个浏览器 origin 或桌面/Android 壳 WebView 数据目录各自拥有 IndexedDB `pixeltool`（DB v5）：`projects`（工程字节）、`projectMeta`（首页元数据/缩略图/宽高帧数派生元数据投影，未知字段保留）、`snapshots`（3 槽恢复快照）、`themes`（自定义与主题仓库导入主题，含仓库元数据）、`themeAssets`（背景 Blob）；壳/浏览器/设备之间不共享。
+- 工程库分类标签、归档状态走 `prefs.js`/localStorage（`pixeltool:library:categories`/`:meta`），按 `projectId` 关联工程；同步时与远端 `projects/library.json` 侧车文件合并（不写入 `.pxproj`，不进入导出/备份），不参与工程整文件的哈希判定；视图与排序偏好只保留本机，不参与同步；尺寸/帧数由保存时的 Session 派生并在缺失时从本机字节补齐到 `projectMeta`。
 - 本地偏好走 `prefs.js`/localStorage（每个壳/origin 独立）；同步凭据/状态、追踪台账、作者档案只存当前壳/浏览器本机；`pixeltool` 前缀是保持旧数据兼容的内部标识。
 - 自动保存由无依赖的 `save-coordinator.js` 编排（约 1s 节流的串行写入队列、保存代际守卫防止旧写覆盖、10s 快照节流、冲突副本与同步入队）；`persistence.js` 只注入 IndexedDB 读写、序列化/作者元数据、身份、同步调度与 DOM/草稿/恢复刷新；无 DOM 单测见 `scripts/save-coordinator.test.mjs`；页面隐藏/关闭写草稿；切换/关闭标签前保存。
 - 多标签最多 6 个 Session；同记录并发保存由 revision 检测并另存冲突副本。

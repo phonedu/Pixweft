@@ -6,9 +6,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { hashBytes, libraryStatus, loadSyncState, saveCredentials, syncLibrary } from '../src/web/sync/index.js';
+import { hashBytes, libraryStatus, loadSyncState, saveCredentials, syncLibrary, syncLibraryMeta } from '../src/web/sync/index.js';
 import { conflictRemoteKey } from '../src/web/sync/core.js';
 import { markDirtyProjects, markOpenProjects } from '../src/web/sync/library.js';
+import {
+  LIBRARY_META_KEY,
+  mergeLibraryMeta,
+  normalizeLibraryMeta,
+  serializeLibraryMeta,
+} from '../src/web/sync/library-meta.js';
 import {
   createFakeGiteeServer,
   createMemoryStorage,
@@ -31,6 +37,19 @@ async function project(projectId, name, text) {
 
 async function run(storage, projects, confirm = true) {
   return withFetch(server.fetchImpl, () => syncLibrary({ projects, confirm }, { storage }));
+}
+
+async function runWithMeta(storage, projects, confirm, libraryMeta) {
+  return withFetch(server.fetchImpl, () => syncLibrary({
+    projects,
+    confirm,
+    libraryMeta,
+  }, { storage }));
+}
+
+function remoteLibraryMeta() {
+  const file = server.getFile(repo, LIBRARY_META_KEY);
+  return file ? JSON.parse(Buffer.from(file.bytes).toString()) : null;
 }
 
 let server;
@@ -246,4 +265,112 @@ test('the library status reports the synced count and the last run', async () =>
   assert.equal(status.synced, 1);
   assert.ok(status.lastRun.at > 0);
   assert.equal(status.summary.total, 1);
+});
+
+test('library metadata merge preserves categories and resolves project marks per updated time', () => {
+  const local = normalizeLibraryMeta({
+    categories: [
+      { id: 'inbox', name: '未分类' },
+      { id: 'cat-a', name: '角色', updatedAt: 10 },
+    ],
+    projects: {
+      'P-1': { category: 'cat-a', archived: false, updatedAt: 20 },
+    },
+  });
+  const remote = normalizeLibraryMeta({
+    categories: [
+      { id: 'inbox', name: '未分类' },
+      { id: 'cat-b', name: '场景', updatedAt: 15 },
+    ],
+    projects: {
+      'P-1': { category: 'inbox', archived: true, updatedAt: 30 },
+      'P-2': { category: 'cat-b', archived: false, updatedAt: 5 },
+    },
+  });
+  const out = mergeLibraryMeta(local, remote);
+  assert.deepEqual(
+    out.merged.categories.map((item) => item.id).sort(),
+    ['cat-a', 'cat-b', 'inbox']
+  );
+  assert.equal(out.merged.projects['P-1'].category, 'inbox');
+  assert.equal(out.merged.projects['P-1'].archived, true);
+  assert.equal(out.merged.projects['P-2'].category, 'cat-b');
+  assert.equal(out.localChanged, true);
+  assert.equal(out.remoteChanged, true);
+  const serialized = JSON.parse(serializeLibraryMeta(out.merged));
+  assert.equal(serialized.version, 1);
+  assert.equal('view' in serialized, false);
+  assert.equal('sort' in serialized, false);
+});
+
+test('first sync preview writes no organization metadata until confirmed', async () => {
+  const storage = device();
+  const local = await project('P-1', 'One', 'one');
+  const libraryMeta = normalizeLibraryMeta({
+    categories: [{ id: 'cat-a', name: '角色', updatedAt: 10 }],
+    projects: { 'P-1': { category: 'cat-a', archived: false, updatedAt: 10 } },
+  });
+  const preview = await runWithMeta(storage, [local], false, libraryMeta);
+  assert.equal(preview.action, 'preview');
+  assert.equal(remoteLibraryMeta(), null);
+  const out = await runWithMeta(storage, [local], true, libraryMeta);
+  assert.equal(out.action, 'synced');
+  assert.equal(out.libraryMeta.uploaded, true);
+  assert.deepEqual(remoteLibraryMeta().projects['P-1'].category, 'cat-a');
+});
+
+test('another device pulls categories and archive marks while keeping view preferences local', async () => {
+  const first = device();
+  const local = await project('P-1', 'One', 'one');
+  const initialMeta = normalizeLibraryMeta({
+    categories: [
+      { id: 'inbox', name: '未分类' },
+      { id: 'cat-a', name: '角色', updatedAt: 10 },
+    ],
+    projects: { 'P-1': { category: 'cat-a', archived: false, updatedAt: 20 } },
+  });
+  await runWithMeta(first, [local], true, initialMeta);
+
+  const second = device();
+  const emptyMeta = normalizeLibraryMeta({
+    categories: [{ id: 'inbox', name: '未分类' }],
+    projects: {},
+  });
+  const pulled = await runWithMeta(second, [local], true, emptyMeta);
+  assert.equal(pulled.libraryMeta.localChanged, true);
+  assert.equal(pulled.libraryMeta.uploaded, false);
+  const merged = pulled.libraryMeta.merged;
+  assert.ok(merged.categories.some((item) => item.id === 'cat-a' && item.name === '角色'));
+  assert.equal(merged.projects['P-1'].category, 'cat-a');
+  assert.equal(merged.projects['P-1'].archived, false);
+
+  // Edit on the second device, then let the first device merge the newer mark.
+  const archivedMeta = normalizeLibraryMeta({
+    ...merged,
+    projects: {
+      ...merged.projects,
+      'P-1': { category: 'cat-a', archived: true, updatedAt: 50 },
+    },
+  });
+  const pushed = await runWithMeta(second, [local], true, archivedMeta);
+  assert.equal(pushed.libraryMeta.uploaded, true);
+  assert.equal(remoteLibraryMeta().projects['P-1'].archived, true);
+
+  const staleFirst = await runWithMeta(first, [local], true, initialMeta);
+  assert.equal(staleFirst.libraryMeta.localChanged, true);
+  assert.equal(staleFirst.libraryMeta.merged.projects['P-1'].archived, true);
+  assert.equal(staleFirst.libraryMeta.uploaded, false);
+});
+
+test('syncLibraryMeta can sync categories without touching project files', async () => {
+  const storage = device();
+  const meta = normalizeLibraryMeta({
+    categories: [{ id: 'cat-a', name: '角色', updatedAt: 1 }],
+    projects: { 'P-1': { category: 'cat-a', archived: true, updatedAt: 2 } },
+  });
+  const out = await withFetch(server.fetchImpl, () => syncLibraryMeta(meta, { storage }));
+  assert.equal(out.action, 'synced');
+  assert.equal(out.uploaded, true);
+  assert.deepEqual(server.keys(repo), [LIBRARY_META_KEY]);
+  assert.equal(remoteLibraryMeta().projects['P-1'].archived, true);
 });

@@ -4,18 +4,19 @@
 
 ## 当前范围
 
-- 同步功能面向桌面/Android 壳；同步后端按运行环境提供：桌面/Android 壳提供 **Gitee Contents API**、**GitHub Contents API** 与 **WebDAV**（设置页选项；WebDAV 请求走壳层 Rust 原生命令 `sync_http_request`，绕过 WebView CORS，保持 TLS 校验、不跟随重定向；真实坚果云已在桌面壳与 Android 真机壳内完成端到端验证）；官网 `/app/` 测试入口不作为同步服务承诺（现有浏览器代码仍保留 Gitee/GitHub 测试入口，不新增功能、不提供 WebDAV）。不可用的后端由 `backends.js` 的 `availableProviders(isShell)` / `isProviderAvailable(provider, isShell)` 判定。一次同步可以覆盖**整个本机工程库**（`projects/<projectId>.pxproj`，单文件上限 2 MiB）。
+- 同步功能面向桌面/Android 壳；同步后端按运行环境提供：桌面/Android 壳提供 **Gitee Contents API**、**GitHub Contents API** 与 **WebDAV**（设置页选项；WebDAV 请求走壳层 Rust 原生命令 `sync_http_request`，绕过 WebView CORS，保持 TLS 校验、不跟随重定向；真实坚果云已在桌面壳与 Android 真机壳内完成端到端验证）；官网 `/app/` 测试入口不作为同步服务承诺（现有浏览器代码仍保留 Gitee/GitHub 测试入口，不新增功能、不提供 WebDAV）。不可用的后端由 `backends.js` 的 `availableProviders(isShell)` / `isProviderAvailable(provider, isShell)` 判定。一次同步可以覆盖**整个本机工程库**（`projects/<projectId>.pxproj`，单文件上限 2 MiB），并合并分类/归档侧车 `projects/library.json`（上限 256 KiB）。
 - 「同步全部工程」处理工程库里全部记录；「立即同步当前工程」只处理当前标签，用于刚改完就想对齐的场景。
 - 同步核心已按 v2 多后端状态设计：每个后端独立保存基线和上次结果，切换后端不丢旧基线；新增后端（如 S3）复用同一核心与 provider 契约。
 - 同步是**整文件、非实时、不自动合并**：冲突保留副本；删除不自动传播；首同步不静默覆盖；只在应用打开时运行。
-- 只同步已保存的 `.pxproj` 工程记录；不同步主题、界面偏好、本地作者档案、缩略图、撤销历史或草稿。
+- 只同步已保存的 `.pxproj` 工程记录与分类/归档侧车 `projects/library.json`；不同步主题、视图/排序/搜索等界面偏好、本地作者档案、缩略图、撤销历史或草稿。
 
 ## 身份与远端布局
 
 - **工程身份**：`.pxproj` manifest 内的 `projectId`（1–64 位 ASCII 字母/数字/`_`/`-`）；改名不改远端 key、不新建远端文件。
 - **内容指纹**：整份 `.pxproj` 字节的 SHA-256 十六进制；任何字节变化（包括作者字段）视为同一工程的内容更新。
 - **远端修订**：provider 返回的 `sha`/ETag（Gitee/GitHub 为 Contents API 文件 sha，WebDAV 为服务端原始 ETag token，保留引号与否）；用于条件写，不以时间判断冲突。
-- **远端路径**：`projects/<projectId>.pxproj`；旧版按工程名命名的文件仅在字节相同时被认领，不静默覆盖。
+- **远端路径**：`projects/<projectId>.pxproj`；旧版按工程名命名的文件仅在字节相同时被认领，不静默覆盖。分类与归档放在同目录 `projects/library.json`（不作为工程列出，不参与工程整文件哈希与冲突副本命名）。
+- **元数据侧车**：`version: 1`，包含 `categories`（稳定 id、名称、修改时间）与 `projects`（按 `projectId` 的分类/归档与修改时间）。合并按分类 id 并集、按工程逐项取较新记录，时间相同走确定性 tie-break；损坏或不支持版本的远端文件失败关闭、不覆盖。本地修改后与工程推送共用排队/限速链自动合并上传；条件写冲突重新读取并再合并一次。
 - **冲突副本**：`projects/<projectId>-conflict-<本地内容 hash 前 8 位>.pxproj`；冲突 key 不参与普通 `projectId` 认领与全量扫描，避免循环同步。
 
 ## 本地状态
@@ -44,6 +45,7 @@
 | `state.js` | v2 状态/凭据读写（凭据字段白名单归一与畸形容错）、旧单后端迁移、按后端基线与 `lastRun`、秘密值收集用于脱敏 |
 | `core.js` | 无副作用整文件决策、冲突 key、守卫与后端级规划（支持按工程指定远端 key，用于旧版按名文件的认领） |
 | `library.js` | 工程库级纯逻辑：计划分类、计数、首同步预览文案、按工程标脏（`markDirtyProjects`）与标记后台标签占用（`markOpenProjects` / `deferBackgroundDownloads`） |
+| `library-meta.js` | 分类/归档侧车纯逻辑：规范化、确定性序列化、解析校验与逐项合并（汇总本地/远端是否需回写）；provider 只通过 `getLibraryMeta`/`putLibraryMeta` 移动字节 |
 | `index.js` | 控制器门面：组合 provider + state + core，保留旧导出以兼容设置页/自动保存/拉取；自动推送按工程排队 |
 
 `core.js` 不访问 DOM、`fetch` 或 storage；provider 只移动字节，不解释业务；控制器负责把计划落到条件写与基线。
@@ -58,7 +60,7 @@
 
 ## 工程库同步（全部本地工程）
 
-- **一次覆盖全库**：`syncLibrary({ projects, confirm })` 由壳层列出本机全部记录（含内容 hash 与字节），控制器读远端清单后逐个规划；只写远端、拉取与冲突判定都在这里，本机记录由壳层写。
+- **一次覆盖全库**：`syncLibrary({ projects, confirm, libraryMeta })` 由壳层列出本机全部记录（含内容 hash 与字节）及分类/归档快照，控制器读远端清单后逐个规划；项目只写远端并返回要落本机的项，本机记录由壳层写；分类/归档在确认后的同步里合并，返回合并快照由壳层写回。
 - **首同步预览**：某个后端还没有任何基线时，第一次同步只返回预览（将上传/将导入/将冲突的项目清单），**不写远端**；用户确认后带 `confirm: true` 重跑才落盘。
 - **删除不传播**：本机删掉的工程不会删远端文件，只在状态里记「本地已删除，未传播到云端」；远端缺文件也不自动重建，记「云端缺失，未自动重建」。
 - **冲突不覆盖**：双方都改过时，本机内容上传成确定命名的冲突副本；已打开的工程载入远端版本，未打开的工程保留本机内容并在状态里报冲突，不静默覆盖本机记录。
@@ -101,10 +103,10 @@
 
 ## 测试
 
-- `npm run test:sync`（当前 100 项）运行 `scripts/sync-provider.test.mjs`、`scripts/sync-core.test.mjs`、`scripts/sync-matrix.test.mjs`、`scripts/sync-library.test.mjs`、`scripts/sync-github.test.mjs`、`scripts/sync-security.test.mjs` 与 `scripts/sync-webdav.test.mjs`，覆盖：
+- `npm run test:sync`（当前 106 项）运行 `scripts/sync-provider.test.mjs`、`scripts/sync-core.test.mjs`、`scripts/sync-matrix.test.mjs`、`scripts/sync-library.test.mjs`、`scripts/sync-github.test.mjs`、`scripts/sync-security.test.mjs` 与 `scripts/sync-webdav.test.mjs`，覆盖：
   - Gitee provider 请求/条件写/错误映射/大小上限/路径安全；自动推送按工程排队（先后保存的两个工程都被推送，不互相顶掉）；
   - `core.js` 三态决策表、首次接触、冲突 hash key、冲突副本不认领、远端缺失/本地删除/脏文档守卫、后端规划；
-  - `scripts/sync-library.test.mjs`：全库首同步只给预览不写远端、确认后上传全部本机工程、云端独有工程走导入不改本机、远端改动拉回、双方都改生成冲突副本且本机不被覆盖、本机删除不删远端、远端缺失不自动重建、脏工程跳过（含后台标签有未保存改动的工程）、按工程标脏、后台标签打开的工程不拉取覆盖且基线不变、关闭后再同步可拉回、干净的后台工程仍可上传、`markOpenProjects`、工程库状态计数；
+  - `scripts/sync-library.test.mjs`：全库首同步只给预览不写远端（含分类/归档侧车）、确认后上传全部本机工程、云端独有工程走导入不改本机、远端改动拉回、双方都改生成冲突副本且本机不被覆盖、本机删除不删远端、远端缺失不自动重建、脏工程跳过（含后台标签有未保存改动的工程）、按工程标脏、后台标签打开的工程不拉取覆盖且基线不变、关闭后再同步可拉回、干净的后台工程仍可上传、`markOpenProjects`、工程库状态计数；分类/归档合并结果本地与远端回写判定、首同步确认后才写侧车、双设备分类/归档按修改时间收敛、`syncLibraryMeta` 不改工程文件；
   - `scripts/save-coordinator.test.mjs`：后台文档单独保存只写自己的字节、不动活动文档的未保存状态；
   - e2e：关闭有未保存改动的后台标签前保存该标签且不改「上次打开」；工程库同步遇到后台标签打开的工程不覆盖本机记录、toast 报告跳过，关闭该标签后再同步可拉回；
   - `scripts/sync-github.test.mjs`：GitHub provider 契约、首写建目录、blob sha 条件写与陈旧 sha 冲突、目录列举与 base64 解码、>1 MiB 走 blob API、超限与 401 映射、非法 key 拒绝、令牌只出现在鉴权头、Gitee/GitHub 切换后各自基线独立、GitHub 全库上传；

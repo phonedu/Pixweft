@@ -57,6 +57,12 @@ import {
   summarizePlans,
   LIBRARY_ACTION,
 } from './library.js';
+import {
+  encodeLibraryMeta,
+  mergeLibraryMeta,
+  normalizeLibraryMeta,
+  parseLibraryMetaBytes,
+} from './library-meta.js';
 
 let listener = null;
 let syncStatus = { phase: 'idle', message: '', at: 0 };
@@ -66,6 +72,9 @@ let syncStatus = { phase: 'idle', message: '', at: 0 };
 const pendingJobs = new Map();
 const pushTimers = new Map();
 const lastPushAt = new Map();
+let pendingMetaJob = null;
+let metaTimer = null;
+let lastMetaPushAt = 0;
 // Pushes run one after another: a burst of saves must not overlap writes.
 let pushChain = Promise.resolve();
 
@@ -938,6 +947,9 @@ export function cancelScheduledPush() {
   for (const timer of pushTimers.values()) clearTimeout(timer);
   pushTimers.clear();
   pendingJobs.clear();
+  if (metaTimer) clearTimeout(metaTimer);
+  metaTimer = null;
+  pendingMetaJob = null;
 }
 
 export function init() {
@@ -1005,6 +1017,119 @@ async function uploadConflictCopy(provider, conflictKey, bytes, hash) {
   return { key: conflictKey, sha: existing.sha || null };
 }
 
+function supportsLibraryMeta(provider) {
+  return typeof provider?.getLibraryMeta === 'function'
+    && typeof provider?.putLibraryMeta === 'function';
+}
+
+async function fetchRemoteLibraryMeta(provider) {
+  try {
+    return await provider.getLibraryMeta();
+  } catch (error) {
+    if (isSyncError(error) && error.code === SYNC_ERROR.NOT_FOUND) return null;
+    throw error;
+  }
+}
+
+/**
+ * Merge categories and category/archive marks with the remote sidecar and
+ * upload only when the merged result differs. A conditional-write conflict
+ * re-reads the remote once and merges again, so two devices do not overwrite
+ * each other with a stale full snapshot.
+ */
+async function syncLibraryMetaWithProvider(provider, localRaw) {
+  if (!supportsLibraryMeta(provider)) return { supported: false };
+  const localMeta = normalizeLibraryMeta(localRaw);
+  let remote = await fetchRemoteLibraryMeta(provider);
+  let remoteMeta = remote ? parseLibraryMetaBytes(remote.bytes) : normalizeLibraryMeta(null);
+  let merged = mergeLibraryMeta(localMeta, remoteMeta);
+  let remoteSha = remote?.sha || null;
+  let uploaded = false;
+
+  async function upload(result, sha) {
+    const out = await provider.putLibraryMeta(encodeLibraryMeta(result.merged), sha);
+    remoteSha = out.sha || remoteSha;
+    uploaded = true;
+  }
+
+  if (merged.remoteChanged) {
+    try {
+      await upload(merged, remoteSha);
+    } catch (error) {
+      if (!isSyncError(error) || error.code !== SYNC_ERROR.CONFLICT) throw error;
+      remote = await fetchRemoteLibraryMeta(provider);
+      remoteMeta = remote ? parseLibraryMetaBytes(remote.bytes) : normalizeLibraryMeta(null);
+      merged = mergeLibraryMeta(localMeta, remoteMeta);
+      if (merged.remoteChanged) await upload(merged, remote?.sha || null);
+    }
+  }
+
+  return {
+    supported: true,
+    merged: merged.merged,
+    localChanged: merged.localChanged,
+    remoteChanged: merged.remoteChanged,
+    uploaded,
+    sha: remoteSha,
+  };
+}
+
+/** Sync only the library organization sidecar against the active backend. */
+export async function syncLibraryMeta(libraryMeta, { storage } = {}) {
+  if (!configured(storage)) {
+    return { action: 'disabled', message: '未配置同步仓库与令牌' };
+  }
+  const { backend, provider } = contextFor(storage);
+  if (!supportsLibraryMeta(provider)) return { action: 'unsupported', backendId: backend.id };
+  setStatus('syncing', '正在同步分类与归档');
+  try {
+    const out = await syncLibraryMetaWithProvider(provider, libraryMeta);
+    setStatus('synced');
+    return { action: 'synced', backendId: backend.id, ...out };
+  } catch (error) {
+    setStatus('error', describe(error, storage));
+    throw error;
+  }
+}
+
+/**
+ * Queue a background sync of the organization sidecar after a local edit.
+ * `buildPayload` is called when the timer fires so rapid edits collapse into
+ * the latest category/archive state instead of uploading stale snapshots.
+ */
+export function scheduleLibraryMetaPush(buildPayload, {
+  storage,
+  onResult,
+  delay = SYNC_PUSH_DEBOUNCE_MS,
+  minInterval = SYNC_PUSH_MIN_INTERVAL_MS,
+} = {}) {
+  if (!configured(storage)) return { scheduled: false };
+  pendingMetaJob = { buildPayload, storage, onResult };
+  if (metaTimer) clearTimeout(metaTimer);
+  const wait = Math.max(0, delay, minInterval - (Date.now() - lastMetaPushAt));
+  metaTimer = setTimeout(() => {
+    metaTimer = null;
+    const next = pendingMetaJob;
+    pendingMetaJob = null;
+    if (!next) return;
+    pushChain = pushChain.then(() => runScheduledMetaPush(next));
+  }, wait);
+  return { scheduled: true };
+}
+
+async function runScheduledMetaPush(next) {
+  lastMetaPushAt = Date.now();
+  try {
+    const payload = typeof next.buildPayload === 'function' ? next.buildPayload() : next.buildPayload;
+    const result = await syncLibraryMeta(payload, { storage: next.storage });
+    if (typeof next.onResult === 'function') next.onResult(result);
+  } catch (error) {
+    if (typeof next.onResult === 'function') {
+      next.onResult({ action: 'error', reason: (error && error.code) || 'meta-push-failed' });
+    }
+  }
+}
+
 /**
  * Sync the whole project library against one backend.
  *
@@ -1019,7 +1144,7 @@ async function uploadConflictCopy(provider, conflictKey, bytes, hash) {
  *   writes nothing until the user confirms;
  * - a cloud project is imported as a new local record, never over one.
  */
-export async function syncLibrary({ projects = [], confirm = false } = {}, { storage } = {}) {
+export async function syncLibrary({ projects = [], confirm = false, libraryMeta = null } = {}, { storage } = {}) {
   if (!configured(storage)) {
     return { action: 'disabled', message: '未配置同步仓库与令牌' };
   }
@@ -1206,6 +1331,15 @@ export async function syncLibrary({ projects = [], confirm = false } = {}, { sto
       });
     }
 
+    let libraryMetaResult = null;
+    if (libraryMeta) {
+      try {
+        libraryMetaResult = await syncLibraryMetaWithProvider(provider, libraryMeta);
+      } catch (error) {
+        libraryMetaResult = { supported: true, error: describe(error, storage) };
+      }
+    }
+
     const result = {
       action: 'synced',
       uploaded,
@@ -1213,6 +1347,7 @@ export async function syncLibrary({ projects = [], confirm = false } = {}, { sto
       conflicts,
       skipped,
       summary,
+      libraryMeta: libraryMetaResult,
       localCount: projects.length,
       remoteCount: remoteFiles.length,
       backendId: backend.id,
@@ -1228,6 +1363,8 @@ export async function syncLibrary({ projects = [], confirm = false } = {}, { sto
     });
     if (conflicts.length) {
       setStatus('conflict', conflicts.length === 1 ? '1 个工程双方都改过，已保留冲突副本' : `${conflicts.length} 个工程双方都改过，已保留冲突副本`);
+    } else if (libraryMetaResult?.error) {
+      setStatus('error', libraryMetaResult.error);
     } else {
       setStatus('synced');
     }

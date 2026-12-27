@@ -372,6 +372,38 @@ test('library sync uploads, skips unchanged and reads back through WebDAV', asyn
   assert.equal(remote.remoteCount, 2);
   assert.equal(remote.localCount, 0);
 });
+
+test('WebDAV library sync reads and writes the organization sidecar', async () => {
+  const storage = webdavDevice();
+  const server = createFakeWebDavServer();
+  const one = { projectId: 'p-1', name: 'One', bytes: enc('one'), hash: await hashBytes(enc('one')) };
+  const meta = {
+    version: 1,
+    categories: [{ id: 'inbox', name: '未分类', updatedAt: 0 }, { id: 'cat-a', name: '角色', updatedAt: 1 }],
+    projects: { 'p-1': { category: 'cat-a', archived: true, updatedAt: 2 } },
+  };
+  const out = await withFetch(server.fetchImpl, () =>
+    syncLibrary({ projects: [one], confirm: true, libraryMeta: meta }, { storage }));
+  assert.equal(out.libraryMeta.uploaded, true);
+  assert.ok(server.files.has('/dav/projects/library.json'));
+
+  const other = createMemoryStorage();
+  saveCredentials({
+    provider: 'webdav',
+    repo: baseUrl,
+    username: 'alice',
+    password: TEST_PASSWORD,
+  }, other);
+  const pulled = await withFetch(server.fetchImpl, () =>
+    syncLibrary({
+      projects: [one],
+      confirm: true,
+      libraryMeta: { version: 1, categories: [], projects: {} },
+    }, { storage: other }));
+  assert.equal(pulled.libraryMeta.uploaded, false);
+  assert.ok(pulled.libraryMeta.merged.categories.some((item) => item.id === 'cat-a'));
+  assert.equal(pulled.libraryMeta.merged.projects['p-1'].archived, true);
+});
 test('native translator sends only allowlisted DAV payloads and maps responses', async () => {
   const calls = [];
   const invoke = async (command, args) => {

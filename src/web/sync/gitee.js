@@ -9,6 +9,8 @@ import {
   SYNC_MAX_BYTES,
   SYNC_REMOTE_DIR,
   SYNC_TIMEOUT_MS,
+  SYNC_LIBRARY_META_FILE,
+  SYNC_LIBRARY_META_MAX_BYTES,
 } from './config.js';
 import { SYNC_ERROR, SyncError } from './provider.js';
 
@@ -76,6 +78,7 @@ export function createGiteeProvider({
 
   const root = `${base}/repos/${repoPath(repo)}/contents`;
   const dirUrl = `${root}/${encodeURIComponent(remoteDir)}`;
+  const metaUrl = `${dirUrl}/${encodeURIComponent(SYNC_LIBRARY_META_FILE)}`;
   const auth = { authorization: `token ${token}` };
 
   async function request(url, init = {}) {
@@ -155,6 +158,44 @@ export function createGiteeProvider({
     return { sha: body.sha || body.content?.sha || null };
   }
 
+  async function getLibraryMeta() {
+    const res = await request(metaUrl, { headers: { accept: 'application/json' } });
+    if (res.status === 404) return null;
+    if (!res.ok) throw errorFor(res.status, '读取分类与归档');
+    const body = await res.json();
+    if (Array.isArray(body)) return null;
+    if (!body || typeof body.content !== 'string') {
+      throw new SyncError(SYNC_ERROR.REMOTE, 'Gitee 未返回分类与归档内容');
+    }
+    const bytes = decodeBase64(body.content);
+    if (bytes.length > SYNC_LIBRARY_META_MAX_BYTES) {
+      throw new SyncError(SYNC_ERROR.TOO_LARGE, '分类与归档元数据超过大小上限');
+    }
+    return { bytes, sha: body.sha, size: bytes.length };
+  }
+
+  async function putLibraryMeta(bytes, sha) {
+    if (!bytes || typeof bytes.length !== 'number') {
+      throw new SyncError(SYNC_ERROR.REMOTE, '分类与归档元数据为空');
+    }
+    if (bytes.length > SYNC_LIBRARY_META_MAX_BYTES) {
+      throw new SyncError(SYNC_ERROR.TOO_LARGE, '分类与归档元数据超过大小上限');
+    }
+    const payload = {
+      content: encodeBase64(bytes),
+      message: sha ? 'sync: update library metadata' : 'sync: add library metadata',
+    };
+    if (sha) payload.sha = sha;
+    const res = await request(metaUrl, {
+      method: sha ? 'PUT' : 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw errorFor(res.status, sha ? '更新分类与归档' : '创建分类与归档');
+    const body = await res.json().catch(() => ({}));
+    return { sha: body.sha || body.content?.sha || null };
+  }
+
   async function remove(key, sha) {
     if (!sha) throw new SyncError(SYNC_ERROR.CONFLICT, '删除远端文件需要 sha');
     const res = await request(fileUrl(key), {
@@ -175,9 +216,10 @@ export function createGiteeProvider({
     conditionalWrite: true,
     list: true,
     remove: true,
+    libraryMeta: true,
     maxBytes,
     provider: 'gitee',
   });
 
-  return { list, get, put, remove, probe, capabilities, repo, dir: remoteDir };
+  return { list, get, put, remove, getLibraryMeta, putLibraryMeta, probe, capabilities, repo, dir: remoteDir };
 }
