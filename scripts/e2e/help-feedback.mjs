@@ -4,6 +4,8 @@ import { readStoredZip } from "../../src/web/zip.js";
 
 const { assert, runStep } = harness;
 
+const pkgVersion = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
+
 const ALLOWED_LINKS = [
   "https://github.com/phonedu/Pixweft",
   "https://github.com/phonedu/Pixweft/blob/main/docs/USER-GUIDE.md",
@@ -14,6 +16,14 @@ const ALLOWED_LINKS = [
   "https://github.com/phonedu/Pixweft/issues",
   "https://github.com/phonedu/Pixweft/issues/new",
   "https://phonedu.github.io/Pixweft/",
+];
+
+const ABOUT_LINKS = [
+  "https://phonedu.github.io/Pixweft/",
+  "https://github.com/phonedu/Pixweft",
+  "https://github.com/phonedu/Pixweft/blob/main/CHANGELOG.md",
+  "https://github.com/phonedu/Pixweft/blob/main/THIRD_PARTY.md",
+  "https://github.com/phonedu/Pixweft/blob/main/LICENSE",
 ];
 
 async function openHelpPage(page, base, mobile = false) {
@@ -123,6 +133,102 @@ export async function run(ctx) {
         && clicked.opened[0].features.includes("noopener"),
         `guide link did not open a new tab: ${JSON.stringify(clicked)}`);
       assert(clicked.url.startsWith(`${base}/`), `external link navigated the app page: ${clicked.url}`);
+    });
+
+    await runStep("about page shows separate app version and build, verified links and quiet legal copy", async () => {
+      await dp.evaluate(() => window.__openSettings("about"));
+      await dp.waitForSelector('.settings-panel.on[data-settings-panel="about"]');
+      const info = await dp.evaluate(() => {
+        const panel = document.querySelector('.settings-panel.on[data-settings-panel="about"]');
+        const content = document.querySelector(".settings-content");
+        const legal = panel.querySelector(".about-legal");
+        const row = panel.querySelector(".settings-row");
+        const links = [...panel.querySelectorAll("a[data-external]")].map((a) => ({
+          href: a.getAttribute("href"),
+          target: a.getAttribute("target"),
+          rel: a.getAttribute("rel") || "",
+        }));
+        return {
+          version: panel.querySelector("#settings-version")?.textContent?.trim(),
+          build: panel.querySelector("#settings-build")?.textContent?.trim(),
+          labels: [...panel.querySelectorAll(".settings-row > span:first-child")].map((el) => el.textContent.trim()),
+          links,
+          note: panel.querySelector(".about-note")?.textContent || "",
+          legal: legal?.textContent || "",
+          legalFont: parseFloat(getComputedStyle(legal).fontSize),
+          rowFont: parseFloat(getComputedStyle(row).fontSize),
+          overflow: content.scrollWidth - content.clientWidth,
+        };
+      });
+      assert(info.version === `v${pkgVersion}`, `about app version wrong: ${info.version} (expected v${pkgVersion})`);
+      assert(/^\d{8}\.\d{2}$/.test(info.build || ""), `about build wrong: ${info.build}`);
+      assert(!info.labels.includes("版权") && !info.labels.includes("许可"),
+        `copyright/license must be quiet legal text, not full rows: ${JSON.stringify(info.labels)}`);
+      assert(info.legal.includes("Copyright © 2026 phonedu")
+        && info.legal.includes("Mozilla Public License 2.0")
+        && info.legal.includes("不附带任何明示或默示担保"),
+        `about legal text missing copyright/license/disclaimer: ${info.legal}`);
+      assert(info.legalFont < info.rowFont,
+        `about legal text must be smaller than rows: ${JSON.stringify({ legal: info.legalFont, row: info.rowFont })}`);
+      assert(info.note.includes("版本") && info.note.includes("构建号") && info.note.includes("运行日志"),
+        `about note missing feedback/run-log guidance: ${info.note}`);
+      for (const expected of ABOUT_LINKS) {
+        assert(info.links.some((link) => link.href === expected),
+          `about link missing: ${expected}`);
+      }
+      assert(info.links.every((link) => link.target === "_blank" && link.rel.includes("noopener")),
+        `about external links lost target/rel: ${JSON.stringify(info.links)}`);
+      assert(info.overflow <= 1, `desktop about has horizontal overflow: ${info.overflow}`);
+
+      await stubWindowOpen(dp);
+      const clicked = await dp.evaluate(() => {
+        const link = document.querySelector('.settings-panel.on[data-settings-panel="about"] a[href$="/LICENSE"]');
+        link.click();
+        return { opened: window.__opened, url: location.href };
+      });
+      assert(clicked.opened.length === 1 && clicked.opened[0].target === "_blank"
+        && clicked.opened[0].url.endsWith("/LICENSE"),
+        `about license link did not open a new tab: ${JSON.stringify(clicked)}`);
+      assert(clicked.url.startsWith(`${base}/`), `about external link navigated the app page: ${clicked.url}`);
+    });
+
+    await runStep("narrow about page fits 390px with version, links and small legal text", async () => {
+      await mp.goto(`${base}/`);
+      await mp.waitForSelector("#projects-dialog:not([hidden])");
+      await mp.waitForFunction(() => Boolean(document.querySelector('#home-nav [data-home-tab="settings"]')));
+      await mp.locator('#home-nav [data-home-tab="settings"]').click();
+      await mp.waitForSelector("#settings-dialog:not([hidden])");
+      await mp.locator('#settings-nav-list [data-settings-cat="about"]').click();
+      await mp.waitForFunction(() => document.querySelector("#settings-shell").dataset.detail === "1");
+      await mp.waitForFunction(() => document.querySelector('.settings-panel.on')?.dataset?.settingsPanel === "about");
+      await mp.waitForTimeout(360);
+      const narrow = await mp.evaluate(() => {
+        const content = document.querySelector(".settings-content");
+        const panel = document.querySelector(".settings-panel.on");
+        const legal = panel.querySelector(".about-legal");
+        const links = [...panel.querySelectorAll("a[data-external]")];
+        const legalBox = legal.getBoundingClientRect().toJSON();
+        const contentBox = content.getBoundingClientRect().toJSON();
+        return {
+          overflow: content.scrollWidth - content.clientWidth,
+          panelOverflow: panel.scrollWidth - panel.clientWidth,
+          version: panel.querySelector("#settings-version")?.textContent?.trim(),
+          build: panel.querySelector("#settings-build")?.textContent?.trim(),
+          legalFont: parseFloat(getComputedStyle(legal).fontSize),
+          legalRight: legalBox.right,
+          contentRight: contentBox.right,
+          linksClipped: links.some((a) => a.getBoundingClientRect().right > contentBox.right + 1),
+          linkCount: links.length,
+        };
+      });
+      assert(narrow.overflow <= 1 && narrow.panelOverflow <= 1,
+        `narrow about overflows horizontally: ${JSON.stringify(narrow)}`);
+      assert(narrow.version === `v${pkgVersion}` && /^\d{8}\.\d{2}$/.test(narrow.build || ""),
+        `narrow about version/build wrong: ${JSON.stringify(narrow)}`);
+      assert(narrow.legalRight <= narrow.contentRight + 1 && narrow.legalFont >= 12,
+        `narrow about legal text clipped or too small: ${JSON.stringify(narrow)}`);
+      assert(!narrow.linksClipped && narrow.linkCount >= ABOUT_LINKS.length,
+        `narrow about links clipped: ${JSON.stringify(narrow)}`);
     });
 
     await runStep("narrow help page keeps push-page layout, readable shortcuts and external links", async () => {

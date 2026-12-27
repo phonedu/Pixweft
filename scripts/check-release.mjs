@@ -19,6 +19,23 @@ const macos = parse("src/crates/pixel-desktop/tauri.macos.conf.json");
 if (conf.version !== pkg.version) {
   errors.push(`tauri.conf.json version ${conf.version} != package.json version ${pkg.version}`);
 }
+const stateSource = read("src/web/state.js");
+const appVersion = /export const APP_VERSION = '([^']+)'/.exec(stateSource)?.[1];
+if (appVersion !== pkg.version) {
+  errors.push(`src/web/state.js APP_VERSION ${appVersion} != package.json version ${pkg.version}`);
+}
+for (const page of ["website/index.html", "website/en.html", "website/download.html"]) {
+  const html = read(page);
+  for (const match of html.matchAll(/v(\d+\.\d+\.\d+)/g)) {
+    if (match[1] !== pkg.version) errors.push(`${page}: stale version v${match[1]} (expected v${pkg.version})`);
+  }
+  if (page === "website/index.html") {
+    const softwareVersion = /"softwareVersion":"([^"]+)"/.exec(html)?.[1];
+    if (softwareVersion !== pkg.version) {
+      errors.push(`website/index.html: softwareVersion ${softwareVersion} != ${pkg.version}`);
+    }
+  }
+}
 if (conf.bundle?.active !== true) errors.push("bundle.active must be true");
 if (conf.bundle?.publisher !== "phonedu") errors.push("bundle.publisher must be phonedu");
 if (conf.bundle?.license !== "MPL-2.0") errors.push("bundle.license must be MPL-2.0");

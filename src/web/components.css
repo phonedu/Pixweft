@@ -3761,6 +3761,18 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
   font-size: var(--font-12);
   line-height: 1.55;
 }
+#settings-dialog .about-legal {
+  margin: 0;
+  padding: 0 20px 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-11);
+  line-height: 1.55;
+}
+#settings-dialog .about-legal a {
+  color: var(--brand-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 #settings-dialog .help-faq-item { padding: 12px 20px; }
 #settings-dialog .help-faq-item b {
   display: block;
@@ -4384,6 +4396,7 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
   #settings-dialog .settings-row > button { height: 44px; margin-inline-start: auto; font-size: var(--font-15); }
   #settings-dialog .help-steps { padding: 14px 16px 14px 34px; font-size: var(--font-15); }
   #settings-dialog .help-note { padding: 12px 16px; font-size: var(--font-13); }
+  #settings-dialog .about-legal { padding: 0 16px 8px; font-size: var(--font-12); }
   #settings-dialog .help-faq-item { padding: 12px 16px; }
   #settings-dialog .help-faq-item b { font-size: var(--font-15); }
   #settings-dialog .help-faq-item p { font-size: var(--font-13); }

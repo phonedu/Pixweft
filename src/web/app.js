@@ -60,7 +60,7 @@ import {
   validateTheme,
   withAlpha,
 } from './themes.js';
-import { state, ui, BUILD, DEBUG, LAST_PROJECT_KEY, layerIndex } from './state.js';
+import { state, ui, APP_VERSION, BUILD, DEBUG, LAST_PROJECT_KEY, layerIndex } from './state.js';
 import { $, playPageEnter } from './dom.js';
 import * as store from './storage.js';
 import { hexToRgba, rgbaToPacked, packedToRgba, rgbaToHex } from './color.js';
@@ -4423,6 +4423,7 @@ function wire() {
     event.preventDefault();
     event.stopPropagation();
   }, true);
+  $('#settings-version').textContent = `v${APP_VERSION}`;
   $('#settings-build').textContent = BUILD;
 
   function cycleDoc(delta) {
