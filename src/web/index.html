@@ -745,9 +745,10 @@
           <option value="gif">GIF</option>
           <option value="apng">APNG</option>
           <option value="sheet">精灵表</option>
+          <option value="publish">发布预处理（ZIP）</option>
         </select>
       </label>
-      <label>倍率
+      <label id="export-scale-field">倍率
         <select id="export-scale">
           <option value="1">1×</option>
           <option value="2">2×</option>
@@ -768,7 +769,7 @@
         <select id="export-tag"></select>
       </label>
     </div>
-    <div class="dialog-row">
+    <div class="dialog-row" id="export-background-row">
       <label>背景
         <select id="export-background">
           <option value="document">文档背景</option>
@@ -797,6 +798,40 @@
       <label>帧名模板 <input id="export-template" type="text" maxlength="120" value="{name}_{index}" placeholder="{name}_{index}"></label>
     </div>
     <p id="export-sheet-hint" class="dialog-hint" hidden></p>
+    <div id="export-publish-section" hidden>
+      <div class="publish-presets" role="group" aria-label="发布平台预设">
+        <label class="publish-preset"><input type="checkbox" data-publish-preset="xiaohongshu" value="xiaohongshu" checked><span><strong>小红书 3:4</strong><small>1242×1660 · ≤2MB</small></span></label>
+        <label class="publish-preset"><input type="checkbox" data-publish-preset="wechat-cover" value="wechat-cover"><span><strong>微信公众号头图 2.35:1</strong><small>900×383 · 中央 1:1 安全区</small></span></label>
+        <label class="publish-preset"><input type="checkbox" data-publish-preset="wechat-secondary" value="wechat-secondary"><span><strong>微信公众号次条 1:1</strong><small>500×500 · 不透明底</small></span></label>
+        <label class="publish-preset"><input type="checkbox" data-publish-preset="moments" value="moments"><span><strong>朋友圈单图 1:1</strong><small>1080×1080 · 可保留透明</small></span></label>
+        <label class="publish-preset"><input type="checkbox" data-publish-preset="moments-grid" value="moments-grid"><span><strong>朋友圈九宫格 3×3</strong><small>1080×1080 + 9 张 360×360</small></span></label>
+        <label class="publish-preset"><input type="checkbox" data-publish-preset="bilibili" value="bilibili"><span><strong>B 站图片动态</strong><small>整数倍放大到宽高 ≥421</small></span></label>
+        <label class="publish-preset"><input type="checkbox" data-publish-preset="heybox" value="heybox"><span><strong>小黑盒封面 1:1</strong><small>1080×1080 · 强制不透明</small></span></label>
+      </div>
+      <div class="dialog-row">
+        <label>填充背景
+          <select id="export-publish-background">
+            <option value="auto">自动（画面主色）</option>
+            <option value="white">白色</option>
+            <option value="black">黑色</option>
+            <option value="transparent">保留透明（仅支持透明的平台）</option>
+          </select>
+        </label>
+        <label>输出格式
+          <select id="export-publish-format">
+            <option value="auto">自动（PNG 优先，超体积转 JPEG）</option>
+            <option value="png">PNG 无损</option>
+            <option value="jpeg">JPEG 体积优先</option>
+          </select>
+        </label>
+      </div>
+      <div class="dialog-row">
+        <label>Alt text / 图片描述
+          <input id="export-publish-alt" type="text" maxlength="300" placeholder="可选；PNG 写入 Description，JPEG 在报告提示手动填写">
+        </label>
+      </div>
+      <p id="export-publish-hint" class="dialog-hint">按平台容器做整数倍最近邻放大 + 居中填充/裁切，不做非整数倍缩放；多选平台后一次生成 ZIP（图片 + publish-report.md）。平台规格为配置化基线，接入前请以官方说明或实测校准。</p>
+    </div>
     <div class="export-credit" id="export-credit-section">
       <div class="export-credit-head">
         <label class="export-credit-master">
@@ -879,7 +914,7 @@
     <div class="dialog-row">
       <label>文件名 <input id="export-name" type="text" maxlength="120"></label>
     </div>
-    <div class="dialog-row">
+    <div class="dialog-row" id="export-package-row">
       <label><input id="export-package" type="checkbox"> 打包为交付档案 ZIP（含 .pxproj、README、LICENSE 与清单）</label>
     </div>
     <p id="export-package-hint" class="dialog-hint">归档预设默认打包；包内含本次导出物与工程源文件，不自动上传。</p>

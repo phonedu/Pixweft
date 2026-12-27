@@ -91,6 +91,14 @@ import {
   deliveryPackageName,
 } from './delivery.js';
 import {
+  PUBLISH_BACKGROUNDS,
+  PUBLISH_FORMATS,
+  decodePngRgba,
+  generatePublishOutputs,
+  publishPackageName,
+  publishPreset,
+} from './publish.js';
+import {
   appendTraceEntry,
   authorMetadata,
   buildWatermarkOverlay,
@@ -2866,6 +2874,12 @@ function saveExportPrefs() {
       watermarkOpacity: $('#export-watermark-opacity').value,
       trace: $('#export-trace').checked,
       package: $('#export-package').checked,
+      publishPresets: [...document.querySelectorAll('[data-publish-preset]')]
+        .filter((input) => input.checked)
+        .map((input) => input.value),
+      publishBackground: $('#export-publish-background').value,
+      publishFormat: $('#export-publish-format').value,
+      publishAlt: $('#export-publish-alt').value.slice(0, 300),
     });
   } catch {
     // A full/blocked store only loses remembered preferences.
@@ -2920,6 +2934,16 @@ function refreshExportTags() {
 function updateExportInfo() {
   if (!state.session) return;
   const format = $('#export-format').value;
+  if (format === 'publish') {
+    const selected = [...document.querySelectorAll('[data-publish-preset]')]
+      .filter((input) => input.checked)
+      .map((input) => input.value);
+    const note = selected.length
+      ? `发布包 ZIP（图片 + publish-report.md） · 源画布 ${state.cw}×${state.ch}px`
+      : '请至少勾选一个发布平台';
+    $('#export-info').textContent = `${selected.length} 个平台 · ${note}`;
+    return;
+  }
   const scale = Number($('#export-scale').value) || 1;
   const indices = format === 'png' ? [ui.frame] : exportIndices();
   const count = indices.length;
@@ -3026,12 +3050,25 @@ export function syncExportFields() {
   const format = $('#export-format').value;
   const isPng = format === 'png';
   const isSheet = format === 'sheet';
-  $('#export-range-row').hidden = isPng;
-  $('#export-tag-field').hidden = isPng || $('#export-range').value !== 'tag';
-  $('#export-loop-field').hidden = isPng || isSheet;
+  const isPublish = format === 'publish';
+  $('#export-scale-field').hidden = isPublish;
+  $('#export-range-row').hidden = isPng || isPublish;
+  $('#export-tag-field').hidden = isPng || isPublish || $('#export-range').value !== 'tag';
+  $('#export-background-row').hidden = isPublish;
+  $('#export-loop-field').hidden = isPng || isSheet || isPublish;
   $('#export-sheet-row').hidden = !isSheet;
   $('#export-sheet-layout-row').hidden = !isSheet;
   $('#export-template-row').hidden = !isSheet;
+  $('#export-publish-section').hidden = !isPublish;
+  $('#export-package-row').hidden = isPublish;
+  $('#export-package-hint').hidden = isPublish;
+  $('#export-trace-group').hidden = isPublish;
+  const metadataHint = $('#export-metadata-group .dialog-hint');
+  if (metadataHint) {
+    metadataHint.textContent = isPublish
+      ? '把作者档案写入 PNG 的 iTXt 元数据（JPEG 不嵌入，将在报告中说明）；关闭后不写作者字段。'
+      : '把作者档案写入导出图像/精灵表的内嵌元数据；关闭后不写作者字段。';
+  }
   const sheetHint = $('#export-sheet-hint');
   sheetHint.hidden = !isSheet;
   if (isSheet) {
@@ -3072,6 +3109,23 @@ export function openExportDialog() {
     $('#export-watermark-opacity').value = String(prefs.watermarkOpacity);
   }
   $('#export-trace').checked = prefs.trace === true;
+  const savedPublishPresets = Array.isArray(prefs.publishPresets)
+    ? prefs.publishPresets.filter((id) => publishPreset(id))
+    : null;
+  document.querySelectorAll('[data-publish-preset]').forEach((input) => {
+    input.checked = savedPublishPresets
+      ? savedPublishPresets.includes(input.value)
+      : input.value === 'xiaohongshu';
+  });
+  if (PUBLISH_BACKGROUNDS.includes(prefs.publishBackground)) {
+    $('#export-publish-background').value = prefs.publishBackground;
+  }
+  if (PUBLISH_FORMATS.includes(prefs.publishFormat)) {
+    $('#export-publish-format').value = prefs.publishFormat;
+  }
+  $('#export-publish-alt').value = typeof prefs.publishAlt === 'string'
+    ? prefs.publishAlt.slice(0, 300)
+    : '';
   $('#export-package').checked = typeof prefs.package === 'boolean'
     ? prefs.package
     : Boolean(EXPORT_PRESETS[$('#export-preset').value]?.package);
@@ -3114,18 +3168,108 @@ export function closeExportDialog() {
   $('#export-dialog').hidden = true;
 }
 
+async function runPublishExportFlow(base, exportedAt) {
+  const presetIds = [...document.querySelectorAll('[data-publish-preset]')]
+    .filter((input) => input.checked)
+    .map((input) => input.value)
+    .filter((id) => publishPreset(id));
+  if (!presetIds.length) {
+    toast('请至少勾选一个发布平台');
+    return;
+  }
+  const backgroundChoice = $('#export-publish-background').value;
+  const formatPreference = $('#export-publish-format').value;
+  const altText = $('#export-publish-alt').value.trim().slice(0, 300);
+  const credit = exportCreditEffective({
+    credit: $('#export-credit').checked,
+    watermark: $('#export-watermark').checked,
+    metadata: $('#export-metadata').checked,
+    trace: false,
+  });
+  let watermarkUsed = false;
+  try {
+    const profile = loadAuthor();
+    const hasIdentity = Boolean(
+      profile.name || profile.handle || profile.homepage || profile.signature
+      || profile.copyright || profile.license
+    );
+    // Always export a clean 1× transparent frame; publishing applies its own
+    // background, integer scaling and per-target signature/overlay policy.
+    state.session.clear_export_watermark();
+    state.session.clear_export_metadata();
+    state.session.clear_export_trace_id();
+    const sourcePng = state.session.export_png_ex(ui.frame, 1, false);
+    const source = await decodePngRgba(sourcePng);
+    const metadataOn = credit.on && credit.metadata && hasIdentity;
+    const buildWatermark = credit.on && credit.watermark && hasIdentity
+      ? async (width, height) => {
+          if (width * height > 2048 * 2048) return null;
+          const overlay = await buildWatermarkOverlay(profile, {
+            width,
+            height,
+            kind: $('#export-watermark-kind').value,
+            position: $('#export-watermark-pos').value,
+            opacity: Number($('#export-watermark-opacity').value) / 100,
+          });
+          if (overlay) watermarkUsed = true;
+          return overlay;
+        }
+      : null;
+    const generated = await generatePublishOutputs({
+      sourceWidth: source.width,
+      sourceHeight: source.height,
+      sourceRgba: source.rgba,
+      presetIds,
+      backgroundChoice,
+      formatPreference,
+      altText,
+      metadata: authorMetadata(profile),
+      metadataOn,
+      buildWatermark,
+      projectName: currentName(),
+      generatedAt: exportedAt,
+    });
+    const reportBytes = new TextEncoder().encode(generated.report);
+    const packageEntries = [
+      ...generated.outputs.map((item) => ({ name: item.name, data: item.data })),
+      { name: 'publish-report.md', data: reportBytes },
+    ];
+    const zip = storeZip(packageEntries);
+    const packageName = publishPackageName(base);
+    if (!(await download(zip, packageName, 'application/zip'))) return;
+    diag('export.done', {
+      enums: { format: 'publish' },
+      nums: { frames: 1, files: generated.outputs.length },
+      bools: { package: true, watermark: watermarkUsed, metadata: metadataOn, trace: false },
+    });
+    toast(`已导出发布包 ZIP（${generated.imageCount} 张图片 + 报告）`);
+    closeExportDialog();
+  } catch (e) {
+    diagError('export.failed', e, { enums: { format: 'publish' } });
+    toast(`发布预处理失败：${e.message || e}`);
+  } finally {
+    state.session.clear_export_watermark();
+    state.session.clear_export_metadata();
+    state.session.clear_export_trace_id();
+  }
+}
+
 export async function runExport() {
   if (!state.session) return;
   saveExportPrefs();
   const format = $('#export-format').value;
+  const base = safeBaseName($('#export-name').value, currentName());
+  const exportedAt = Date.now();
+  if (format === 'publish') {
+    await runPublishExportFlow(base, exportedAt);
+    return;
+  }
   const scale = Number($('#export-scale').value);
   const background = $('#export-background').value === 'document';
-  const base = safeBaseName($('#export-name').value, currentName());
   const packageIt = $('#export-package').checked;
   const presetKey = Object.hasOwn(EXPORT_PRESETS, $('#export-preset').value)
     ? $('#export-preset').value
     : 'deliver';
-  const exportedAt = Date.now();
   const diagFormat = packageIt ? 'package' : (['png', 'gif', 'apng', 'sheet'].includes(format) ? format : 'other');
   const indices = format === 'png' ? [ui.frame] : exportIndices();
   if (format !== 'png' && !indices.length) {

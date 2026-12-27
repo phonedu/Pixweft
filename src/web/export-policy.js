@@ -1,7 +1,7 @@
 // Headless export policy: file naming, frame ranges, sprite-sheet geometry and
 // trace preconditions. Pure functions so the dialog and tests share one rule.
 
-export const EXPORT_FORMATS = ['png', 'gif', 'apng', 'sheet'];
+export const EXPORT_FORMATS = ['png', 'gif', 'apng', 'sheet', 'publish'];
 export const EXPORT_RANGES = ['current', 'all', 'tag'];
 export const EXPORT_PRESETS = {
   publish: { watermark: true, metadata: true, trace: false, package: false },

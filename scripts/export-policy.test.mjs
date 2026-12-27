@@ -124,13 +124,14 @@ test('sprite sheet presets carry layout defaults and reject invalid layout/templ
 });
 
 test('export file names cover every format and its companion JSON', () => {
-  assert.deepEqual(EXPORT_FORMATS, ['png', 'gif', 'apng', 'sheet']);
+  assert.deepEqual(EXPORT_FORMATS, ['png', 'gif', 'apng', 'sheet', 'publish']);
   assert.deepEqual(EXPORT_RANGES, ['current', 'all', 'tag']);
   assert.deepEqual(exportFileNames('png', 'hero', 2), ['hero@2x.png']);
   assert.deepEqual(exportFileNames('png', 'hero'), ['hero@1x.png']);
   assert.deepEqual(exportFileNames('gif', 'hero', 2), ['hero.gif']);
   assert.deepEqual(exportFileNames('apng', 'hero', 2), ['hero.apng']);
   assert.deepEqual(exportFileNames('sheet', 'hero', 2), ['hero.png', 'hero.json']);
+  assert.deepEqual(exportFileNames('publish', 'hero', 2), []);
   assert.deepEqual(exportFileNames('unknown', 'hero', 2), []);
 });
 

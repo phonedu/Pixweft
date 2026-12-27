@@ -4402,11 +4402,14 @@ function wire() {
     '#export-background', '#export-loop', '#export-columns',
     '#export-spacing', '#export-margin', '#export-padding',
     '#export-extrude', '#export-template',
-    '#export-package',
+    '#export-package', '#export-publish-background', '#export-publish-format',
   ]) {
     $(id).addEventListener('input', () => syncExportFields());
     $(id).addEventListener('change', () => syncExportFields());
   }
+  document.querySelectorAll('[data-publish-preset]').forEach((input) => {
+    input.addEventListener('change', () => syncExportFields());
+  });
   $('#export-sheet-preset').addEventListener(
     'change',
     () => applySheetPreset($('#export-sheet-preset').value)
