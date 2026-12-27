@@ -2368,20 +2368,24 @@ function wireHomeLibraryControls() {
     if (event.target.closest('#library-menu') || event.target.closest(LIB_MENU_TRIGGERS)) return;
     closeLibraryMenu();
   });
+  // Capture so closing the library popup or move dialog never falls through to
+  // the editor's Escape handler (which would also dismiss the whole home screen).
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     const menu = $('#library-menu');
     if (menu && !menu.hidden) {
       closeLibraryMenu();
       event.preventDefault();
+      event.stopPropagation();
       return;
     }
     const move = $('#library-move-dialog');
     if (move && !move.hidden) {
       closeMoveDialog();
       event.preventDefault();
+      event.stopPropagation();
     }
-  });
+  }, true);
 }
 
 async function renderProjectsGallery() {

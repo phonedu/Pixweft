@@ -334,6 +334,9 @@ export async function run(ctx) {
           dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
           sectionOverflow: section.scrollWidth - section.clientWidth,
           options: presets.length,
+          sectionWidth: section.clientWidth,
+          controls: ["#export-publish-background", "#export-publish-format", "#export-publish-alt"]
+            .map((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().width)),
           clipped: presets.filter((el) => {
             const r = el.getBoundingClientRect();
             return r.left < rect.left - 1 || r.right > rect.right + 1;
@@ -346,6 +349,8 @@ export async function run(ctx) {
         `390px publish content overflows: ${JSON.stringify(layout)}`);
       assert(layout.options === 7 && layout.clipped === 0,
         `390px preset cards clipped: ${JSON.stringify(layout)}`);
+      assert(layout.controls.every((width) => width >= layout.sectionWidth - 2),
+        `390px publish controls should each take a full row: ${JSON.stringify(layout)}`);
       assert((await page.locator("#export-info").textContent()).includes("2 个平台"),
         "390px publish summary did not update");
       await page.locator("#export-cancel").click();

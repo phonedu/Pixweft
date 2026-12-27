@@ -1027,6 +1027,13 @@ export async function run(ctx) {
         await p.locator("#libFilter").click();
         await p.locator('#library-menu [data-libact="lsort:edit"]').click();
         await p.waitForFunction(() => localStorage.getItem("pixeltool:library:sort") === "edit");
+        // Escape should dismiss only the open library popup, not the home dialog behind it.
+        await p.locator("#libMore").click();
+        await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);
+        await p.keyboard.press("Escape");
+        await p.waitForFunction(() => document.querySelector("#library-menu").hidden);
+        const escState = await p.evaluate(() => ({ home: !document.querySelector("#projects-dialog").hidden }));
+        assert(escState.home, `Escape closed the home dialog along with the library menu: ${JSON.stringify(escState)}`);
       } finally {
         await fresh.close();
       }
