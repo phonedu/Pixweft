@@ -2767,7 +2767,6 @@ html[data-hand="left"] #panels.collapsed {
   position: relative;
   gap: 0;
   padding: 0;
-  overflow: hidden;
   border-radius: var(--radius-12);
   border: 1px solid var(--line-soft);
   background: var(--surface-panel);
@@ -2779,6 +2778,9 @@ html[data-hand="left"] #panels.collapsed {
   border-color: var(--brand-text);
   background: var(--state-selected, var(--state-hover));
 }
+/* No overflow clip on the card: the ⋯ menu is positioned inside it and must
+   be able to extend past the card edge. The top corners are rounded on the
+   thumbnail slot itself instead. */
 #projects-list .project-card.hcard .project-thumb {
   display: block;
   width: 100%;
@@ -2786,7 +2788,9 @@ html[data-hand="left"] #panels.collapsed {
   aspect-ratio: 1;
   flex: none;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-12);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 #projects-list .project-card.hcard .project-thumb img {
   padding: 14%;
@@ -2816,10 +2820,26 @@ html[data-hand="left"] #panels.collapsed {
 }
 .project-time { color: var(--text-secondary); font-size: var(--font-11); white-space: nowrap; }
 .hcm-time { padding: 0 2px; }
-.project-menu { min-width: 176px; }
+.project-menu { min-width: 176px; padding: 6px; gap: 1px; border-radius: var(--radius-12); }
+.project-menu.is-up { top: auto; bottom: 30px; }
+.project-menu .project-action {
+  height: auto;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--font-13);
+  font-weight: 500;
+}
+.project-menu .project-action:hover,
+.project-menu .project-action:focus-visible { background: var(--state-hover); color: var(--text-primary); }
+.project-menu .project-action.danger,
+.project-menu .project-action.danger:hover,
+.project-menu .project-action.danger:focus-visible { color: var(--status-danger-text); }
 .project-menu-sep {
   height: .5px;
-  margin: 3px 4px;
+  margin: 4px 6px;
   background: var(--line-hairline);
 }
 .project-card.lrow {
@@ -2828,8 +2848,8 @@ html[data-hand="left"] #panels.collapsed {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--radius-8);
+  padding: 10px 12px 10px 10px;
+  border-radius: var(--radius-12);
   border: 1px solid var(--line-soft);
   background: var(--surface-panel);
   min-width: 0;
@@ -2843,33 +2863,24 @@ html[data-hand="left"] #panels.collapsed {
   width: 44px;
   height: 44px;
   flex: none;
-  border-radius: var(--radius-6);
+  border-radius: var(--radius-8);
 }
 .lrow-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
   flex: 1 1 auto;
 }
 .lrow-main .project-meta { padding-inline: 2px; }
+/* Rows keep name + time + ⋯ on one line; the time hugs the ⋯ button instead
+   of sitting in a fixed right-hand column that never lines up. */
 .lrow-d.c-time {
   flex: none;
-  min-width: 82px;
   text-align: end;
   font-size: var(--font-11);
   color: var(--text-secondary);
 }
-.lhead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 10px 2px;
-  color: var(--text-secondary);
-  font-size: var(--font-11);
-}
-.lhead .lh-name { flex: 1; padding-inline-start: 96px; }
-.lhead .lh-tail { min-width: 82px; }
 #projects-list .hc-check {
   width: 24px;
   height: 24px;
@@ -2897,41 +2908,16 @@ html[data-hand="left"] #panels.collapsed {
 #projects-list .hc-check:focus-visible { opacity: 1; }
 #home-lib[data-sel="1"] #projects-list .hc-check,
 #projects-list .project-card[data-sel="1"] .hc-check { opacity: 1; }
-#projects-list .project-card.hcard .hc-check { position: absolute; top: 10px; inset-inline-start: 10px; z-index: 2; }
-.tgroup { display: flex; gap: 10px; align-items: stretch; }
-.tg-rail {
-  width: 14px;
-  flex: none;
-  display: flex;
-  justify-content: center;
-  position: relative;
-  padding-top: 8px;
-}
-.tg-rail::before {
-  content: "";
-  position: absolute;
-  top: 14px;
-  bottom: -10px;
-  width: 1px;
-  background: var(--line-hairline);
-}
-.tgroup:last-child .tg-rail::before { display: none; }
-.tg-dot {
-  width: 8px;
-  height: 8px;
-  margin-top: 5px;
-  border-radius: 50%;
-  background: var(--brand-fill);
-  box-shadow: 0 0 0 3px var(--surface-desk);
-  position: relative;
-  z-index: 1;
-}
-.tg-main { flex: 1 1 auto; min-width: 0; }
+/* Selection check overlays the thumbnail's top-left corner for every card
+   shape; it takes no layout space, so names and thumbnails align across rows. */
+#projects-list .project-card .hc-check { position: absolute; top: 10px; inset-inline-start: 10px; z-index: 2; }
+.tgroup { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tg-label {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  margin: 0 0 6px;
+  padding: 0 2px;
+  margin: 0;
   font-size: var(--font-12);
   font-weight: 600;
   color: var(--text-secondary);
@@ -3018,7 +3004,7 @@ html[data-hand="left"] #panels.collapsed {
 }
 .library-menu[hidden] { display: none; }
 .library-menu .menu-label {
-  padding: 8px 8px 3px 32px;
+  padding: 8px 8px 3px;
   font-size: 10px;
   line-height: 14px;
   font-weight: 600;
@@ -3078,6 +3064,36 @@ html[data-hand="left"] #panels.collapsed {
   color: var(--brand-text);
 }
 .library-menu .ck svg { width: 14px; height: 14px; }
+/* Sort rows: label on the left, the two direction choices on the right. */
+.library-menu .menu-sort-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius-8);
+  color: var(--text-primary);
+  font-size: var(--font-13);
+  font-weight: 500;
+  line-height: 1.2;
+}
+.library-menu .menu-sort-row.is-on { color: var(--brand-text); }
+.library-menu .menu-sort-row.is-on .mi-ic { color: var(--brand-text); }
+.library-menu .menu-sort-row .mi-tx { flex: 1 1 auto; min-width: 0; text-align: start; white-space: nowrap; }
+.library-menu .menu-dirs { display: inline-flex; gap: 2px; flex: none; }
+.library-menu .menu-dir {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--radius-6);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-11);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.library-menu .menu-dir:hover,
+.library-menu .menu-dir:focus-visible { background: var(--state-hover); color: var(--text-primary); outline: none; }
+.library-menu .menu-dir.is-on { background: var(--state-selected); color: var(--brand-text); font-weight: 600; }
 .library-menu .menu-sep { height: .5px; margin: 4px 8px; background: var(--line-hairline); }
 .library-menu .menu-note {
   display: flex;
@@ -3142,9 +3158,8 @@ html[data-hand="left"] #panels.collapsed {
   .lib-chip-add { width: var(--control-28, 28px); height: var(--control-28, 28px); padding: 0; }
   .lib-chip-add-txt { display: none; }
   .hcard-meta { padding: 8px 6px 10px; }
-  .lrow-d.c-time, .lhead .lrow-d, .lhead .lh-tail { display: none; }
-  .lhead .lh-name { padding-inline-start: 92px; }
-  .tg-rail { width: 10px; }
+  .lib .project-card.lrow { padding: 9px 10px 9px 10px; }
+  .lib .lrow-d.c-time { font-size: var(--font-11); }
   #selBar.selbar {
     left: 50%;
     right: auto;

@@ -4,7 +4,7 @@
 // Cloudflare Worker) can be dropped in by implementing the same four methods.
 
 const DB_NAME = 'pixeltool';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const STORE = 'projects';
 const META = 'projectMeta';
 const SNAPSHOTS = 'snapshots';
@@ -50,6 +50,7 @@ function openDb() {
           meta.put({
             id: rec.id,
             name: rec.name,
+            createdAt: rec.updatedAt || 0,
             updatedAt: rec.updatedAt,
             size: rec.bytes?.byteLength || 0,
             thumbnail: rec.thumbnail || null,
@@ -57,6 +58,21 @@ function openDb() {
           });
           row.continue();
         };
+      }
+      // v6: creation time for the library's 创建时间 sort. Older records only
+      // know their last save, so the last save is the best known creation time.
+      if ((event.oldVersion || 0) >= 3 && (event.oldVersion || 0) < 6) {
+        const tx = req.transaction;
+        for (const name of [STORE, META]) {
+          const cursor = tx.objectStore(name).openCursor();
+          cursor.onsuccess = () => {
+            const row = cursor.result;
+            if (!row) return;
+            const rec = row.value;
+            if (!rec.createdAt) row.update({ ...rec, createdAt: rec.updatedAt || 0 });
+            row.continue();
+          };
+        }
       }
     };
     // Another tab still holds the old version: fail visibly instead of leaving
@@ -119,7 +135,7 @@ function statFieldsFrom(stats) {
 }
 
 /**
- * @returns {Promise<Array<{id: string, name: string, updatedAt: number, size: number, width?: number, height?: number, frameCount?: number}>>}
+ * @returns {Promise<Array<{id: string, name: string, createdAt: number, updatedAt: number, size: number, width?: number, height?: number, frameCount?: number}>>}
  */
 export async function listProjects() {
   const all = await run(META, 'readonly', (store) => store.getAll());
@@ -128,6 +144,7 @@ export async function listProjects() {
       const entry = {
         id: rec.id,
         name: rec.name,
+        createdAt: rec.createdAt || rec.updatedAt || 0,
         updatedAt: rec.updatedAt,
         size: rec.size || 0,
         thumbnail: rec.thumbnail || null,
@@ -188,13 +205,14 @@ export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thu
       }
       const previous = existing && existing.updatedAt ? existing.updatedAt : 0;
       updatedAt = Math.max(Date.now(), previous + 1);
+      const createdAt = existing?.createdAt || existing?.updatedAt || updatedAt;
       // `undefined` keeps previously derived stats (rename/thumbnail writes);
       // `null` explicitly clears them when the bytes changed elsewhere.
       const statFields = stats === undefined
         ? statFieldsFrom(existing)
         : statFieldsFrom(stats);
       // Preserve unknown record fields; bytes/name are the authoritative pair.
-      const record = { ...(existing || {}), id, name, bytes, updatedAt, schemaVersion: 1 };
+      const record = { ...(existing || {}), id, name, bytes, createdAt, updatedAt, schemaVersion: 1 };
       for (const key of ['width', 'height', 'frameCount']) {
         if (statFields[key]) record[key] = statFields[key];
         else delete record[key];
@@ -206,6 +224,7 @@ export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thu
       meta.put({
         id,
         name,
+        createdAt,
         updatedAt,
         size: bytes?.byteLength || 0,
         thumbnail: thumb || null,
@@ -243,12 +262,13 @@ export async function createProject(id, name, bytes, thumbnail = null, stats = n
       }
       updatedAt = Date.now();
       const statFields = statFieldsFrom(stats);
-      const record = { id, name, bytes, updatedAt, schemaVersion: 1, ...statFields };
+      const record = { id, name, bytes, createdAt: updatedAt, updatedAt, schemaVersion: 1, ...statFields };
       if (thumbnail) record.thumbnail = thumbnail;
       projects.add(record);
       meta.add({
         id,
         name,
+        createdAt: updatedAt,
         updatedAt,
         size: bytes?.byteLength || 0,
         thumbnail: thumbnail || null,
@@ -291,6 +311,7 @@ export async function saveThumbnail(id, thumbnail) {
           : {
             id: rec.id,
             name: rec.name,
+            createdAt: rec.createdAt || rec.updatedAt || 0,
             updatedAt: rec.updatedAt,
             size: rec.bytes?.byteLength || 0,
             thumbnail,

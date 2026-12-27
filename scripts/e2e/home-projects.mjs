@@ -816,58 +816,86 @@ export async function run(ctx) {
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3
           && document.querySelector("#home-search").value === "");
 
-        // List view + name sort persist across a reload.
+        // List view + sort menu: three keys × two directions, one active chip.
         await p.locator('#libView [data-lv="list"]').click();
         await p.locator("#libSort").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);
         const sortMenu = await p.evaluate(() => {
           const menu = document.querySelector("#library-menu");
-          const start = (el) => {
-            const target = el.classList.contains("menu-item") ? el.querySelector(".mi-tx")
-              : el.classList.contains("menu-note") ? el.querySelector("span:last-child") : el;
+          const box = menu.getBoundingClientRect();
+          const px = (v) => +v.toFixed(1);
+          const textLeft = (el) => {
             const range = document.createRange();
-            range.selectNodeContents(target);
-            return +range.getBoundingClientRect().left.toFixed(1);
+            range.selectNodeContents(el);
+            return px(range.getBoundingClientRect().left);
           };
-          const rows = [...menu.querySelectorAll(".menu-label, .menu-item, .menu-note")];
-          const lefts = rows.map(start);
-          const items = [...menu.querySelectorAll(".menu-item")];
           const label = menu.querySelector(".menu-label");
           const note = menu.querySelector(".menu-note");
-          const selected = menu.querySelector(".menu-item.is-on");
-          const selectedText = selected?.querySelector(".mi-tx")?.getBoundingClientRect();
-          const selectedCheck = selected?.querySelector(".ck")?.getBoundingClientRect();
+          const rows = [...menu.querySelectorAll(".menu-sort-row")].map((row) => {
+            const rowBox = row.getBoundingClientRect();
+            return {
+              text: row.querySelector(".mi-tx").textContent,
+              icon: Boolean(row.querySelector(".mi-ic svg")),
+              on: row.classList.contains("is-on"),
+              textLeft: px(row.querySelector(".mi-tx").getBoundingClientRect().left),
+              clipped: row.scrollWidth > row.clientWidth + 0.5,
+              right: px(rowBox.right),
+              dirs: [...row.querySelectorAll(".menu-dir")].map((b) => ({
+                text: b.textContent,
+                act: b.dataset.libact,
+                on: b.classList.contains("is-on"),
+                checked: b.getAttribute("aria-checked"),
+                bg: getComputedStyle(b).backgroundColor,
+                color: getComputedStyle(b).color,
+                right: px(b.getBoundingClientRect().right),
+              })),
+            };
+          });
           return {
-            lefts, spread: Math.max(...lefts) - Math.min(...lefts),
-            justify: items.map((el) => getComputedStyle(el).justifyContent),
-            width: menu.getBoundingClientRect().width,
-            icons: items.every((el) => Boolean(el.querySelector(".mi-ic svg"))),
+            width: box.width,
+            labelLeading: px(textLeft(label) - box.left),
+            labelColor: getComputedStyle(label).color,
             labelFont: parseFloat(getComputedStyle(label).fontSize),
             labelWeight: Number(getComputedStyle(label).fontWeight),
-            labelColor: getComputedStyle(label).color,
-            itemFont: parseFloat(getComputedStyle(items[0]).fontSize),
-            itemColor: getComputedStyle(items[0]).color,
-            noteFont: parseFloat(getComputedStyle(note).fontSize),
-            noteOpacity: parseFloat(getComputedStyle(note).opacity),
-            noteHeight: note.querySelector("span:last-child").getBoundingClientRect().height,
-            selectedCheckTrailing: Boolean(selected && selectedText && selectedCheck
-              && selected.lastElementChild.classList.contains("ck")
-              && selectedCheck.left >= selectedText.right),
+            firstRowTextLeft: rows[0]?.textLeft ?? 0,
+            rows,
+            noteFont: note ? parseFloat(getComputedStyle(note).fontSize) : 99,
+            noteOpacity: note ? parseFloat(getComputedStyle(note).opacity) : 1,
           };
         });
-        assert(sortMenu.spread <= 0.6 && sortMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
-          `desktop menu labels and items should share one left text column: ${JSON.stringify(sortMenu)}`);
-        assert(sortMenu.icons && sortMenu.selectedCheckTrailing,
-          `desktop menu items need leading icons and a trailing selected check: ${JSON.stringify(sortMenu)}`);
-        assert(sortMenu.labelFont <= sortMenu.itemFont - 2.5 && sortMenu.labelWeight >= 600 && sortMenu.labelColor !== sortMenu.itemColor,
-          `desktop menu group labels need clear hierarchy over items: ${JSON.stringify(sortMenu)}`);
-        assert(sortMenu.noteFont <= 10 && sortMenu.noteOpacity < 1 && sortMenu.noteHeight <= 16,
-          `desktop menu footer note should stay quiet and single-line: ${JSON.stringify(sortMenu)}`);
-        await p.locator('#library-menu [data-libact="lsort:name"]').click();
+        assert(sortMenu.width <= 300, `sort menu grew past its max width: ${sortMenu.width}`);
+        assert(sortMenu.rows.map((row) => row.text).join(",") === "名称,创建时间,编辑时间",
+          `sort menu should list name, created and edited time: ${JSON.stringify(sortMenu.rows.map((r) => r.text))}`);
+        assert(sortMenu.rows.every((row) => row.icon && !row.clipped && row.dirs.every((d) => d.right <= row.right + 0.5)),
+          `sort rows need an icon and both direction chips inside the menu: ${JSON.stringify(sortMenu.rows)}`);
+        const expectedDirs = [
+          [["A→Z", "lsort:name:asc"], ["Z→A", "lsort:name:desc"]],
+          [["新→旧", "lsort:created:desc"], ["旧→新", "lsort:created:asc"]],
+          [["新→旧", "lsort:edit:desc"], ["旧→新", "lsort:edit:asc"]],
+        ];
+        assert(sortMenu.rows.every((row, i) => row.dirs.map((d) => d.text).join("|") === expectedDirs[i].map((d) => d[0]).join("|")
+          && row.dirs.map((d) => d.act).join("|") === expectedDirs[i].map((d) => d[1]).join("|")),
+          `sort direction chips are wrong: ${JSON.stringify(sortMenu.rows.map((r) => r.dirs))}`);
+        const onChips = sortMenu.rows.flatMap((row) => row.dirs.filter((d) => d.on));
+        assert(onChips.length === 1 && onChips[0].act === "lsort:edit:desc" && onChips[0].checked === "true"
+          && sortMenu.rows.filter((row) => row.on).map((row) => row.text).join(",") === "编辑时间",
+          `sort menu should mark exactly the active key and direction: ${JSON.stringify(sortMenu.rows)}`);
+        const offChip = sortMenu.rows[0].dirs.find((d) => !d.on);
+        assert(offChip.bg === "rgba(0, 0, 0, 0)" && onChips[0].bg !== offChip.bg && onChips[0].color !== offChip.color,
+          `only the active direction chip should be filled: ${JSON.stringify({ off: offChip, on: onChips[0] })}`);
+        assert(sortMenu.labelLeading <= 16 && sortMenu.firstRowTextLeft > sortMenu.labelLeading + 12
+          && sortMenu.labelFont <= 11 && sortMenu.labelWeight >= 600 && sortMenu.labelColor !== onChips[0].color,
+          `sort menu label should lead from the menu edge, not float over the items: ${JSON.stringify(sortMenu)}`);
+        assert(sortMenu.noteFont <= 10 && sortMenu.noteOpacity < 1,
+          `sort menu footer note should stay quiet: ${sortMenu.noteFont}/${sortMenu.noteOpacity}`);
+        await p.locator('#library-menu [data-libact="lsort:name:asc"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
           && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta,Gamma");
-        assert(await p.evaluate(() => localStorage.getItem("pixeltool:library:view")) === "list",
-          "view preference not stored locally");
+        assert(await p.evaluate(() => localStorage.getItem("pixeltool:library:view")) === "list"
+          && await p.evaluate(() => localStorage.getItem("pixeltool:library:sort")) === "name:asc",
+          "view/sort preference not stored locally");
+        assert((await p.locator("#libSortTxt").textContent()) === "名称 A→Z",
+          "sort toolbar should spell out the key and direction");
         await p.reload();
         await waitSession(p);
         await p.locator("#btn-home").click();
@@ -878,19 +906,169 @@ export async function run(ctx) {
           sort: document.querySelector("#libSortTxt").textContent,
           names: [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(","),
         }));
-        assert(restored.view === "list" && restored.sort === "名称" && restored.names === "Alpha,Beta,Gamma",
+        assert(restored.view === "list" && restored.sort === "名称 A→Z" && restored.names === "Alpha,Beta,Gamma",
           `view/sort preference did not survive reload: ${JSON.stringify(restored)}`);
 
-        // Size sort + timeline grouping.
+        // List rows: no header row; name, time and ⋯ share one line and every
+        // row lines up on the same edges.
+        const listLayout = await p.evaluate(() => {
+          const rows = [...document.querySelectorAll("#projects-list .project-card.lrow")];
+          const px = (v) => +v.toFixed(1);
+          const rects = rows.map((row) => {
+            const name = row.querySelector(".project-name").getBoundingClientRect();
+            const timeEl = row.querySelector(".c-time");
+            const time = timeEl.getBoundingClientRect();
+            const btn = row.querySelector(".project-menu-btn").getBoundingClientRect();
+            const thumb = row.querySelector(".project-thumb").getBoundingClientRect();
+            const box = row.getBoundingClientRect();
+            return {
+              nameLeft: px(name.left), thumbLeft: px(thumb.left),
+              timeRight: px(box.right - time.right), btnRight: px(box.right - btn.right),
+              timeBeforeBtn: time.right <= btn.left + 0.5,
+              timeVisible: time.width > 0 && getComputedStyle(timeEl).display !== "none",
+              onTitleLine: Math.abs(((time.top + time.bottom) / 2) - ((name.top + name.bottom) / 2)) <= 2,
+            };
+          });
+          const spread = (key) => Math.max(...rects.map((r) => r[key])) - Math.min(...rects.map((r) => r[key]));
+          return {
+            count: rects.length,
+            head: document.querySelectorAll("#projects-list .lhead").length,
+            nameSpread: spread("nameLeft"), thumbSpread: spread("thumbLeft"),
+            timeSpread: spread("timeRight"), btnSpread: spread("btnRight"),
+            allTimeVisible: rects.every((r) => r.timeVisible && r.onTitleLine && r.timeBeforeBtn),
+          };
+        });
+        assert(listLayout.count === 3 && listLayout.head === 0 && listLayout.nameSpread <= 0.6
+          && listLayout.thumbSpread <= 0.6 && listLayout.timeSpread <= 0.6 && listLayout.btnSpread <= 0.6
+          && listLayout.allTimeVisible,
+          `list rows should have one aligned two-line layout with inline time: ${JSON.stringify(listLayout)}`);
+
+        // Rename Beta to bump its edit time while its creation time stays put.
+        const betaRow = p.locator(".project-card", { hasText: "Beta" });
+        await betaRow.locator(".project-menu-btn").click();
+        await betaRow.locator(".project-action", { hasText: "改名…" }).click();
+        await p.waitForSelector("#project-action-dialog:not([hidden])");
+        await p.locator("#project-action-name").fill("Beta 2");
+        await p.locator("#project-action-ok").click();
+        await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden
+          && [...document.querySelectorAll(".project-name")].some((n) => n.textContent === "Beta 2"));
+        const namesNow = () => p.evaluate(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(","));
+
+        // Created time vs edit time sort in both directions.
         await p.locator("#libSort").click();
-        await p.locator('#library-menu [data-libact="lsort:size"]').click();
-        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Beta,Alpha,Gamma");
+        await p.locator('#library-menu [data-libact="lsort:created:desc"]').click();
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Gamma,Beta 2,Alpha");
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:created:asc"]').click();
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta 2,Gamma");
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:edit:desc"]').click();
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Beta 2,Gamma,Alpha");
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:edit:asc"]').click();
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Gamma,Beta 2");
+        assert(await namesNow() === "Alpha,Gamma,Beta 2", "edit time ascending order wrong");
+
+        // Timeline: plain bucket labels, full-width rows, buckets follow the
+        // active time key; name order degrades to a flat list.
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:created:desc"]').click();
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Gamma,Beta 2,Alpha");
         await p.locator('#libView [data-lv="time"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "time"
           && document.querySelectorAll(".tgroup").length >= 1
           && document.querySelectorAll(".project-item").length === 3);
+        const timeLayout = await p.evaluate(() => {
+          const list = document.querySelector("#projects-list");
+          const rows = [...list.querySelectorAll(".project-card.lrow")];
+          const group = list.querySelector(".tgroup");
+          const label = group?.querySelector(".tg-label");
+          return {
+            rails: list.querySelectorAll(".tg-rail, .tg-dot").length,
+            groupCount: list.querySelectorAll(".tgroup").length,
+            label: label?.firstChild?.textContent?.trim() ?? "",
+            count: label?.querySelector("em")?.textContent ?? "",
+            labelLeft: label ? +label.getBoundingClientRect().left.toFixed(1) : -1,
+            rowLeft: rows[0] ? +rows[0].getBoundingClientRect().left.toFixed(1) : -2,
+            rowWidth: rows[0] ? +rows[0].getBoundingClientRect().width.toFixed(1) : 0,
+            listWidth: +list.getBoundingClientRect().width.toFixed(1),
+            flat: rows.length,
+          };
+        });
+        assert(timeLayout.rails === 0 && timeLayout.groupCount === 1 && timeLayout.label === "今天"
+          && timeLayout.count === "3" && timeLayout.flat === 3,
+          `timeline should group with a plain text label and no rail or dot: ${JSON.stringify(timeLayout)}`);
+        assert(Math.abs(timeLayout.labelLeft - timeLayout.rowLeft) <= 2 && timeLayout.rowWidth >= timeLayout.listWidth - 1,
+          `timeline label and rows must share one left edge at full width: ${JSON.stringify(timeLayout)}`);
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:name:asc"]').click();
+        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "time"
+          && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta 2,Gamma");
+        assert(await p.evaluate(() => document.querySelectorAll("#projects-list .tgroup").length) === 0,
+          "timeline under name order should be a flat list without time buckets");
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:edit:desc"]').click();
         await p.locator('#libView [data-lv="grid"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "grid");
+
+        // Grid card ⋯ menu must escape the card and use the flat menu row look.
+        const cardForMenu = p.locator(".project-card", { hasText: "Gamma" });
+        await cardForMenu.locator(".project-menu-btn").click();
+        await p.waitForSelector("#projects-list .project-card .project-menu:not([hidden])");
+        const cardMenu = await p.evaluate(() => {
+          const menu = document.querySelector("#projects-list .project-menu:not([hidden])");
+          const card = menu.closest(".project-card");
+          const host = document.querySelector("#projects-list");
+          const box = menu.getBoundingClientRect();
+          const hostBox = host.getBoundingClientRect();
+          const cardBox = card.getBoundingClientRect();
+          const first = menu.querySelector(".project-action");
+          return {
+            box: { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height },
+            host: { left: hostBox.left, right: hostBox.right, top: hostBox.top, bottom: hostBox.bottom },
+            cardOverflow: getComputedStyle(card).overflow,
+            pastCard: box.bottom > cardBox.bottom || box.right > cardBox.right,
+            hitOk: [...menu.querySelectorAll(".project-action")].every((b) => {
+              const r = b.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return hit === b || b.contains(hit);
+            }),
+            items: [...menu.querySelectorAll(".project-action")].map((b) => b.textContent),
+            firstBg: getComputedStyle(first).backgroundColor,
+            firstFont: parseFloat(getComputedStyle(first).fontSize),
+            firstHeight: first.getBoundingClientRect().height,
+          };
+        });
+        assert(cardMenu.cardOverflow === "visible", `grid card must not clip its own menu: ${cardMenu.cardOverflow}`);
+        assert(cardMenu.box.width >= 170 && cardMenu.box.height >= 200 && cardMenu.hitOk
+          && cardMenu.box.bottom <= cardMenu.host.bottom + 0.5 && cardMenu.box.right <= cardMenu.host.right + 0.5
+          && cardMenu.box.left >= cardMenu.host.left - 0.5 && cardMenu.box.top >= cardMenu.host.top - 0.5,
+          `grid card menu should open fully inside the library area: ${JSON.stringify(cardMenu)}`);
+        assert(cardMenu.items.join("|") === "改名…|复制工程|导出…|归入分类标签…|在文件夹中显示|归档|删除工程…",
+          `card menu items changed: ${cardMenu.items.join("|")}`);
+        assert(cardMenu.firstBg === "rgba(0, 0, 0, 0)" && cardMenu.firstFont >= 12.5 && cardMenu.firstHeight >= 32,
+          `card menu items should be plain menu rows, not grey pills: ${JSON.stringify(cardMenu)}`);
+        await p.locator("#libTitle").click();
+        await p.waitForFunction(() => document.querySelectorAll("#projects-list .project-menu").length === 0
+          || document.querySelectorAll("#projects-list .project-menu:not([hidden])").length === 0);
+
+        // More menu: one flat list, no redundant 整理/文件 headings or dividers.
+        await p.locator("#libMore").click();
+        await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);
+        const moreMenu = await p.evaluate(() => {
+          const menu = document.querySelector("#library-menu");
+          return {
+            labels: menu.querySelectorAll(".menu-label").length,
+            seps: menu.querySelectorAll(".menu-sep").length,
+            items: [...menu.querySelectorAll(".menu-item")].map((b) => b.querySelector(".mi-tx").textContent),
+            note: Boolean(menu.querySelector(".menu-note")),
+          };
+        });
+        assert(moreMenu.labels === 0 && moreMenu.seps === 0 && moreMenu.note
+          && moreMenu.items.join("|") === "多选|新建分类标签…|打开工程 / 导入图像…",
+          `more menu should be one flat group: ${JSON.stringify(moreMenu)}`);
+        await p.locator("#libMore").click();
+        await p.waitForFunction(() => document.querySelector("#library-menu").hidden);
 
         // Create a local-only category, move Alpha into it.
         await p.locator("#chipAdd").click();
@@ -981,52 +1159,76 @@ export async function run(ctx) {
           const menu = document.querySelector("#library-menu");
           const anchor = document.querySelector("#libFilter").getBoundingClientRect();
           const box = menu.getBoundingClientRect();
-          const start = (el) => {
-            const target = el.classList.contains("menu-item") ? el.querySelector(".mi-tx")
-              : el.classList.contains("menu-note") ? el.querySelector("span:last-child") : el;
+          const px = (v) => +v.toFixed(1);
+          const textLeft = (el) => {
             const range = document.createRange();
-            range.selectNodeContents(target);
-            return +range.getBoundingClientRect().left.toFixed(1);
+            range.selectNodeContents(el);
+            return px(range.getBoundingClientRect().left);
           };
-          const rows = [...menu.querySelectorAll(".menu-label, .menu-item, .menu-note")];
-          const lefts = rows.map(start);
           const items = [...menu.querySelectorAll(".menu-item")];
-          const label = menu.querySelector(".menu-label");
+          const labels = [...menu.querySelectorAll(".menu-label")];
+          const sortRows = [...menu.querySelectorAll(".menu-sort-row")];
           const note = menu.querySelector(".menu-note");
           const selected = menu.querySelector(".menu-item.is-on");
           const selectedText = selected?.querySelector(".mi-tx")?.getBoundingClientRect();
           const selectedCheck = selected?.querySelector(".ck")?.getBoundingClientRect();
+          const itemLefts = items.map((el) => textLeft(el.querySelector(".mi-tx")));
+          const dirs = [...menu.querySelectorAll(".menu-dir")];
           return {
-            lefts, spread: Math.max(...lefts) - Math.min(...lefts),
+            box: { left: px(box.left), right: px(box.right), width: px(box.width) },
+            anchorRight: px(anchor.right), viewport: innerWidth,
+            labels: labels.map((el) => el.textContent),
+            maxLabelLeading: px(Math.max(...labels.map((el) => textLeft(el) - box.left))),
+            itemSpread: px(Math.max(...itemLefts) - Math.min(...itemLefts)),
+            itemLeading: px(Math.min(...itemLefts) - box.left),
             justify: items.map((el) => getComputedStyle(el).justifyContent),
-            box: { left: +box.left.toFixed(1), right: +box.right.toFixed(1), width: +box.width.toFixed(1) },
-            anchorRight: +anchor.right.toFixed(1), viewport: innerWidth,
             icons: items.every((el) => Boolean(el.querySelector(".mi-ic svg"))),
-            labelFont: parseFloat(getComputedStyle(label).fontSize),
-            labelWeight: Number(getComputedStyle(label).fontWeight),
-            itemFont: parseFloat(getComputedStyle(items[0]).fontSize),
-            noteFont: parseFloat(getComputedStyle(note).fontSize),
-            noteOpacity: parseFloat(getComputedStyle(note).opacity),
-            noteHeight: note.querySelector("span:last-child").getBoundingClientRect().height,
+            sortRows: sortRows.length,
+            dirs: dirs.map((b) => b.textContent),
+            dirsInside: dirs.every((b) => b.getBoundingClientRect().right <= box.right - 3.5),
+            activeDirs: dirs.filter((b) => b.classList.contains("is-on")).map((b) => b.dataset.libact).join(","),
             selectedCheckTrailing: Boolean(selected && selectedText && selectedCheck
               && selected.lastElementChild.classList.contains("ck")
               && selectedCheck.left >= selectedText.right),
+            noteFont: parseFloat(getComputedStyle(note).fontSize),
+            noteOpacity: parseFloat(getComputedStyle(note).opacity),
           };
         });
-        assert(filterMenu.spread <= 0.6 && filterMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
-          `narrow filter menu labels and items should share one left text column: ${JSON.stringify(filterMenu)}`);
+        assert(filterMenu.labels.join(",") === "视图,排序" && filterMenu.maxLabelLeading <= 16
+          && filterMenu.itemSpread <= 0.6 && filterMenu.itemLeading >= filterMenu.maxLabelLeading + 8
+          && filterMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
+          `filter menu labels should lead from the edge and items share one text column: ${JSON.stringify(filterMenu)}`);
         assert(filterMenu.box.left >= 8 && filterMenu.box.right <= filterMenu.viewport - 8
-          && Math.abs(filterMenu.box.right - filterMenu.anchorRight) <= 1.5,
+          && Math.abs(filterMenu.box.right - filterMenu.anchorRight) <= 1.5 && filterMenu.box.width <= 300,
           `narrow filter menu should stay inside the viewport aligned to its trigger: ${JSON.stringify(filterMenu)}`);
         assert(filterMenu.icons && filterMenu.selectedCheckTrailing
-          && filterMenu.labelFont <= filterMenu.itemFont - 2.5 && filterMenu.noteFont <= 10 && filterMenu.noteOpacity < 1,
-          `narrow filter menu needs icons, trailing check and quiet group/footer hierarchy: ${JSON.stringify(filterMenu)}`);
+          && filterMenu.sortRows === 3 && filterMenu.dirs.join("|") === "A→Z|Z→A|新→旧|旧→新|新→旧|旧→新"
+          && filterMenu.dirsInside && filterMenu.activeDirs === "lsort:edit:desc"
+          && filterMenu.noteFont <= 10 && filterMenu.noteOpacity < 1,
+          `narrow filter menu needs icons, trailing check and sort direction rows: ${JSON.stringify(filterMenu)}`);
         await p.locator('#library-menu [data-libact="lview:list"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
           && document.querySelector("#library-menu").hidden);
+        const narrowRow = await p.evaluate(() => {
+          const time = document.querySelector("#projects-list .c-time");
+          const name = document.querySelector("#projects-list .project-name");
+          const row = time?.closest(".project-card");
+          if (!time || !name || !row) return null;
+          const t = time.getBoundingClientRect();
+          const n = name.getBoundingClientRect();
+          return {
+            visible: getComputedStyle(time).display !== "none" && t.width > 0,
+            onLine: Math.abs(((t.top + t.bottom) / 2) - ((n.top + n.bottom) / 2)) <= 2,
+            inside: t.right <= row.getBoundingClientRect().right + 0.5 && n.right <= t.left + 0.5,
+            clipped: row.scrollWidth > row.clientWidth + 1,
+          };
+        });
+        assert(narrowRow && narrowRow.visible && narrowRow.onLine && narrowRow.inside && !narrowRow.clipped,
+          `narrow list rows should keep name, time and ⋯ on one line: ${JSON.stringify(narrowRow)}`);
         await p.locator("#libFilter").click();
-        await p.locator('#library-menu [data-libact="lsort:edit"]').click();
-        await p.waitForFunction(() => localStorage.getItem("pixeltool:library:sort") === "edit");
+        await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);
+        await p.locator('#library-menu [data-libact="lsort:edit:desc"]').click();
+        await p.waitForFunction(() => localStorage.getItem("pixeltool:library:sort") === "edit:desc");
         // Escape should dismiss only the open library popup, not the home dialog behind it.
         await p.locator("#libMore").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);

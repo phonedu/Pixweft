@@ -1345,7 +1345,7 @@ let projectsHomeMode = false;
 let startupSessionGate = Promise.resolve();
 let projectsCache = null;
 let projectsView = 'grid';
-let projectsSort = 'edit';
+let projectsSort = { key: 'edit', dir: 'desc' };
 let projectsFolder = 'all';
 let projectsSearch = '';
 let projectsPickOn = false;
@@ -1358,8 +1358,20 @@ let moveDialogIds = [];
 let libraryMenuKey = '';
 
 const LIB_VIEWS = ['grid', 'list', 'time'];
-const LIB_SORTS = { edit: '最近修改', name: '名称', size: '画布尺寸' };
-const LIB_SORT_ICONS = { edit: 'clock', name: 'type', size: 'frame' };
+// Display order in the sort menu: name first, then creation and edit time.
+// Each key has its own two directions; `desc` is "newest first" for times.
+const LIB_SORTS = {
+  name: { label: '名称', icon: 'type', dirs: { asc: 'A→Z', desc: 'Z→A' } },
+  created: { label: '创建时间', icon: 'clock', dirs: { desc: '新→旧', asc: '旧→新' } },
+  edit: { label: '编辑时间', icon: 'pencil', dirs: { desc: '新→旧', asc: '旧→新' } },
+};
+const LIB_SORT_DEFAULT = { key: 'edit', dir: 'desc' };
+// v1 stored a bare key; map old favourites onto the closest new pair.
+const LIB_SORT_LEGACY = {
+  edit: { key: 'edit', dir: 'desc' },
+  name: { key: 'name', dir: 'asc' },
+  size: { key: 'edit', dir: 'desc' },
+};
 const DEFAULT_CATEGORY_ID = 'inbox';
 const LIB_MENU_TRIGGERS = '#libMore,#libSort,#libFilter';
 
@@ -1375,9 +1387,22 @@ function readLibraryView() {
   return LIB_VIEWS.includes(value) ? value : 'grid';
 }
 
+function parseLibrarySort(value) {
+  const text = String(value || '');
+  if (Object.hasOwn(LIB_SORT_LEGACY, text)) return { ...LIB_SORT_LEGACY[text] };
+  const [key, dir] = text.split(':');
+  if (Object.hasOwn(LIB_SORTS, key) && Object.hasOwn(LIB_SORTS[key].dirs, dir)) return { key, dir };
+  return null;
+}
+
 function readLibrarySort() {
-  const value = getString(PREF_KEYS.librarySort, 'edit');
-  return Object.hasOwn(LIB_SORTS, value) ? value : 'edit';
+  return parseLibrarySort(getString(PREF_KEYS.librarySort, '')) || { ...LIB_SORT_DEFAULT };
+}
+
+function librarySortText(sort = projectsSort) {
+  const spec = LIB_SORTS[sort.key] || LIB_SORTS.edit;
+  const dir = spec.dirs[sort.dir] ? sort.dir : 'desc';
+  return `${spec.label} ${spec.dirs[dir]}`;
 }
 
 function loadCategories() {
@@ -1594,17 +1619,30 @@ function filteredLibraryItems() {
     }
     items.push({ rec, meta });
   }
-  const sort = projectsSort;
+  const { key, dir } = projectsSort;
+  const sign = dir === 'asc' ? 1 : -1;
   items.sort((a, b) => {
-    if (sort === 'name') return projectDisplayName(a.rec).localeCompare(projectDisplayName(b.rec), 'zh-Hans-CN');
-    if (sort === 'size') {
-      const as = (a.rec.width || 0) * (a.rec.height || 0);
-      const bs = (b.rec.width || 0) * (b.rec.height || 0);
-      return bs - as || b.rec.updatedAt - a.rec.updatedAt;
+    // Name ties (and equal timestamps) fall back to newest edit first so the
+    // order stays stable and predictable.
+    const fresh = (b.rec.updatedAt || 0) - (a.rec.updatedAt || 0);
+    if (key === 'name') {
+      return sign * projectDisplayName(a.rec).localeCompare(projectDisplayName(b.rec), 'zh-Hans-CN')
+        || fresh
+        || a.rec.id.localeCompare(b.rec.id);
     }
-    return b.rec.updatedAt - a.rec.updatedAt;
+    const field = key === 'created' ? 'createdAt' : 'updatedAt';
+    const av = a.rec[field] || a.rec.updatedAt || 0;
+    const bv = b.rec[field] || b.rec.updatedAt || 0;
+    return sign * (av - bv) || fresh || a.rec.id.localeCompare(b.rec.id);
   });
   return items;
+}
+
+/** Timestamp the timeline view groups by; name order has no time axis and stays flat. */
+function libraryBucketStamp(rec) {
+  return projectsSort.key === 'created'
+    ? (rec.createdAt || rec.updatedAt || 0)
+    : (rec.updatedAt || 0);
 }
 
 function libraryTitle() {
@@ -1659,7 +1697,7 @@ function updateLibraryToolbar(count) {
     btn.classList.toggle('is-on', on);
     btn.setAttribute('aria-pressed', String(on));
   });
-  const sortLabel = LIB_SORTS[projectsSort] || LIB_SORTS.edit;
+  const sortLabel = librarySortText();
   const sortTxt = $('#libSortTxt');
   if (sortTxt) sortTxt.textContent = sortLabel;
   const sortBtn = $('#libSort');
@@ -1789,11 +1827,16 @@ function createProjectItem(rec, meta, variant) {
     }
     closeProjectMenus();
     setMenuOpen(true);
+    placeProjectMenu(actions);
   };
   menuWrap.append(menuButton, actions);
 
   const titleRow = libEl('span', 'project-title-row');
-  titleRow.append(nameEl, menuWrap);
+  // Rows read name + time + ⋯ on one line so the timestamp lines up with the
+  // name edge instead of floating in a separate column.
+  titleRow.append(nameEl);
+  if (variant !== 'card') titleRow.append(timeEl);
+  titleRow.append(menuWrap);
 
   if (variant === 'card') {
     const metaWrap = libEl('div', 'hcard-meta');
@@ -1802,7 +1845,7 @@ function createProjectItem(rec, meta, variant) {
   } else {
     const main = libEl('span', 'lrow-main');
     main.append(titleRow, metaEl);
-    card.append(check, thumb, main, timeEl);
+    card.append(check, thumb, main);
   }
 
   const openCard = () => {
@@ -1828,6 +1871,22 @@ function createProjectItem(rec, meta, variant) {
   };
   item.appendChild(card);
   return item;
+}
+
+/** Flip the card menu upward when it would leave the library scroll area. */
+function placeProjectMenu(actions) {
+  actions.classList.remove('is-up');
+  const wrap = actions.parentElement;
+  if (!wrap) return;
+  const box = actions.getBoundingClientRect();
+  const wrapBox = wrap.getBoundingClientRect();
+  const host = actions.closest('#projects-list');
+  const hostBox = host ? host.getBoundingClientRect() : null;
+  const bottomLimit = Math.min(window.innerHeight, hostBox ? hostBox.bottom : window.innerHeight) - 6;
+  const topLimit = Math.max(0, hostBox ? hostBox.top : 0);
+  if (box.bottom > bottomLimit && wrapBox.top - 2 - box.height >= topLimit) {
+    actions.classList.add('is-up');
+  }
 }
 
 function paintHomeLibrary() {
@@ -1873,19 +1932,14 @@ function paintHomeLibrary() {
     list.appendChild(empty);
   } else if (projectsView === 'grid') {
     for (const { rec, meta } of items) list.appendChild(createProjectItem(rec, meta, 'card'));
-  } else if (projectsView === 'list') {
-    const head = libEl('li', 'lhead');
-    head.style.display = 'flex';
-    const nameHead = libEl('span', 'lh-name', '名称');
-    const timeHead = libEl('span', 'lrow-d c-time', '修改时间');
-    const tail = libEl('span', 'lh-tail');
-    head.append(nameHead, timeHead, tail);
-    list.appendChild(head);
+  } else if (projectsView === 'list' || projectsSort.key === 'name') {
+    // A flat row list: list view, or timeline view under name order (a time
+    // axis would be meaningless there).
     for (const { rec, meta } of items) list.appendChild(createProjectItem(rec, meta, 'row'));
   } else {
     const groups = [];
     for (const entry of items) {
-      const key = timeBucket(entry.rec.updatedAt);
+      const key = timeBucket(libraryBucketStamp(entry.rec));
       let group = groups.find((g) => g.key === key);
       if (!group) {
         group = { key, items: [] };
@@ -1895,15 +1949,11 @@ function paintHomeLibrary() {
     }
     for (const group of groups) {
       const wrap = libEl('li', 'tgroup');
-      const rail = libEl('div', 'tg-rail');
-      rail.appendChild(libEl('i', 'tg-dot'));
-      const main = libEl('div', 'tg-main');
       const label = libEl('div', 'tg-label', group.key);
       label.append(libEl('em', '', String(group.items.length)));
       const listWrap = libEl('div', 'tg-items');
       for (const { rec, meta } of group.items) listWrap.appendChild(createProjectItem(rec, meta, 'row'));
-      main.append(label, listWrap);
-      wrap.append(rail, main);
+      wrap.append(label, listWrap);
       list.appendChild(wrap);
     }
   }
@@ -1929,9 +1979,10 @@ function setLibraryView(view) {
 }
 
 function setLibrarySort(sort) {
-  if (!Object.hasOwn(LIB_SORTS, sort)) return;
-  projectsSort = sort;
-  setString(PREF_KEYS.librarySort, sort);
+  const parsed = parseLibrarySort(`${sort?.key}:${sort?.dir}`);
+  if (!parsed) return;
+  projectsSort = parsed;
+  setString(PREF_KEYS.librarySort, `${parsed.key}:${parsed.dir}`);
   paintHomeLibrary();
 }
 
@@ -2203,6 +2254,24 @@ function libraryMenuNote(text) {
   return `<div class="menu-note"><span class="mi-ic" aria-hidden="true">${svg(ICONS.info, 12)}</span><span>${text}</span></div>`;
 }
 
+/** Sort rows: one line per key (icon + name) with its two direction choices on the right. */
+function librarySortRows() {
+  let html = '';
+  for (const [key, spec] of Object.entries(LIB_SORTS)) {
+    const active = projectsSort.key === key;
+    const chips = Object.entries(spec.dirs).map(([dir, text]) => {
+      const on = active && projectsSort.dir === dir;
+      return `<button type="button" class="menu-dir${on ? ' is-on' : ''}" role="menuitemradio" aria-checked="${on}" data-libact="lsort:${key}:${dir}">${text}</button>`;
+    }).join('');
+    html += `<div class="menu-sort-row${active ? ' is-on' : ''}" role="group" aria-label="${spec.label}">`
+      + `<span class="mi-ic" aria-hidden="true">${svg(ICONS[spec.icon], 16)}</span>`
+      + `<span class="mi-tx">${spec.label}</span>`
+      + `<span class="menu-dirs">${chips}</span>`
+      + '</div>';
+  }
+  return html;
+}
+
 function openLibraryMenu(kind, anchor) {
   const menu = $('#library-menu');
   if (!menu || !anchor) return;
@@ -2220,21 +2289,16 @@ function openLibraryMenu(kind, anchor) {
       html += libraryMenuItem(`lview:${key}`, label, projectsView === key, icon);
     }
     html += '<div class="menu-sep"></div><div class="menu-label">排序</div>';
-    for (const [key, label] of Object.entries(LIB_SORTS)) {
-      html += libraryMenuItem(`lsort:${key}`, `按${label}`, projectsSort === key, LIB_SORT_ICONS[key]);
-    }
+    html += librarySortRows();
     html += libraryMenuNote('视图与排序只在本机记住');
   } else if (kind === 'sort') {
     html += '<div class="menu-label">排序方式</div>';
-    for (const [key, label] of Object.entries(LIB_SORTS)) {
-      html += libraryMenuItem(`lsort:${key}`, label, projectsSort === key, LIB_SORT_ICONS[key]);
-    }
+    html += librarySortRows();
     html += libraryMenuNote('三种视图共用同一排序，只在本机记住');
   } else {
+    // Single flat group: the old 整理/文件 headings and dividers only split three items.
     html += libraryMenuItem('select', '多选', projectsPickOn, 'squareCheck');
-    html += '<div class="menu-sep"></div><div class="menu-label">整理</div>';
     html += libraryMenuItem('newcat', '新建分类标签…', false, 'tag');
-    html += '<div class="menu-sep"></div><div class="menu-label">文件</div>';
     html += libraryMenuItem('openfile', '打开工程 / 导入图像…', false, 'folderOpen');
     html += libraryMenuNote('支持 .pxproj / ZIP / PNG / .aseprite');
   }
@@ -2254,7 +2318,7 @@ function openLibraryMenu(kind, anchor) {
   if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
-  menu.querySelector('.menu-item')?.focus();
+  menu.querySelector('.menu-item, .menu-dir')?.focus();
 }
 
 function wireLibraryMenuOnce() {
@@ -2268,7 +2332,8 @@ function wireLibraryMenuOnce() {
       setLibraryView(action.slice(6));
       closeLibraryMenu();
     } else if (action.startsWith('lsort:')) {
-      setLibrarySort(action.slice(6));
+      const [, key, dir] = action.split(':');
+      setLibrarySort({ key, dir });
       closeLibraryMenu();
     } else if (action === 'select') {
       closeLibraryMenu();
