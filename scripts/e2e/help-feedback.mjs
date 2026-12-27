@@ -6,16 +6,13 @@ const { assert, runStep } = harness;
 
 const pkgVersion = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
 
-const ALLOWED_LINKS = [
-  "https://github.com/phonedu/Pixweft",
+const HELP_LINKS = [
   "https://github.com/phonedu/Pixweft/blob/main/docs/USER-GUIDE.md",
   "https://github.com/phonedu/Pixweft/blob/main/docs/FAQ.md",
   "https://github.com/phonedu/Pixweft/blob/main/docs/LIMITS.md",
-  "https://github.com/phonedu/Pixweft/blob/main/CHANGELOG.md",
   "https://github.com/phonedu/Pixweft/blob/main/SECURITY.md",
   "https://github.com/phonedu/Pixweft/issues",
   "https://github.com/phonedu/Pixweft/issues/new",
-  "https://phonedu.github.io/Pixweft/",
 ];
 
 const ABOUT_LINKS = [
@@ -99,16 +96,16 @@ export async function run(ctx) {
         };
       });
       assert(info.cat === "help", `help panel did not open: ${info.cat}`);
-      assert(info.sections.join(",") === "快速上手,文档与链接,快捷键速查,故障排查,本机诊断记录,反馈与支持",
+      assert(info.sections.join(",") === "快速上手,使用文档,快捷键,遇到问题,本机诊断记录,反馈与支持",
         `help sections mismatch: ${JSON.stringify(info.sections)}`);
-      for (const heading of ["快速上手", "故障排查", "反馈与支持", "提交问题或建议", "安全漏洞（私密报告）"]) {
+      for (const heading of ["快速上手", "使用文档", "遇到问题", "反馈与支持", "新建 GitHub Issue", "私密报告安全漏洞"]) {
         assert(info.text.includes(heading), `help content missing: ${heading}`);
       }
-      assert(info.text.includes("Issue 模板") && info.text.includes("构建号（BUILD）"),
-        "help feedback copy missing issue template / build guidance");
-      assert(info.links.length >= ALLOWED_LINKS.length, `help external links missing: ${info.links.length}`);
+      assert(info.text.includes("版本号") && info.text.includes("构建号") && info.text.includes("复现步骤"),
+        "help feedback copy missing version / build / repro guidance");
+      assert(info.links.length >= HELP_LINKS.length, `help external links missing: ${info.links.length}`);
       const hrefs = new Set(info.links.map((link) => link.href));
-      for (const expected of ALLOWED_LINKS) assert(hrefs.has(expected), `help link missing: ${expected}`);
+      for (const expected of HELP_LINKS) assert(hrefs.has(expected), `help link missing: ${expected}`);
       assert(info.links.every((link) => link.target === "_blank" && link.rel.includes("noopener")),
         `external links lost target/rel: ${JSON.stringify(info.links)}`);
       assert(info.hasAboutExternal, "about page links must use the shared external-link handler too");
@@ -148,12 +145,13 @@ export async function run(ctx) {
           target: a.getAttribute("target"),
           rel: a.getAttribute("rel") || "",
         }));
+        const rowCopy = [...panel.querySelectorAll(".settings-row-copy")].map((el) => el.textContent.trim());
         return {
           version: panel.querySelector("#settings-version")?.textContent?.trim(),
           build: panel.querySelector("#settings-build")?.textContent?.trim(),
-          labels: [...panel.querySelectorAll(".settings-row > span:first-child")].map((el) => el.textContent.trim()),
+          labels: [...panel.querySelectorAll(".settings-row-copy > span")].map((el) => el.textContent.trim()),
           links,
-          note: panel.querySelector(".about-note")?.textContent || "",
+          note: [...panel.querySelectorAll(".settings-section-desc, .settings-row-copy")].map((el) => el.textContent).join(" "),
           legal: legal?.textContent || "",
           legalFont: parseFloat(getComputedStyle(legal).fontSize),
           rowFont: parseFloat(getComputedStyle(row).fontSize),
@@ -331,7 +329,7 @@ export async function run(ctx) {
       assert(seeded.keep === "keep-me", "diagnostics touched another localStorage key");
       assert(seeded.status.includes("记录中") && seeded.status.includes("已保存"), `diag status wrong: ${seeded.status}`);
       assert(seeded.shell.includes("有界记录"), `diag shell note missing: ${seeded.shell}`);
-      assert(seeded.privacy.includes("不记录作品或工程名") && seeded.privacy.includes("不会自动上传"),
+      assert(seeded.privacy.includes("不含工程名") && seeded.privacy.includes("不会自动上传"),
         "diagnostic privacy note missing from help page");
       assert(seeded.list.some((line) => line.includes("主题操作失败") && line.includes("theme.failed") && line.includes("status=503")),
         `recent diagnostic list missing formatted entry: ${JSON.stringify(seeded.list.slice(0, 3))}`);

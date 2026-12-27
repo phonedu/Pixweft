@@ -615,25 +615,10 @@ export async function run(ctx) {
         "gallery title missing"
       );
       assert((await page.locator(".project-card").count()) >= 1, "gallery has no project cards");
-      assert(!(await page.locator("#projects-continue").isHidden()), "continue button is hidden");
-      const heroLayout = await page.evaluate(() => {
-        const hero = document.querySelector("#home-hero").getBoundingClientRect();
-        const name = document.querySelector("#home-hero-name").getBoundingClientRect();
-        const button = document.querySelector("#projects-continue").getBoundingClientRect();
-        const row = document.querySelector(".home-hero-title-row");
-        return {
-          height: hero.height,
-          buttonRightOfName: button.left >= name.right - 1,
-          sameRow: Math.abs((button.top + button.bottom) / 2 - (name.top + name.bottom) / 2) <= 12,
-          fits: row.scrollWidth <= row.clientWidth + 1,
-        };
-      });
-      assert(heroLayout.height <= 132, `home hero is ${heroLayout.height}px, expected compact <=132px`);
-      assert(heroLayout.buttonRightOfName && heroLayout.sameRow,
-        `continue button is not beside the project name: ${JSON.stringify(heroLayout)}`);
-      assert(heroLayout.fits, `home hero title row overflows: ${JSON.stringify(heroLayout)}`);
-
-      await page.locator("#projects-continue").click();
+      // Desktop follows the prototype: the library list comes first, no continue hero.
+      assert(await page.locator("#home-hero").evaluate((el) => getComputedStyle(el).display === "none"),
+        "desktop home should not show the continue hero");
+      await page.locator(".project-card").first().click();
       await waitSession(page);
       assert(await page.locator("#projects-dialog").isHidden(), "gallery did not close");
 
@@ -663,6 +648,23 @@ export async function run(ctx) {
         return { left: sheet.left, right: sheet.right, width: window.innerWidth };
       });
       assert(fit.left >= 0 && fit.right <= fit.width + 1, "gallery overflows a phone");
+      assert(!(await page.locator("#projects-continue").isHidden()), "phone continue button is hidden");
+      const heroLayout = await page.evaluate(() => {
+        const hero = document.querySelector("#home-hero").getBoundingClientRect();
+        const name = document.querySelector("#home-hero-name").getBoundingClientRect();
+        const button = document.querySelector("#projects-continue").getBoundingClientRect();
+        const row = document.querySelector(".home-hero-title-row");
+        return {
+          height: hero.height,
+          buttonRightOfName: button.left >= name.right - 1,
+          sameRow: Math.abs((button.top + button.bottom) / 2 - (name.top + name.bottom) / 2) <= 12,
+          fits: row.scrollWidth <= row.clientWidth + 1,
+        };
+      });
+      assert(heroLayout.height <= 132, `phone hero is ${heroLayout.height}px, expected compact <=132px`);
+      assert(heroLayout.buttonRightOfName && heroLayout.sameRow,
+        `continue button is not beside the project name: ${JSON.stringify(heroLayout)}`);
+      assert(heroLayout.fits, `phone hero title row overflows: ${JSON.stringify(heroLayout)}`);
       await page.evaluate(() => document.querySelector("#projects-cancel").click());
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.waitForTimeout(120);
@@ -732,6 +734,57 @@ export async function run(ctx) {
         assert(backfilled.some((stats) => stats[0] === 16 && stats[1] === 16 && stats[2] === 1),
           `legacy project stats were not backfilled: ${JSON.stringify(backfilled)}`);
 
+        // Desktop layout follows the prototype: fixed title first, view segment in the right tools, no hero.
+        const deskLayout = await p.evaluate(() => {
+          const rect = (sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const b = el.getBoundingClientRect();
+            return { left: b.left, right: b.right, display: getComputedStyle(el).display };
+          };
+          const seg = document.querySelector("#libView");
+          const headKids = [...document.querySelector(".lib-head").children]
+            .filter((el) => getComputedStyle(el).display !== "none")
+            .map((el) => el.className);
+          return {
+            title: document.querySelector("#libTitle").textContent.trim(),
+            titleRect: rect("#libTitle"),
+            viewRect: rect("#libView"),
+            viewInTools: Boolean(seg.closest(".lib-tools")),
+            segLabels: [...seg.querySelectorAll("button span")].map((s) => s.textContent.trim()).join(","),
+            filterDisplay: getComputedStyle(document.querySelector("#libFilter")).display,
+            sortDisplay: getComputedStyle(document.querySelector("#libSort")).display,
+            newDisplay: getComputedStyle(document.querySelector("#projects-new")).display,
+            heroDisplay: getComputedStyle(document.querySelector("#home-hero")).display,
+            firstHeadKid: headKids[0] || "",
+          };
+        });
+        assert(deskLayout.title === "全部工程", `desktop library title should be fixed: ${JSON.stringify(deskLayout)}`);
+        assert(deskLayout.titleRect.left < deskLayout.viewRect.left
+          && deskLayout.firstHeadKid.includes("lib-title-wrap"),
+          `library title should be the first element on the left: ${JSON.stringify(deskLayout)}`);
+        assert(deskLayout.viewInTools && deskLayout.segLabels === "网格,列表,时间轴",
+          `view switcher should sit in the right tools with labels: ${JSON.stringify(deskLayout)}`);
+        assert(deskLayout.filterDisplay === "none" && deskLayout.sortDisplay !== "none" && deskLayout.newDisplay !== "none",
+          `desktop library tools visibility wrong: ${JSON.stringify(deskLayout)}`);
+        assert(deskLayout.heroDisplay === "none", `desktop home should hide the hero: ${JSON.stringify(deskLayout)}`);
+
+        // Grid columns follow the prototype width tiers.
+        const columnCount = () => p.evaluate(() => {
+          const list = document.querySelector("#projects-list");
+          return list && !list.hidden && list.dataset.lv === "grid"
+            ? getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length
+            : 0;
+        });
+        for (const [width, expected] of [[1440, 5], [1280, 4], [1024, 4], [900, 3], [768, 3], [600, 3], [390, 2]]) {
+          await p.setViewportSize({ width, height: width <= 390 ? 844 : 800 });
+          await p.waitForTimeout(140);
+          const cols = await columnCount();
+          assert(cols === expected, `${width}px should show ${expected} columns, got ${cols}`);
+        }
+        await p.setViewportSize({ width: 1280, height: 800 });
+        await p.waitForTimeout(150);
+
         // Search by dimension, category, and empty state with a clear button.
         await p.locator("#home-search").fill("32x24");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
@@ -798,6 +851,8 @@ export async function run(ctx) {
         await p.locator("#libChips .lchip", { hasText: "角色" }).click();
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
           && /Alpha/.test(document.querySelector("#projects-list").textContent));
+        assert((await p.locator("#libTitle").textContent()).trim() === "全部工程",
+          "library title must stay fixed when a category chip is selected");
 
         // Archive from card menu, check archive empty/non-empty states, restore.
         await p.locator("#libChips .lchip", { hasText: "全部" }).click();
@@ -809,6 +864,8 @@ export async function run(ctx) {
         await p.locator("#libChips .lchip", { hasText: "归档" }).click();
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
           && /Beta/.test(document.querySelector("#projects-list").textContent));
+        assert((await p.locator("#libTitle").textContent()).trim() === "全部工程",
+          "library title must stay fixed when the archive chip is selected");
         const archivedCard = p.locator(".project-card", { hasText: "Beta" });
         await archivedCard.locator(".project-menu-btn").click();
         await archivedCard.locator(".project-action", { hasText: "恢复归档" }).click();
@@ -836,14 +893,24 @@ export async function run(ctx) {
         // Narrow layout: funnel owns view/sort, title row hides duplicate new.
         await p.setViewportSize({ width: 390, height: 844 });
         await p.waitForTimeout(120);
-        const narrow = await p.evaluate(() => ({
-          filter: getComputedStyle(document.querySelector("#libFilter")).display,
-          view: getComputedStyle(document.querySelector("#libView")).display,
-          sort: getComputedStyle(document.querySelector("#libSort")).display,
-          newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
-        }));
+        const narrow = await p.evaluate(() => {
+          const list = document.querySelector("#projects-list");
+          return {
+            filter: getComputedStyle(document.querySelector("#libFilter")).display,
+            view: getComputedStyle(document.querySelector("#libView")).display,
+            sort: getComputedStyle(document.querySelector("#libSort")).display,
+            newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
+            title: document.querySelector("#libTitle").textContent.trim(),
+            chipAddLabel: document.querySelector(".lib-chip-add-txt")
+              ? getComputedStyle(document.querySelector(".lib-chip-add-txt")).display : "",
+            cols: list.dataset.lv === "grid"
+              ? getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length : 0,
+          };
+        });
         assert(narrow.filter !== "none" && narrow.view === "none" && narrow.sort === "none" && narrow.newBtn === "none",
           `narrow library toolbar wrong: ${JSON.stringify(narrow)}`);
+        assert(narrow.title === "全部工程" && narrow.chipAddLabel === "none" && narrow.cols === 2,
+          `narrow library layout wrong: ${JSON.stringify(narrow)}`);
         await p.locator("#libFilter").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
           && /视图/.test(document.querySelector("#library-menu").textContent)
@@ -886,6 +953,16 @@ export async function run(ctx) {
         await p.locator('#library-menu [data-libact="select"]').click();
         await p.waitForFunction(() => document.querySelector("#home-lib").dataset.sel === "1");
         assert(await p.locator("#selBar").isVisible(), "selection bar did not appear");
+        const selHead = await p.evaluate(() => {
+          const wrap = document.querySelector(".project-card .project-menu-wrap");
+          return {
+            title: document.querySelector("#libTitle").textContent.trim(),
+            tools: getComputedStyle(document.querySelector(".lib-tools")).display,
+            cardMenu: wrap ? getComputedStyle(wrap).visibility : "",
+          };
+        });
+        assert(selHead.title === "已选 0" && selHead.tools === "none" && selHead.cardMenu === "hidden",
+          `multi-select header should hide tools and show 已选 N: ${JSON.stringify(selHead)}`);
         await p.locator('#selAll').click();
         await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 3");
         await p.locator("#selAll").click();

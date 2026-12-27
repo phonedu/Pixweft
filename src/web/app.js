@@ -258,17 +258,30 @@ function currentSyncProvider() {
   return provider && ['gitee', 'github', 'webdav'].includes(provider) ? provider : 'none';
 }
 
+function selectedSyncFormProvider() {
+  return document.querySelector('#sync-provider-list [data-sync-provider].on')?.dataset.syncProvider || 'gitee';
+}
+
 function configureSyncProviderOptions() {
-  const select = $('#sync-provider');
-  if (!select) return;
-  const desktop = isDesktop();
-  for (const option of select.options) {
-    if (option.value === 'webdav') {
-      option.disabled = !desktop;
-      option.hidden = !desktop;
-    }
-  }
-  if (!desktop && select.value === 'webdav') select.value = 'gitee';
+  document.querySelectorAll('#sync-provider-list [data-sync-provider]').forEach((button) => {
+    const supported = syncProviderSupported(button.dataset.syncProvider);
+    button.hidden = !supported;
+    button.disabled = !supported;
+  });
+  if (!syncProviderSupported(selectedSyncFormProvider())) setSyncFormProvider('gitee', null);
+}
+
+function setSyncFormProvider(provider, info = null) {
+  const allowed = ['gitee', 'github', 'webdav'].includes(provider) && syncProviderSupported(provider)
+    ? provider
+    : 'gitee';
+  document.querySelectorAll('#sync-provider-list [data-sync-provider]').forEach((button) => {
+    const on = button.dataset.syncProvider === allowed;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-checked', String(on));
+  });
+  syncFormProviderUi(allowed, info);
+  return allowed;
 }
 
 function syncFormProviderUi(provider, info = null) {
@@ -332,6 +345,12 @@ function updateSyncSettings(status = getStatus()) {
     const configured = configStatus().configured;
     const bad = ['error', 'stale', 'conflict'].includes(status.phase);
     card.dataset.state = !configured || status.phase === 'unconfigured' ? 'off' : bad ? 'error' : 'ok';
+    const runActions = $('#sync-run-actions');
+    if (runActions) runActions.hidden = !configured;
+    const clear = $('#sync-clear');
+    if (clear) clear.hidden = !configured;
+    const librarySummary = $('#sync-library-summary');
+    if (librarySummary) librarySummary.hidden = !configured;
   }
   const home = $('#home-sync');
   if (home) {
@@ -851,7 +870,7 @@ async function loadCloudList() {
 
 const SETTINGS_CATS = {
   appearance: '外观',
-  sync: '同步 · 私有仓库',
+  sync: '同步',
   storage: '导入与存储',
   editor: '编辑',
   author: '作者',
@@ -944,7 +963,7 @@ function settingsSearchIndex() {
     const label = button.querySelector('span')?.textContent.trim() || cat;
     const panel = document.querySelector(`[data-settings-panel="${cat}"]`);
     const targets = panel
-      ? panel.querySelectorAll('.settings-section, .settings-row, .settings-theme button, .repo-theme-row, .settings-actions button, .mini.text')
+      ? panel.querySelectorAll('.settings-page-head, .settings-section, .settings-section-desc, .settings-row, .settings-provider-row, .settings-theme button, .repo-theme-row, .settings-actions button, .settings-rule-list, .help-faq, .mini.text')
       : [];
     const text = [...targets]
       .map((target) => target.textContent.replace(/\s+/g, ' ').trim())
@@ -2607,6 +2626,10 @@ function syncAuthorSignaturePreview() {
   preview.hidden = !authorSignature;
   if (authorSignature) image.src = authorSignature;
   else image.removeAttribute('src');
+  const meta = $('#author-signature-meta');
+  if (meta) meta.textContent = authorSignature ? '已选择 · 只随导出写入元数据' : '未选择 · PNG / WebP / JPEG，最大 64 KiB';
+  const remove = $('#author-signature-remove');
+  if (remove) remove.disabled = !authorSignature;
 }
 
 let traceClearArmed = 0;
@@ -2955,9 +2978,8 @@ function openSettings(category = 'appearance', options = {}) {
   const cred = credentialInfo();
   const provider = cred && syncProviderSupported(cred.provider) ? cred.provider : 'gitee';
   const info = cred && cred.provider === provider ? cred : null;
-  $('#sync-provider').value = provider;
   $('#sync-repo').value = info?.repo || '';
-  syncFormProviderUi(provider, info);
+  setSyncFormProvider(provider, info);
   updateSyncSettings();
   updateCloudHint();
   void refreshLibraryStatus();
@@ -4426,7 +4448,7 @@ function wire() {
     event.preventDefault();
     event.stopPropagation();
   }, true);
-  $('#settings-version').textContent = `v${APP_VERSION}`;
+  document.querySelectorAll('[data-app-version]').forEach((el) => { el.textContent = `v${APP_VERSION}`; });
   $('#settings-build').textContent = BUILD;
 
   function cycleDoc(delta) {
@@ -4802,11 +4824,13 @@ function wire() {
     setMoreOpen(false);
   });
   $('#timeline-close').addEventListener('click', () => setTimelineOpen(false));
-  $('#sync-provider').addEventListener('change', () => {
-    syncFormProviderUi($('#sync-provider').value, null);
+  $('#sync-provider-list').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-sync-provider]');
+    if (!button || button.disabled) return;
+    setSyncFormProvider(button.dataset.syncProvider, null);
   });
   $('#sync-save').addEventListener('click', () => {
-    const selectedProvider = $('#sync-provider').value;
+    const selectedProvider = selectedSyncFormProvider();
     const provider = ['gitee', 'github', 'webdav'].includes(selectedProvider) ? selectedProvider : 'none';
     try {
       if (!syncProviderSupported(provider)) {
@@ -4821,6 +4845,7 @@ function wire() {
         password: webdav ? $('#sync-password').value.trim() : '',
       });
       syncFormProviderUi(provider, credentialInfo());
+      configureSyncProviderOptions();
       diag('sync.config_saved', { enums: { provider }, bools: { hasToken: Boolean(credentialInfo()?.hasToken) } });
       toast('同步已启用');
       updateSyncSettings();
@@ -4834,9 +4859,8 @@ function wire() {
     const provider = credentialInfo()?.provider || 'none';
     clearCredentials();
     diag('sync.credentials_cleared', { enums: { provider } });
-    $('#sync-provider').value = 'gitee';
     $('#sync-repo').value = '';
-    syncFormProviderUi('gitee', null);
+    setSyncFormProvider('gitee', null);
     updateSyncSettings();
     updateCloudHint();
     toast('已清除同步凭据');

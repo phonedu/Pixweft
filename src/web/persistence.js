@@ -1606,10 +1606,10 @@ function filteredLibraryItems() {
 }
 
 function libraryTitle() {
+  // The heading names the library, not the selected chip: tag selection is
+  // carried by the highlighted chip so the title never jumps on click.
   if (projectsPickOn) return `已选 ${projectsPick.size}`;
-  if (projectsFolder === 'all') return '全部工程';
-  if (projectsFolder === 'archive') return '归档';
-  return categoryName(projectsFolder);
+  return '全部工程';
 }
 
 function syncHomeSearchClear() {

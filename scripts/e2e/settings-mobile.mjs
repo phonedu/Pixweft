@@ -145,6 +145,12 @@ export async function run(ctx) {
             const r = button.getBoundingClientRect();
             return { id: button.id, w: r.width, h: r.height, top: r.top, bottom: r.bottom };
           }).filter((button) => button.w > 0);
+        const providers = [...document.querySelectorAll("#sync-provider-list [data-sync-provider]")]
+          .filter((button) => !button.hidden)
+          .map((button) => {
+            const r = button.getBoundingClientRect();
+            return { id: button.dataset.syncProvider, w: r.width, h: r.height, on: button.classList.contains("on") };
+          });
         return {
           detail: shell.dataset.detail,
           title: document.querySelector("#settings-title").textContent.trim(),
@@ -167,11 +173,12 @@ export async function run(ctx) {
           labelBottom: label.bottom,
           inputTop: input.top,
           actions,
+          providers,
           contentRight: inner.right - parseFloat(getComputedStyle(content).paddingRight),
           contentLeft: inner.left + parseFloat(getComputedStyle(content).paddingLeft),
         };
       });
-      assert(detail.detail === "1" && detail.title === "同步 · 私有仓库" && Math.abs(detail.headHeight - 52) <= 1
+      assert(detail.detail === "1" && detail.title === "同步" && Math.abs(detail.headHeight - 52) <= 1
         && detail.titleAlign === "center", `mobile detail header mismatch: ${JSON.stringify(detail)}`);
       assert(detail.back.display !== "none" && detail.back.w === 48 && detail.back.h === 48
         && detail.close === "none", `mobile detail back/close mismatch: ${JSON.stringify(detail)}`);
@@ -181,8 +188,13 @@ export async function run(ctx) {
       assert(detail.input.h >= 44 && detail.input.w >= detail.rowInner - 1
         && detail.input.left >= detail.contentLeft - 1 && detail.input.right <= detail.contentRight + 1
         && detail.labelBottom <= detail.inputTop + 1, `mobile field not stacked/full width: ${JSON.stringify(detail)}`);
-      assert(detail.actions.length >= 2 && detail.actions.every((button) => button.h >= 44
-        && Math.abs(button.w - (detail.contentRight - detail.contentLeft)) <= 1),
+      assert(detail.providers.length >= 2 && detail.providers.every((button) => button.h >= 44
+        && Math.abs(button.w - (detail.contentRight - detail.contentLeft)) <= 3)
+        && detail.providers.filter((button) => button.on).length === 1,
+      `mobile sync provider rows not full width/single selected: ${JSON.stringify(detail.providers)}`);
+      assert(detail.actions.length >= 1 && detail.actions.some((button) => button.id === "sync-save")
+        && detail.actions.every((button) => button.h >= 44
+          && Math.abs(button.w - (detail.contentRight - detail.contentLeft)) <= 1),
       `mobile sync actions not full-width rows: ${JSON.stringify(detail.actions)}`);
       for (let i = 1; i < detail.actions.length; i += 1) {
         assert(detail.actions[i].top >= detail.actions[i - 1].bottom - 1,
@@ -222,7 +234,7 @@ export async function run(ctx) {
         const left = inner.left + parseFloat(getComputedStyle(content).paddingLeft);
         const right = inner.right - parseFloat(getComputedStyle(content).paddingRight);
         const row = document.querySelector(".author-ledger-actions").closest(".settings-row");
-        const label = row.querySelector(":scope > span").getBoundingClientRect();
+        const label = row.querySelector(":scope > .settings-row-copy").getBoundingClientRect();
         const rowRect = row.getBoundingClientRect();
         const rowCs = getComputedStyle(row);
         const rowLeft = rowRect.left + parseFloat(rowCs.paddingLeft);

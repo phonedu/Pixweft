@@ -965,17 +965,17 @@
     </section>
     <section id="home-lib" class="lib" data-sel="0">
       <div class="lib-head">
-        <div class="lib-seg" id="libView" role="group" aria-label="工程视图">
-          <button type="button" data-lv="grid" class="is-on" aria-pressed="true" title="网格视图" aria-label="网格视图"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
-          <button type="button" data-lv="list" aria-pressed="false" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-          <button type="button" data-lv="time" aria-pressed="false" title="时间轴视图" aria-label="时间轴视图"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
-        </div>
         <div class="lib-title-wrap">
           <h2 id="libTitle">全部工程</h2><span id="projects-count" class="home-count"></span>
           <button id="selAll" class="lib-selall" type="button" hidden>全选</button>
         </div>
         <div class="lib-tools">
-          <button id="libFilter" class="lib-filter" type="button" title="筛选与视图" aria-label="筛选与视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></svg><span>筛选</span></button>
+          <div class="lib-seg" id="libView" role="group" aria-label="工程视图">
+            <button type="button" data-lv="grid" class="is-on" aria-pressed="true" title="网格视图" aria-label="网格视图"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span>网格</span></button>
+            <button type="button" data-lv="list" aria-pressed="false" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>列表</span></button>
+            <button type="button" data-lv="time" aria-pressed="false" title="时间轴视图" aria-label="时间轴视图"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>时间轴</span></button>
+          </div>
+          <button id="libFilter" class="lib-filter" type="button" title="筛选与视图" aria-label="筛选与视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></svg></button>
           <button id="libSort" class="lib-sort" type="button" title="排序：最近修改"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">最近修改</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
           <button id="projects-new" class="home-new lib-new" type="button">+ 新建</button>
@@ -983,7 +983,7 @@
       </div>
       <div class="lib-chips-wrap">
         <div id="libChips" class="lib-chips" role="group" aria-label="分类标签"></div>
-        <button id="chipAdd" class="lib-chip-add" type="button" aria-label="新建分类标签" title="新建分类标签">+ 分类标签</button>
+        <button id="chipAdd" class="lib-chip-add" type="button" aria-label="新建分类标签" title="新建分类标签"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="lib-chip-add-txt">分类标签</span></button>
       </div>
       <ul id="projects-list" class="gallery-grid home-grid"></ul>
       <div class="home-more"><button id="projects-more" type="button" hidden>展开全部工程</button></div>
@@ -1102,77 +1102,89 @@
         </label>
         <div id="settings-nav-list" class="settings-nav-list">
           <div class="settings-nav-group">
-            <button type="button" data-settings-cat="appearance" class="on">
+            <p class="settings-nav-label">界面</p>
+            <div class="settings-nav-items">
+              <button type="button" data-settings-cat="appearance" class="on">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>
                 <span>外观</span><span class="settings-chev">›</span>
               </button>
-            <button type="button" data-settings-cat="editor">
+              <button type="button" data-settings-cat="editor">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                 <span>编辑</span><span class="settings-chev">›</span>
               </button>
-            <button type="button" data-settings-cat="author">
+            </div>
+          </div>
+          <div class="settings-nav-group">
+            <p class="settings-nav-label">内容与数据</p>
+            <div class="settings-nav-items">
+              <button type="button" data-settings-cat="author">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
                 <span>作者</span><span class="settings-chev">›</span>
               </button>
-          </div>
-          <div class="settings-nav-group">
-            <button type="button" data-settings-cat="sync">
+              <button type="button" data-settings-cat="sync">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5"/><path d="M20 20v-4h-4"/></svg>
-                <span>同步 · 私有仓库</span><span class="settings-chev">›</span>
+                <span>同步</span><span class="settings-chev">›</span>
               </button>
-            <button type="button" data-settings-cat="storage">
+              <button type="button" data-settings-cat="storage">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
                 <span>导入与存储</span><span class="settings-chev">›</span>
               </button>
+            </div>
           </div>
           <div class="settings-nav-group">
-            <button type="button" data-settings-cat="help">
+            <p class="settings-nav-label">支持</p>
+            <div class="settings-nav-items">
+              <button type="button" data-settings-cat="help">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.2-1.5 2.3"/><path d="M12 17h.01"/></svg>
                 <span>帮助与反馈</span><span class="settings-chev">›</span>
               </button>
-            <button type="button" data-settings-cat="about">
+              <button type="button" data-settings-cat="about">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7h.01"/></svg>
                 <span>关于</span><span class="settings-chev">›</span>
               </button>
+            </div>
           </div>
         </div>
         <p id="settings-search-empty" class="empty settings-search-empty" hidden>没有匹配的设置</p>
       </nav>
       <div class="settings-content">
         <section class="settings-panel on" data-settings-panel="appearance">
+          <header class="settings-page-head">
+            <h1>外观</h1>
+            <p>主题、主题仓库和界面方向。</p>
+          </header>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>
             <p class="settings-section">主题</p>
-            <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-1" aria-label="主题 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
           </div>
-          <div class="settings-help-source" id="settings-help-text-1" hidden>跟随系统、深色、浅色固定不可删；其他主题可删除，删除当前主题回到深色。</div>
+          <p class="settings-section-desc">选择一套预设，或复制当前主题后再自定义。</p>
           <div class="settings-theme" role="radiogroup" aria-label="主题">
             <button type="button" role="radio" data-theme-choice="system" aria-checked="false">
               <span class="theme-preview system" aria-hidden="true" style="background:linear-gradient(90deg,#17171A 50%,#E5E5EA 50%)"></span>
-              <span class="theme-copy"><b>跟随系统</b><small>浅色 / 深色 / 系统高对比</small></span>
+              <span class="theme-copy"><b>跟随系统</b><small>随系统切换深浅</small></span>
               <svg class="theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
             </button>
             <button type="button" role="radio" data-theme-choice="dark" aria-checked="true" class="on">
               <span class="theme-preview dark" aria-hidden="true"><i style="background:#17171A"></i><i style="background:#2C2C2E"></i><i style="background:#0A84FF"></i></span>
-              <span class="theme-copy"><b>深色</b><small>默认 · 当前视觉</small></span>
+              <span class="theme-copy"><b>深色</b><small>默认</small></span>
               <svg class="theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
             </button>
             <button type="button" role="radio" data-theme-choice="light" aria-checked="false">
               <span class="theme-preview light" aria-hidden="true"><i style="background:#E5E5EA"></i><i style="background:#FBFBFD"></i><i style="background:#0071E3"></i></span>
-              <span class="theme-copy"><b>浅色</b><small>强光环境</small></span>
+              <span class="theme-copy"><b>浅色</b><small>强光下更清晰</small></span>
               <svg class="theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
             </button>
           </div>
+          <p class="settings-note">预设主题不可删除；删掉正在使用的自定义主题会回到深色。</p>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 1 0-18c4.97 0 9 3.58 9 8 0 2.21-1.79 4-4 4h-2.5a1.5 1.5 0 0 0-1.2 2.4A1.5 1.5 0 0 1 12 21Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="8" r="1"/></svg>
             <p class="settings-section">更多主题</p>
-            <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-2" aria-label="更多主题 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
           </div>
-          <div class="settings-help-source" id="settings-help-text-2" hidden>新建会复制当前主题；背景图在主题编辑器「背景」页设置。</div>
+          <p class="settings-section-desc">复制当前主题，或导入主题 JSON。</p>
           <div class="settings-group custom-theme-group">
             <div id="custom-theme-list" class="custom-theme-list" role="group" aria-label="更多主题（可删除）"></div>
             <div class="settings-row custom-theme-add">
-              <span>复制当前主题，或导入 JSON</span>
+              <span>自定义主题</span>
               <span class="custom-theme-add-actions">
                 <button id="theme-new" type="button">新建</button>
                 <button id="theme-import" type="button">导入…</button>
@@ -1182,20 +1194,20 @@
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
             <p class="settings-section">主题仓库</p>
-            <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-3" aria-label="主题仓库 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
           </div>
-          <div class="settings-help-source" id="settings-help-text-3" hidden>自动拉取公开主题仓库 phonedu/Pixweft-themes；只下载主题数据与预览图，不执行远程代码。</div>
+          <p class="settings-section-desc">自动拉取公开主题，只下载主题数据与预览图。</p>
           <div class="settings-group repo-theme-group">
             <div id="repo-theme-status" class="repo-theme-status" role="status" aria-live="polite"></div>
             <div id="repo-theme-list" class="repo-theme-list" role="group" aria-label="主题仓库"></div>
           </div>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
-            <p class="settings-section">界面</p>
+            <p class="settings-section">界面方向</p>
           </div>
-          
+          <p class="settings-section-desc">切换工具轨与面板的左右位置。</p>
           <div class="settings-group">
-            <div class="settings-row inline"><span>界面方向</span>
+            <div class="settings-row inline">
+              <div class="settings-row-copy"><span>操作手</span><small>左手模式会镜像工具轨与面板。</small></div>
               <div class="settings-seg" role="group" aria-label="界面方向">
                 <button type="button" data-hand="right" class="on" aria-pressed="true">右手</button>
                 <button type="button" data-hand="left" aria-pressed="false">左手</button>
@@ -1292,20 +1304,47 @@
         </section>
 
         <section class="settings-panel" data-settings-panel="sync">
+          <header class="settings-page-head">
+            <h1>同步</h1>
+            <p>用自己的私有仓库在多端同步工程库。</p>
+          </header>
+          <div id="sync-status-card" class="settings-status-card" data-state="off">
+            <p id="sync-status" class="settings-status" aria-live="polite">未配置</p>
+            <div id="sync-library-summary" class="sync-library-summary" hidden>
+              <p id="sync-library-status" class="settings-note" aria-live="polite">未配置同步后端</p>
+              <p id="sync-library-detail" class="settings-note">填写同步配置后即可同步整个工程库。</p>
+            </div>
+          </div>
+          <div id="sync-run-actions" class="settings-actions sync-run-actions" hidden>
+            <button id="sync-now" type="button">立即同步当前工程</button>
+            <button id="sync-all" type="button">同步全部工程</button>
+          </div>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></svg>
-            <p class="settings-section">同步 · 私有仓库</p>
-            <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-6" aria-label="同步 · 私有仓库 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
+            <p class="settings-section">同步方式</p>
           </div>
-          <div class="settings-help-source" id="settings-help-text-6" hidden>凭据只保存在本机；同步只读写远端目录的 projects/ 子目录。网页/PWA 可选 Gitee/GitHub 私有仓库（GitHub 需要带 repo 权限的访问令牌）；WebDAV 仅在桌面/Android 壳可选（地址 + 用户名 + 密码/应用密码），且需要服务端允许跨域（CORS）并信任其 HTTPS 证书，自签证书不会被绕过；不返回 CORS 头的服务端（如坚果云）需等待原生传输代理。「同步全部工程」覆盖整个本机工程库，并同步分类标签与归档状态（独立存放在 projects/library.json，不写入 .pxproj）；视图与排序偏好仅保留本机。首次同步先给预览，删除不会传播到云端；分类/归档冲突按工程记录的新旧合并，不整份覆盖。</div>
+          <p class="settings-section-desc">先用一种方式，把工程库同步到你自己的存储。</p>
+          <div id="sync-provider-list" class="settings-provider-list" role="radiogroup" aria-label="同步方式">
+            <button type="button" class="settings-provider-row on" role="radio" aria-checked="true" data-sync-provider="gitee">
+              <span class="settings-provider-copy"><b>Gitee 私有仓库</b><small>网页、桌面与 Android 均可使用。</small></span>
+              <svg class="theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+            </button>
+            <button type="button" class="settings-provider-row" role="radio" aria-checked="false" data-sync-provider="github">
+              <span class="settings-provider-copy"><b>GitHub 私有仓库</b><small>需要带 repo 权限的访问令牌。</small></span>
+              <svg class="theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+            </button>
+            <button type="button" class="settings-provider-row" role="radio" aria-checked="false" data-sync-provider="webdav">
+              <span class="settings-provider-copy"><b>WebDAV</b><small>仅桌面与 Android 应用；服务端需允许跨域。</small></span>
+              <svg class="theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+            </button>
+          </div>
+          <p class="settings-note settings-provider-more">更多同步方式（如 S3、局域网）会陆续加入。</p>
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <p class="settings-section">连接设置</p>
+          </div>
+          <p class="settings-section-desc">凭据只保存在本机，不随工程同步。</p>
           <div class="settings-group">
-            <label class="settings-row field"><span>同步后端</span>
-              <select id="sync-provider">
-                <option value="gitee">Gitee 私有仓库</option>
-                <option value="github">GitHub 私有仓库</option>
-                <option value="webdav">WebDAV</option>
-              </select>
-            </label>
             <label class="settings-row field"><span id="sync-repo-label">仓库</span>
               <input id="sync-repo" placeholder="owner/name" spellcheck="false" autocomplete="off">
             </label>
@@ -1319,28 +1358,34 @@
               <input id="sync-token" type="password" placeholder="personal access token" autocomplete="off">
             </label>
           </div>
-          <div id="sync-status-card" class="settings-status-card" data-state="off">
-            <p id="sync-status" class="settings-status" aria-live="polite">未配置</p>
+          <div class="settings-actions">
+            <button id="sync-clear" type="button" hidden>清除配置</button>
+            <button id="sync-save" class="primary" type="button">保存并启用</button>
+          </div>
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1.5 1.5L7 5"/><path d="m3 12 1.5 1.5L7 11"/><path d="m3 18 1.5 1.5L7 17"/></svg>
+            <p class="settings-section">同步规则</p>
+          </div>
+          <p class="settings-section-desc">一次看清同步范围、冲突和隐私边界。</p>
+          <div class="settings-group">
+            <ul class="settings-rule-list">
+              <li>同步整个工程库 <code>projects/</code>；分类与归档一起同步，存放在 <code>library.json</code>。</li>
+              <li>视图与排序偏好只留本机，不随同步走。</li>
+              <li>删除不会传播到云端；首次同步先预览，冲突按工程记录的新旧合并。</li>
+              <li>WebDAV 服务端需允许 CORS 并信任 HTTPS 证书。</li>
+            </ul>
           </div>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 0 0 .6-8.96A6 6 0 0 0 6.4 9.5 4.5 4.5 0 0 0 7 19Z"/></svg>
             <p class="settings-section">云端工程 · projects/</p>
           </div>
-          
+          <p class="settings-section-desc">只展示远端工程列表，不会自动覆盖本机。</p>
           <div class="settings-group cloud-group">
             <div class="settings-row">
-              <span>远端工程</span>
+              <div class="settings-row-copy"><span>远端工程</span><small>刷新后查看云端已有工程。</small></div>
               <button id="cloud-refresh" type="button">刷新列表</button>
             </div>
             <div id="cloud-list" class="cloud-list">未配置时不可用</div>
-          </div>
-          <div class="settings-section-row">
-            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-15-6.7L3 8M3 3v5h5M3 12a9 9 0 0 0 15 6.7L21 16M21 21v-5h-5"/></svg>
-            <p class="settings-section">工程库同步</p>
-          </div>
-          <div id="sync-library-card" class="settings-status-card" data-state="off">
-            <p id="sync-library-status" class="settings-status" aria-live="polite">未配置同步后端</p>
-            <p id="sync-library-detail" class="settings-note">填写同步配置后即可同步整个工程库。</p>
           </div>
           <div id="sync-preview" class="settings-group" hidden>
             <div class="settings-row"><span>首次同步预览 · 确认后才会写入云端</span></div>
@@ -1350,157 +1395,214 @@
               <button id="sync-preview-confirm" class="primary" type="button">确认并同步</button>
             </div>
           </div>
-          <div class="settings-actions">
-            <button id="sync-clear" type="button">清除</button>
-            <button id="sync-now" type="button">立即同步当前工程</button>
-            <button id="sync-all" type="button">同步全部工程</button>
-            <button id="sync-save" class="primary" type="button">保存并启用</button>
-          </div>
         </section>
 
         <section class="settings-panel" data-settings-panel="storage">
+          <header class="settings-page-head">
+            <h1>导入与存储</h1>
+            <p>导入工程、备份整个工程库，以及本机数据说明。</p>
+          </header>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v13H3zM3 4h18v3H3zM10 11h4"/></svg>
-            <p class="settings-section">导入与存储</p>
-            <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-8" aria-label="导入与存储 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
+            <p class="settings-section">导入工程</p>
           </div>
-          <div class="settings-help-source" id="settings-help-text-8" hidden>Aseprite / PNG 会作为新标签打开；备份 ZIP 逐个导入；导出只写入你选择的位置。</div>
+          <p class="settings-section-desc">导入只复制到本机工程库，不覆盖已有工程，也不改动来源。</p>
           <div class="settings-group">
-            <div class="settings-row"><span>从文件导入工程 / 备份 ZIP / PNG / Aseprite</span><button id="settings-import" type="button">导入…</button></div>
-            <div class="settings-row"><span>全部工程备份</span><button id="settings-backup" type="button">导出 .zip</button></div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>从文件导入</span><small>.pxproj、.aseprite、PNG 或备份 ZIP；Aseprite 为只读导入。</small></div>
+              <button id="settings-import" type="button">选择文件…</button>
+            </div>
           </div>
-          <p class="settings-note">工程只存本机；导入只复制到本机工程库，不覆盖已有工程，也不改动或删除来源。</p>
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+            <p class="settings-section">备份</p>
+          </div>
+          <p class="settings-section-desc">把整个本机工程库打包，便于离线保存或换机。</p>
+          <div class="settings-group">
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>全部工程备份</span><small>导出为单个 .zip 文件。</small></div>
+              <button id="settings-backup" type="button">导出备份</button>
+            </div>
+          </div>
+          <p class="settings-note settings-callout"><b>只存本机</b> · 工程保存在当前设备的应用数据中。网页测试入口与桌面 / Android 应用的数据互不共享。</p>
         </section>
 
         <section class="settings-panel" data-settings-panel="editor">
+          <header class="settings-page-head">
+            <h1>编辑</h1>
+            <p>画布与时间轴的默认状态。</p>
+          </header>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
             <p class="settings-section">画布</p>
           </div>
-          
+          <p class="settings-section-desc">新建与打开工程时的默认显示。</p>
           <div class="settings-group">
-            <div class="settings-row"><span>像素网格</span>
-              <label class="settings-switch"><input id="settings-grid" type="checkbox"> 默认显示（≥400%）</label>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>像素网格</span><small>缩放达到 400% 时默认显示</small></div>
+              <label class="settings-switch"><input id="settings-grid" type="checkbox"> 默认显示</label>
             </div>
-            <div class="settings-row"><span>画布底色</span>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>新工程底色</span><small>新建画布时使用的背景</small></div>
               <span class="settings-seg" role="group" aria-label="画布底色">
                 <button type="button" data-new-bg="white" class="on" aria-pressed="true">白底</button>
                 <button type="button" data-new-bg="transparent" aria-pressed="false">透明</button>
               </span>
             </div>
           </div>
-
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             <p class="settings-section">时间轴</p>
           </div>
-          
+          <p class="settings-section-desc">打开工程时是否显示底部时间轴。</p>
           <div class="settings-group">
-            <div class="settings-row"><span>时间轴</span>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>默认显示时间轴</span><small>只影响之后打开的工程，可随时在编辑器里切换</small></div>
               <label class="settings-switch"><input id="settings-timeline" type="checkbox"> 打开工程时显示</label>
             </div>
           </div>
+          <p class="settings-note">这些是默认值，不会改动已经打开的工程。</p>
         </section>
 
         <section class="settings-panel" data-settings-panel="author">
+          <header class="settings-page-head">
+            <h1>作者</h1>
+            <p>导出时使用的署名、签名图和本机追踪记录。</p>
+          </header>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
             <p class="settings-section">作者档案</p>
           </div>
+          <p class="settings-section-desc">导出时写入图片元数据，均可留空。</p>
           <div class="settings-group">
-            <label class="settings-row field"><span>显示名</span>
-              <input id="author-name" maxlength="80" placeholder="署名用的名字" autocomplete="name">
-            </label>
-            <label class="settings-row field"><span>账号 / 主页</span>
-              <input id="author-handle" maxlength="80" placeholder="@handle" spellcheck="false">
-            </label>
-            <label class="settings-row field"><span>主页</span>
-              <input id="author-homepage" maxlength="200" placeholder="https://…" spellcheck="false">
-            </label>
-            <label class="settings-row field"><span>许可证</span>
-              <input id="author-license" maxlength="80" placeholder="CC-BY-4.0 / All-Rights-Reserved" spellcheck="false">
-            </label>
-            <label class="settings-row field"><span>版权行</span>
-              <input id="author-copyright" maxlength="200" placeholder="© 2026 Name">
-            </label>
+            <div class="settings-field-grid">
+              <label class="settings-row field"><span>显示名</span>
+                <input id="author-name" maxlength="80" placeholder="导出时显示的名字" autocomplete="name">
+              </label>
+              <label class="settings-row field"><span>账号 / 主页</span>
+                <input id="author-handle" maxlength="80" placeholder="@handle" spellcheck="false">
+              </label>
+              <label class="settings-row field span2"><span>主页</span>
+                <input id="author-homepage" maxlength="200" placeholder="https://…" spellcheck="false">
+              </label>
+              <label class="settings-row field"><span>许可证</span>
+                <input id="author-license" maxlength="80" placeholder="CC-BY-4.0 / All-Rights-Reserved" spellcheck="false">
+              </label>
+              <label class="settings-row field"><span>版权行</span>
+                <input id="author-copyright" maxlength="200" placeholder="© 2026 Name">
+              </label>
+            </div>
+          </div>
+          <div class="settings-actions">
+            <p class="settings-note settings-actions-note">只保存在本机，不随工程同步。</p>
+            <button id="author-save" class="primary" type="button">保存作者档案</button>
           </div>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
             <p class="settings-section">签名图</p>
-            <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-11" aria-label="签名图 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
           </div>
-          <div class="settings-help-source" id="settings-help-text-11" hidden>优先于文字署名；只进导出，不写进工程像素。</div>
+          <p class="settings-section-desc">优先替代文字署名；只进导出，不写入工程像素。</p>
           <div class="settings-group">
-            <div class="settings-row"><span>PNG / WebP / JPEG，≤64 KiB</span><button id="author-signature-choose" type="button">选择图片…</button></div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>当前签名</span><small id="author-signature-meta">未选择 · PNG / WebP / JPEG，最大 64 KiB</small></div>
+              <button id="author-signature-choose" type="button">选择图片…</button>
+            </div>
             <div id="author-signature-preview" class="author-signature-preview" hidden><img alt="签名图预览"></div>
-            <div class="settings-row"><span>当前签名</span><button id="author-signature-remove" type="button">移除</button></div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>移除签名</span><small>移除后恢复使用文字署名。</small></div>
+              <button id="author-signature-remove" type="button" disabled>移除</button>
+            </div>
           </div>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
             <p class="settings-section">追踪台账</p>
-            <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-12" aria-label="追踪台账 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
           </div>
-          <div class="settings-help-source" id="settings-help-text-12" hidden>只存本机，不写进图片像素，也不随工程同步。</div>
+          <p class="settings-section-desc">记录每次导出的署名信息，只存本机。</p>
           <div class="settings-group">
-            <div class="settings-row"><span>本机记录</span><span id="author-trace-count" class="settings-value">0 条</span></div>
-            <div class="settings-row"><span>导出 / 清理</span>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>本机记录</span><small>不写进图片像素，也不随工程或同步带走。</small></div>
+              <span id="author-trace-count" class="settings-value">0 条</span>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>管理记录</span><small>可导出 JSON 备份，或清空本机记录。</small></div>
               <span class="author-ledger-actions">
                 <button id="author-trace-export" type="button">导出 JSON</button>
                 <button id="author-trace-clear" type="button">清空</button>
               </span>
             </div>
           </div>
-          <div class="settings-actions">
-            <button id="author-save" class="primary" type="button">保存作者档案</button>
-          </div>
           <input id="author-signature-file" type="file" accept="image/png,image/webp,image/jpeg" hidden>
         </section>
 
         <section class="settings-panel" data-settings-panel="help">
+          <header class="settings-page-head">
+            <h1>帮助与反馈</h1>
+            <p>上手、排查问题、导出诊断和提交反馈。</p>
+          </header>
           <div class="settings-section-row">
-            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.2-1.5 2.3"/><path d="M12 17h.01"/></svg>
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M4 5.5v16"/></svg>
             <p class="settings-section">快速上手</p>
           </div>
+          <p class="settings-section-desc">三步开始；完整说明见上手指南。</p>
           <div class="settings-group help-card">
             <ol class="help-steps">
-              <li><b>新建或导入工程</b><span>在首页点「新建」，或到「设置 → 导入与存储」导入 .pxproj、.aseprite、PNG 或备份 ZIP。</span></li>
-              <li><b>画布与工具</b><span>用左侧工具轨切换铅笔、橡皮、填充、选区等；右侧面板调整图层与颜色；顶栏「更多」可打开时间轴。</span></li>
-              <li><b>保存与跨设备</b><span>工程自动保存在当前本机本壳。换设备请用「导出工程」得到 .pxproj，或在「设置 → 同步 · 私有仓库」配置自己的私有仓库。</span></li>
+              <li><b>新建或导入</b><span>在首页新建工程，或从「导入与存储」打开 .pxproj、PNG、Aseprite。</span></li>
+              <li><b>开始绘制</b><span>左侧选工具，右侧调图层与颜色；「更多」里可打开时间轴。</span></li>
+              <li><b>保存与换设备</b><span>自动保存在本机；跨设备用导出文件或私有仓库同步。</span></li>
             </ol>
           </div>
 
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M4 5.5v16"/></svg>
-            <p class="settings-section">文档与链接</p>
+            <p class="settings-section">使用文档</p>
           </div>
           <div class="settings-group">
-            <div class="settings-row"><span>上手指南</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/USER-GUIDE.md" target="_blank" rel="noopener noreferrer">打开完整上手指南</a></div>
-            <div class="settings-row"><span>常见问题</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/FAQ.md" target="_blank" rel="noopener noreferrer">查看 FAQ</a></div>
-            <div class="settings-row"><span>已知限制</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/LIMITS.md" target="_blank" rel="noopener noreferrer">查看已知限制</a></div>
-            <div class="settings-row"><span>更新日志</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">查看更新日志</a></div>
-            <div class="settings-row"><span>项目官网</span><a class="settings-value help-link" data-external href="https://phonedu.github.io/Pixweft/" target="_blank" rel="noopener noreferrer">phonedu.github.io/Pixweft</a></div>
-            <div class="settings-row"><span>源码仓库</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft" target="_blank" rel="noopener noreferrer">github.com/phonedu/Pixweft</a></div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>上手指南</span><small>新手操作与功能说明</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/USER-GUIDE.md" target="_blank" rel="noopener noreferrer">查看</a>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>常见问题</span><small>安装、导入、导出与同步</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/FAQ.md" target="_blank" rel="noopener noreferrer">查看</a>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>已知限制</span><small>格式与功能边界</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/LIMITS.md" target="_blank" rel="noopener noreferrer">查看</a>
+            </div>
           </div>
 
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M6 14h4M12 14h6"/></svg>
-            <p class="settings-section">快捷键速查</p>
+            <p class="settings-section">快捷键</p>
           </div>
           <div class="settings-group help-card">
-            <p class="help-note">Windows / Linux 用 Ctrl，macOS 用 ⌘；文本输入框聚焦时单键快捷键不生效（Esc 除外）。以下快捷键与应用命令注册表同源，随版本自动更新。</p>
+            <p class="help-note">Windows / Linux 用 Ctrl，macOS 用 ⌘；输入框聚焦时单键不生效。以下快捷键与应用命令注册表同源。</p>
             <div id="help-shortcut-list" class="help-shortcut-list" aria-live="polite"></div>
             <div class="help-faq-item"><b>鼠标与触控</b><p>滚轮或双指缩放；空格 / 中键拖动或抓手平移；Alt / 右键临时取色；触屏长按 500ms 取色。</p></div>
           </div>
 
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19Z"/><path d="M12 9v5M12 17h.01"/></svg>
-            <p class="settings-section">故障排查</p>
+            <p class="settings-section">遇到问题</p>
           </div>
-          <div class="settings-group help-card">
-            <div class="help-faq-item"><b>保存或同步失败</b><p>先看保存状态与同步提示。失败不会覆盖本机改动；到「设置 → 同步 · 私有仓库」查看状态并重试「同步全部工程」，冲突会保留副本。WebDAV 仅桌面 / Android 壳支持，网页测试入口请使用 Gitee 或 GitHub。</p></div>
-            <div class="help-faq-item"><b>换设备或换壳后看不到工程</b><p>工程默认只保存在当前浏览器或桌面 / Android 壳的本机，互不共享；请导出 .pxproj 再导入，或先配置私有仓库同步。</p></div>
-            <div class="help-faq-item"><b>导入失败或提示有损</b><p>确认格式与大小限制；.aseprite 为只读导入并显示损失报告，不支持写回；损坏或超限文件不会改动当前工程。</p></div>
-            <div class="help-faq-item"><b>页面异常或卡住</b><p>先导出 .pxproj 备份，再刷新网页测试入口或重启应用；清除站点数据 / 应用数据会清空本机工程，请勿在未备份时操作。</p></div>
+          <p class="settings-section-desc">按症状展开，先做不会丢数据的检查。</p>
+          <div class="settings-group help-card help-faqs">
+            <details class="help-faq">
+              <summary>保存或同步失败</summary>
+              <p>先看保存状态和同步提示；失败不会覆盖本机改动。同步可在「同步」里重试，冲突会保留副本。</p>
+            </details>
+            <details class="help-faq">
+              <summary>换设备后看不到工程</summary>
+              <p>工程默认只保存在当前设备。请导出 .pxproj 再导入，或先配置私有仓库同步。</p>
+            </details>
+            <details class="help-faq">
+              <summary>导入失败或提示有损</summary>
+              <p>确认格式与大小限制。.aseprite 只读导入并显示损失报告，损坏或超限文件不会改动当前工程。</p>
+            </details>
+            <details class="help-faq">
+              <summary>页面异常或卡住</summary>
+              <p>先导出 .pxproj 备份，再刷新页面或重启应用；清数据会删掉本机工程，未备份时不要操作。</p>
+            </details>
           </div>
 
           <div class="settings-section-row">
@@ -1509,17 +1611,16 @@
           </div>
           <div class="settings-group help-card diag-card" id="diag-card">
             <div class="settings-row diag-switch-row">
-              <span>记录本机诊断</span>
+              <div class="settings-row-copy"><span>记录本机诊断</span><small>仅保存在本机，不含工程名、路径、令牌或错误原文；不会自动上传。</small></div>
               <label class="settings-switch"><input id="diag-enabled" type="checkbox"> 启用</label>
             </div>
-            <p class="help-note">仅保存在本机，用于排查异常；不记录作品或工程名、文件路径、令牌、密码、设备标识或错误原文，也不会自动上传。关闭后停止新增记录，已有记录保留到手动清除。</p>
             <div id="diag-status" class="diag-status" aria-live="polite">正在读取…</div>
             <div id="diag-shell" class="diag-shell">当前环境仅使用本机有界记录（最多 200 条 / 64 KB）。</div>
             <div class="diag-options" role="group" aria-label="诊断信息附带内容">
               <label class="settings-switch"><input id="diag-include-entries" type="checkbox" checked> 附带最近诊断记录</label>
               <label class="settings-switch"><input id="diag-include-logs" type="checkbox"> 附带桌面壳日志</label>
             </div>
-            <p class="help-note">预览可直接修改后再复制或导出；导出包仅在本机生成，不会自动上传，也不会把内容写入网址。分享前请自行检查是否含有不愿公开的信息。</p>
+            <p class="help-note">预览可直接修改后再复制或导出；不会自动上传。分享前请检查内容。</p>
             <details id="diag-preview-details" class="diag-details">
               <summary>诊断信息预览（Markdown，可编辑）</summary>
               <textarea id="diag-preview" class="diag-preview" rows="12" spellcheck="false" aria-label="诊断信息 Markdown 预览" placeholder="正在生成诊断信息预览…"></textarea>
@@ -1540,32 +1641,76 @@
             <p class="settings-section">反馈与支持</p>
           </div>
           <div class="settings-group help-card">
-            <div class="help-faq-item"><b>反馈前请准备</b><p>请附上版本（「设置 → 关于」可见）、构建号（BUILD）、平台（Windows / Linux / macOS / Android 或浏览器）、复现步骤、期望与实际结果；尽量用临时构造的样本复现。提交问题请使用 GitHub Issue 模板（Bug 报告 / 功能建议 / 使用问题），有需要可粘贴按需检查后的脱敏诊断信息。请勿发送令牌、密码、私有仓库地址或未公开作品；本应用不会自动上传任何内容。</p></div>
-            <div class="settings-row"><span>提交问题或建议</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/issues/new" target="_blank" rel="noopener noreferrer">GitHub Issues</a></div>
-            <div class="settings-row"><span>查看已有反馈</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/issues" target="_blank" rel="noopener noreferrer">Issues 列表</a></div>
-            <div class="settings-row"><span>安全漏洞（私密报告）</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a></div>
-            <p class="help-note">反馈为自愿提交，响应尽力而为，不承诺服务等级；安全漏洞请勿公开粘贴利用细节。</p>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>新建 GitHub Issue</span><small>Bug 报告 / 功能建议 / 使用问题</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/issues/new" target="_blank" rel="noopener noreferrer">提交</a>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>查看已有反馈</span><small>先搜索是否已有相同问题</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/issues" target="_blank" rel="noopener noreferrer">查看</a>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>私密报告安全漏洞</span><small>请勿公开粘贴利用细节</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">查看</a>
+            </div>
+            <p class="help-note">请附版本号、构建号和复现步骤；不要发送令牌、私有仓库地址或未公开作品。</p>
           </div>
         </section>
 
         <section class="settings-panel" data-settings-panel="about">
+          <header class="settings-page-head">
+            <h1>关于</h1>
+            <p>版本信息、项目链接和开源许可。</p>
+          </header>
+          <div class="settings-about-hero">
+            <img class="settings-about-logo" src="./icon.svg" alt="">
+            <div class="settings-about-copy">
+              <h2>Pixweft</h2>
+              <p>像素画与逐帧动画编辑器 · 本地优先</p>
+            </div>
+            <span class="settings-version-pill" data-app-version>v—</span>
+          </div>
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
-            <p class="settings-section">关于</p>
+            <p class="settings-section">版本信息</p>
           </div>
-          
+          <p class="settings-section-desc">反馈问题时请附版本号、构建号和运行日志。</p>
           <div class="settings-group">
-            <div class="settings-row"><span>版本</span><span id="settings-version" class="settings-value">—</span></div>
-            <div class="settings-row"><span>构建号</span><span id="settings-build" class="settings-value">—</span></div>
-            <div class="settings-row"><span>运行日志</span><button id="about-diagnostics-link" class="settings-value help-link link-button" type="button">显示</button></div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>版本</span><small>应用版本</small></div>
+              <span id="settings-version" data-app-version class="settings-value">—</span>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>构建号</span><small>用于定位具体构建</small></div>
+              <span id="settings-build" class="settings-value">—</span>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>运行日志</span><small>预览、复制或导出脱敏诊断信息；不会自动上传。</small></div>
+              <button id="about-diagnostics-link" class="settings-value help-link link-button" type="button">显示</button>
+            </div>
+          </div>
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <p class="settings-section">项目与许可</p>
           </div>
           <div class="settings-group">
-            <div class="settings-row"><span>官网</span><a class="settings-value help-link" data-external href="https://phonedu.github.io/Pixweft/" target="_blank" rel="noopener noreferrer">phonedu.github.io/Pixweft</a></div>
-            <div class="settings-row"><span>源码</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft" target="_blank" rel="noopener noreferrer">github.com/phonedu/Pixweft</a></div>
-            <div class="settings-row"><span>更新日志</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">查看更新记录</a></div>
-            <div class="settings-row"><span>第三方许可</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">第三方开源许可</a></div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>官网</span><small>phonedu.github.io/Pixweft</small></div>
+              <a class="settings-value help-link" data-external href="https://phonedu.github.io/Pixweft/" target="_blank" rel="noopener noreferrer">打开</a>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>源码</span><small>github.com/phonedu/Pixweft</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft" target="_blank" rel="noopener noreferrer">打开</a>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>更新日志</span><small>CHANGELOG.md</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">查看</a>
+            </div>
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>第三方许可</span><small>THIRD_PARTY.md</small></div>
+              <a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">查看</a>
+            </div>
           </div>
-          <p class="help-note about-note">反馈问题时请附上版本、构建号与运行日志：点「运行日志 → 显示」预览、复制或导出脱敏诊断信息；不会自动上传，发送前请检查内容。</p>
           <p class="about-legal">Copyright © 2026 phonedu · <a data-external href="https://github.com/phonedu/Pixweft/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Mozilla Public License 2.0</a> · 按“现状”提供，不附带任何明示或默示担保</p>
         </section>
       </div>

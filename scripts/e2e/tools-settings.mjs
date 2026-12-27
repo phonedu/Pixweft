@@ -569,7 +569,8 @@ export async function run(ctx) {
       const home = await page.evaluate(() => {
         const panel = getComputedStyle(document.querySelector("#projects-dialog .dialog"));
         const hero = document.querySelector(".home-hero");
-        const heroCs = hero && !hero.hidden ? getComputedStyle(hero) : null;
+        const heroCs = hero && !hero.hidden && getComputedStyle(hero).display !== "none"
+          ? getComputedStyle(hero) : null;
         return {
           name: panel.animationName,
           duration: panel.animationDuration,
@@ -640,36 +641,41 @@ export async function run(ctx) {
         await page.emulateMedia({ reducedMotion: "no-preference" });
       }
     });
-    await runStep("settings help buttons open an anchored floating popover", async () => {
+    await runStep("settings help stays concise and the anchored popover still works", async () => {
       await page.evaluate(() => window.__openSettings("appearance"));
       await page.waitForSelector("#settings-dialog:not([hidden])");
       const initial = await page.evaluate(() => {
-        const buttons = [...document.querySelectorAll("#settings-dialog .settings-help-btn")];
-        return {
-          count: buttons.length,
-          expanded: buttons.filter((button) => button.getAttribute("aria-expanded") === "true").length,
-          labelled: buttons.every((button) =>
-            button.getAttribute("aria-controls") === "settings-help-popover" &&
-            button.querySelector(".settings-help-mark")?.textContent === "?" &&
-            button.getAttribute("aria-label")?.endsWith(" 说明")),
-          popoverHidden: document.querySelector("#settings-help-popover").hidden,
-        };
+        const buttons = [...document.querySelectorAll("#settings-dialog .settings-panel.on .settings-help-btn")];
+        const descs = [...document.querySelectorAll("#settings-dialog .settings-panel.on .settings-section-desc")]
+          .map((el) => el.textContent.trim());
+        return { count: buttons.length, descs };
       });
-      assert(initial.count >= 8, `expected settings help buttons, got ${initial.count}`);
-      assert(initial.expanded === 0, `help buttons should start collapsed: ${initial.expanded} open`);
-      assert(initial.labelled, "help button is missing its ? marker or accessible name");
-      assert(initial.popoverHidden, "help popover starts visible");
+      assert(initial.count === 0, `redesigned panels should keep copy inline, got ${initial.count} help toggles`);
+      assert(initial.descs.some((text) => text.includes("选择一套预设，或复制当前主题后再自定义")),
+        `appearance section descriptions missing: ${JSON.stringify(initial.descs)}`);
+      assert(await page.locator("#settings-help-popover").isHidden(), "help popover starts visible");
 
       await page.locator('[data-settings-cat="storage"]').click();
       await page.waitForTimeout(120);
       await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
-      const compact = await page.locator(".settings-panel.on .settings-note").first().textContent();
+      const storagePanel = page.locator(".settings-panel.on");
+      const storageCopy = await storagePanel.locator(".settings-section-desc, .settings-note").allTextContents();
+      const joinedStorage = storageCopy.join(" ");
       assert(
-        /工程只存本机/.test(compact) && /不覆盖已有工程/.test(compact) && /不改动或删除来源/.test(compact),
-        `storage compact data-safety note missing: ${compact}`
+        joinedStorage.includes("导入只复制到本机工程库") && joinedStorage.includes("不覆盖已有工程")
+          && joinedStorage.includes("也不改动来源") && joinedStorage.includes("只存本机"),
+        `storage compact data-safety copy missing: ${joinedStorage}`
       );
+      // Theme editor keeps the shared help popover; verify it still anchors and dismisses.
+      await page.locator('[data-settings-cat="appearance"]').click();
+      await page.waitForTimeout(360);
+      await page.locator("#theme-new").click();
+      await page.waitForFunction(() => document.querySelector('[data-settings-panel="theme-editor"]')?.classList.contains("on"));
+      await page.locator('[data-te-mode="background"]').click();
       const helpButton = page.locator(".settings-panel.on .settings-help-btn").first();
-      const groupBefore = await page.locator(".settings-panel.on .settings-group").first().boundingBox();
+      await helpButton.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(60);
+      const groupBefore = await page.locator("#te-bg-empty").boundingBox();
       await helpButton.click();
       assert(await page.locator("#settings-help-popover").isVisible(), "help popover did not open");
       assert((await helpButton.getAttribute("aria-expanded")) === "true", "help button aria-expanded not set");
@@ -686,9 +692,9 @@ export async function run(ctx) {
         `help popover is not anchored to its button: ${JSON.stringify({ pop, btn })}`
       );
       const body = await page.locator("#settings-help-popover-text").textContent();
-      assert(body.includes("备份 ZIP 逐个导入") && body.includes("导出只写入你选择的位置"),
-        `storage help copy missing: ${body}`);
-      const groupAfter = await page.locator(".settings-panel.on .settings-group").first().boundingBox();
+      assert(body.includes("图片只存本机") && body.includes("主题 JSON 只带引用"),
+        `theme background help copy missing: ${body}`);
+      const groupAfter = await page.locator("#te-bg-empty").boundingBox();
       assert(Math.abs(groupAfter.y - groupBefore.y) <= 1, "help popover shifted the settings layout inline");
 
       await page.locator("#settings-title").click();
@@ -707,17 +713,20 @@ export async function run(ctx) {
       assert(await page.locator("#settings-help-popover").isVisible(), "keyboard Enter did not open help popover");
       await page.keyboard.press("Enter");
       assert(await page.locator("#settings-help-popover").isHidden(), "keyboard toggle did not close help popover");
+      await page.locator("#te-cancel").click();
+      await page.waitForFunction(() => document.querySelector('[data-settings-panel="appearance"]')?.classList.contains("on"));
 
       await page.evaluate(() => { document.querySelector("#settings-dialog").hidden = true; });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(150);
-      await page.evaluate(() => window.__openSettings("storage"));
+      await page.evaluate(() => window.__openSettings("appearance"));
       await page.waitForSelector("#settings-dialog:not([hidden])");
-      if (await page.locator('[data-settings-cat="storage"]').isVisible()) {
-        await page.locator('[data-settings-cat="storage"]').click();
-        await page.waitForTimeout(120);
-      }
+      await page.locator("#theme-new").click();
+      await page.waitForFunction(() => document.querySelector('[data-settings-panel="theme-editor"]')?.classList.contains("on"));
+      await page.locator('[data-te-mode="background"]').click();
       const mobileButton = page.locator(".settings-panel.on .settings-help-btn").first();
+      await mobileButton.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(120);
       const mobileRect = await mobileButton.boundingBox();
       const contentInfo = await page.evaluate(() => {
         const content = document.querySelector("#settings-dialog .settings-content");
@@ -732,7 +741,11 @@ export async function run(ctx) {
       assert(contentInfo.overflow <= 1, `settings content overflows 390 by ${contentInfo.overflow}px`);
       assert(contentInfo.buttonRight <= contentInfo.width + 1,
         `mobile help button overflows: ${contentInfo.buttonRight}/${contentInfo.width}`);
+      await mobileButton.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(120);
       await mobileButton.click();
+      await page.waitForTimeout(60);
+      assert(await page.locator("#settings-help-popover").isVisible(), "mobile help popover did not open");
       const mobilePop = await page.locator("#settings-help-popover").boundingBox();
       assert(
         mobilePop.x >= 0 && mobilePop.x + mobilePop.width <= 390 + 1 &&
@@ -741,6 +754,8 @@ export async function run(ctx) {
       );
       await page.keyboard.press("Escape");
       assert(await page.locator("#settings-help-popover").isHidden(), "mobile Escape did not close help popover");
+      await page.locator("#te-cancel").click();
+      await page.waitForFunction(() => document.querySelector('[data-settings-panel="appearance"]')?.classList.contains("on"));
       await page.evaluate(() => {
         document.querySelector("#settings-dialog").hidden = true;
         document.querySelector("#settings-shell").classList.remove("cat-open");
@@ -756,8 +771,8 @@ export async function run(ctx) {
           [...group.querySelectorAll("[data-settings-cat]")].map((button) => button.dataset.settingsCat)));
       assert(
         groups.length === 3 &&
-          groups[0].join(",") === "appearance,editor,author" &&
-          groups[1].join(",") === "sync,storage" &&
+          groups[0].join(",") === "appearance,editor" &&
+          groups[1].join(",") === "author,sync,storage" &&
           groups[2].join(",") === "help,about",
         `settings nav groups mismatch: ${JSON.stringify(groups)}`
       );
@@ -770,8 +785,7 @@ export async function run(ctx) {
         return Object.fromEntries(names.map((name) => [name, cs.getPropertyValue(name).trim()]));
       }, tokenNames);
       const previous = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
-      const helpButton = page.locator(".settings-panel.on .settings-help-btn").first();
-      await helpButton.click();
+      // The shared help popover stays in the DOM (theme editor); computed material tokens work hidden.
       const surfaces = {};
       for (const theme of ["dark", "light", "hc"]) {
         await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
@@ -936,7 +950,7 @@ export async function run(ctx) {
     await runStep("all settings categories render across themes and viewports", async () => {
       const cats = [
         ["appearance", "外观"], ["editor", "编辑"], ["author", "作者"],
-        ["sync", "同步 · 私有仓库"], ["storage", "导入与存储"], ["help", "帮助与反馈"], ["about", "关于"],
+        ["sync", "同步"], ["storage", "导入与存储"], ["help", "帮助与反馈"], ["about", "关于"],
       ];
       const previousTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
       for (const vp of [{ w: 1280, h: 800, mobile: false }, { w: 390, h: 844, mobile: true }]) {
@@ -1404,7 +1418,7 @@ export async function run(ctx) {
       });
       try {
         await page.evaluate(() => window.__openSettings("sync"));
-        await page.locator("#sync-provider").selectOption("github");
+        await page.locator('[data-sync-provider="github"]').click();
         await page.locator("#sync-repo").fill("owner/repo");
         await page.locator("#sync-token").fill("gh-token");
         await page.locator("#sync-save").click();
@@ -1774,7 +1788,7 @@ export async function run(ctx) {
       try {
         await page.evaluate(() => window.__openSettings("sync"));
         const browserGate = await page.evaluate(() => {
-          const option = document.querySelector('#sync-provider option[value="webdav"]');
+          const option = document.querySelector('#sync-provider-list [data-sync-provider="webdav"]');
           return { disabled: Boolean(option?.disabled), hidden: Boolean(option?.hidden) };
         });
         assert(browserGate.disabled && browserGate.hidden,
@@ -1786,7 +1800,7 @@ export async function run(ctx) {
           window.__TAURI__ = { core: { invoke: async () => ({}) } };
           window.__openSettings("sync");
         });
-        await page.locator("#sync-provider").selectOption("webdav");
+        await page.locator('[data-sync-provider="webdav"]').click();
         assert(await page.locator("#sync-username-row").isVisible(), "WebDAV username field is hidden");
         assert(await page.locator("#sync-password-row").isVisible(), "WebDAV password field is hidden");
         assert(!(await page.locator("#sync-token-row").isVisible()), "token field is still visible for WebDAV");
@@ -1820,7 +1834,7 @@ export async function run(ctx) {
         await closeSettings(page);
         await page.evaluate(() => window.__openSettings("sync"));
         const reopened = await page.evaluate(() => ({
-          provider: document.querySelector("#sync-provider").value,
+          provider: document.querySelector("#sync-provider-list [data-sync-provider].on")?.dataset.syncProvider,
           repo: document.querySelector("#sync-repo").value,
           user: document.querySelector("#sync-username").value,
           userPlaceholder: document.querySelector("#sync-username").placeholder,
