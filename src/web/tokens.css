@@ -64,7 +64,9 @@
   /* ---------- surfaces, lines, interaction states ---------- */
   /* Theme work  overrides this block only; components never read the
      raw palette above. One name per role, no compatibility aliases. */
-  --surface-desk: var(--gray-950);
+  /* Cool-tinted desk: sits cooler than chrome so a white card gains a
+     visible edge on it. */
+  --surface-desk: #16202B;
   --surface-chrome: var(--gray-900);
   --surface-panel: var(--gray-800);
   --surface-panel-alpha: rgba(44, 44, 46, .90);
@@ -170,6 +172,7 @@
   --font-15: 15px;
   --font-16: 16px;
   --font-17: 17px;
+  --font-26: 26px;
   --motion-90: 90ms;
   --motion-120: 120ms;
   --motion-150: 150ms;
@@ -201,7 +204,7 @@ html[data-rail="right"] {
 /* ---------- theme: light  ---------- */
 html[data-theme="light"] {
   color-scheme: light;
-  --surface-desk: #E5E5EA;
+  --surface-desk: #E8F0F2;
   --surface-chrome: #F2F2F7;
   --surface-panel: #FBFBFD;
   --surface-panel-alpha: rgba(251, 251, 253, .92);
@@ -231,7 +234,7 @@ html[data-theme="light"] {
   --aux-cyan: #0E7490;
   --aux-amber: #8A5A00;
   --line-hairline: rgba(0, 0, 0, .14);
-  --line-soft: rgba(0, 0, 0, .18);
+  --line-soft: rgba(22, 100, 104, .16); /* cool ink: composites to ~#D7E3E6 on the white panel */
   --line-strong: rgba(0, 0, 0, .26);
   --field-focus-bg: rgba(0, 87, 184, .08);
   --swatch-empty: #FFFFFF;

@@ -416,7 +416,7 @@ export async function run(ctx) {
         stored: localStorage.getItem("pixeltool:theme"),
         desk: getComputedStyle(document.documentElement).getPropertyValue("--surface-desk").trim(),
       }));
-      assert(afterDeleteActive.mode === "dark" && afterDeleteActive.stored === "dark" && afterDeleteActive.desk === "#17171A",
+      assert(afterDeleteActive.mode === "dark" && afterDeleteActive.stored === "dark" && afterDeleteActive.desk === "#16202B",
         `deleting the active theme did not fall back: ${JSON.stringify(afterDeleteActive)}`);
 
       await page.locator("#custom-theme-list .custom-theme-row:not(.builtin-theme-row) .custom-theme-icon.danger").first().click();

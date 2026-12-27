@@ -784,8 +784,8 @@ export async function run(ctx) {
         const headCenters = Object.values(deskLayout.centers).filter((value) => value !== null);
         assert(Math.max(...headCenters) - Math.min(...headCenters) <= 0.6,
           `library title, count and right tools should share one vertical center: ${JSON.stringify(deskLayout.centers)}`);
-        assert(deskLayout.titleFont === "14px" && deskLayout.titleMarginBottom === "0px",
-          `library title should keep the 14px heading style without dialog margins: ${deskLayout.titleFont}/${deskLayout.titleMarginBottom}`);
+        assert(deskLayout.titleFont === "26px" && deskLayout.titleMarginBottom === "0px",
+          `library title should use the 26px display heading without dialog margins: ${deskLayout.titleFont}/${deskLayout.titleMarginBottom}`);
 
         // Grid columns follow the prototype width tiers.
         const columnCount = () => p.evaluate(() => {

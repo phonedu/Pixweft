@@ -61,7 +61,7 @@ if (manifest) {
   if (manifest.theme_color !== "#1c1c1e") {
     fail("manifest.webmanifest: theme_color drifted from the --chrome token");
   }
-  if (manifest.background_color !== "#17171a") {
+  if (manifest.background_color !== "#16202b") {
     fail("manifest.webmanifest: background_color drifted from the --desk token");
   }
 

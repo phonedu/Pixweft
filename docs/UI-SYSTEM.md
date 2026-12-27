@@ -56,7 +56,7 @@
 | `--control-24` / `--control-28` / `--control-32` | 控件高 24 / 28 / 32 |
 | `--control-36` / `--control-40` / `--control-44` | 控件高 36 / 40 / 44 |
 | `--icon-14` / `--icon-16` / `--icon-18` / `--icon-24` | 图标尺寸 14 / 16 / 18 / 24 |
-| `--font-11` / `--font-12` / `--font-13` / `--font-14` / `--font-15` / `--font-16` / `--font-17` | 字号 11 / 12 / 13 / 14 / 15 / 16 / 17 |
+| `--font-11` / `--font-12` / `--font-13` / `--font-14` / `--font-15` / `--font-16` / `--font-17` / `--font-26` | 字号 11 / 12 / 13 / 14 / 15 / 16 / 17 / 26 |
 | `--motion-90` / `--motion-120` / `--motion-150` / `--motion-200` / `--motion-260` / `--motion-320` | 动效时长（按压 / 悬停切换 / 小过渡 / 面板 / 浮层 / 上限） |
 | `--ease-standard` / `--ease-out` / `--ease-in` / `--ease-spring` | 动效缓动：标准 / 进入展开 / 退出收起 / 轻微回弹（仅几何元素） |
 | `--topbar-h` / `--topbar-h-mobile` | 桌面 / 窄屏顶栏总高 |

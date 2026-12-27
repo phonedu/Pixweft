@@ -1963,14 +1963,7 @@ html[data-hand="left"] #panels.collapsed {
   height: 96px;
   border-radius: var(--radius-8);
   border: .5px solid var(--line-hairline);
-  background-color: var(--checker-b);
-  background-image:
-    linear-gradient(45deg, var(--checker-a) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--checker-a) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--checker-a) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--checker-a) 75%);
-  background-size: 16px 16px;
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background: var(--state-hover);
 }
 .project-thumb img {
   display: block; width: 100%; height: 100%;
@@ -2584,9 +2577,9 @@ html[data-hand="left"] #panels.collapsed {
 }
 #projects-dialog .lib-title-wrap h2 {
   margin: 0;
-  font-size: var(--font-14);
+  font-size: var(--font-26);
   font-weight: 600;
-  line-height: 20px;
+  line-height: 1.1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2776,7 +2769,7 @@ html[data-hand="left"] #panels.collapsed {
   padding: 0;
   overflow: hidden;
   border-radius: var(--radius-12);
-  border: .5px solid var(--line-hairline);
+  border: 1px solid var(--line-soft);
   background: var(--surface-panel);
   box-shadow: none;
   min-width: 0;
@@ -2794,8 +2787,6 @@ html[data-hand="left"] #panels.collapsed {
   flex: none;
   border: 0;
   border-radius: 0;
-  background-size: 14px 14px;
-  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
 }
 #projects-list .project-card.hcard .project-thumb img {
   padding: 14%;
@@ -2839,7 +2830,7 @@ html[data-hand="left"] #panels.collapsed {
   width: 100%;
   padding: 8px 10px;
   border-radius: var(--radius-8);
-  border: .5px solid var(--line-hairline);
+  border: 1px solid var(--line-soft);
   background: var(--surface-panel);
   min-width: 0;
 }
