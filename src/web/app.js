@@ -6,7 +6,7 @@
 
 import init from './pkg/pixel_wasm.js';
 import { initModalFocus } from './modal.js';
-import { initDesktop, isDesktop, pickFolderFiles, saveBytes } from './desktop.js';
+import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl } from './desktop.js';
 import { readFolderEntries } from './folder-import.js';
 import { handSide, initLayout, layoutMode, placeBeside, setHand } from './layout.js';
 import {
@@ -779,6 +779,7 @@ const SETTINGS_CATS = {
   storage: '导入与存储',
   editor: '编辑',
   author: '作者',
+  help: '帮助与反馈',
   about: '关于',
   'theme-editor': '编辑主题',
 };
@@ -4156,9 +4157,44 @@ function wire() {
       },
     },
     { id: 'app.settings', title: '设置', group: '应用', run: openSettings },
+    { id: 'app.help', title: '帮助与反馈', group: '应用', run: () => openSettings('help', { detail: true }) },
     { id: 'app.about', title: '关于 Pixweft', group: '应用', run: () => openSettings('about', { detail: true }) },
   ];
   commands.forEach(register);
+
+  const helpShortcutList = $('#help-shortcut-list');
+  if (helpShortcutList) {
+    const groups = new Map();
+    for (const command of listCommands()) {
+      if (!command.keys) continue;
+      const keys = (Array.isArray(command.keys) ? command.keys : [command.keys])
+        .map((key) => labelForKeys(key))
+        .filter(Boolean)
+        .join(' / ');
+      if (!keys) continue;
+      if (!groups.has(command.group)) groups.set(command.group, []);
+      groups.get(command.group).push({ title: command.title, keys });
+    }
+    for (const [group, items] of groups) {
+      const block = document.createElement('div');
+      block.className = 'help-shortcut-block';
+      const title = document.createElement('b');
+      title.className = 'help-shortcut-group';
+      title.textContent = group;
+      block.append(title);
+      for (const item of items) {
+        const row = document.createElement('div');
+        row.className = 'help-shortcut-row';
+        const name = document.createElement('span');
+        name.textContent = item.title;
+        const keys = document.createElement('kbd');
+        keys.textContent = item.keys;
+        row.append(name, keys);
+        block.append(row);
+      }
+      helpShortcutList.append(block);
+    }
+  }
 
   let openHelpButton = null;
   const closeSettingsHelp = () => {
@@ -4309,6 +4345,12 @@ function wire() {
       closeSettingsHelp();
       selectSettingsCategory(b.dataset.settingsCat, true);
     });
+  });
+  $('#settings-dialog').addEventListener('click', (event) => {
+    const link = event.target.closest('a[data-external]');
+    if (!link) return;
+    event.preventDefault();
+    void openExternalUrl(link.getAttribute('href') || link.href);
   });
   const importDialog = $('#import-dialog');
   const closeImportChooser = () => { importDialog.hidden = true; };

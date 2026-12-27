@@ -673,6 +673,73 @@ async fn sync_http_request(request: SyncHttpRequest) -> Result<SyncHttpResponse,
     })
 }
 
+/// Only official Pixweft https pages may be handed to the system browser.
+fn validate_external_url(url: &str) -> Result<(), String> {
+    if url.is_empty() || url.len() > 1024 || !url.is_ascii() {
+        return Err("无效的链接地址".to_string());
+    }
+    let allowed = url == "https://github.com/phonedu/Pixweft"
+        || url.starts_with("https://github.com/phonedu/Pixweft/")
+        || url.starts_with("https://phonedu.github.io/Pixweft/");
+    if !allowed {
+        return Err("不支持的链接地址".to_string());
+    }
+    if url.contains("..") {
+        return Err("无效的链接地址".to_string());
+    }
+    if url.bytes().any(|byte| {
+        byte.is_ascii_control() || matches!(byte, b' ' | b'"' | b'\'' | b'`' | b'<' | b'>' | b'\\')
+    }) {
+        return Err("无效的链接地址".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn open_desktop_url(url: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("rundll32");
+        command.arg("url.dll,FileProtocolHandler").arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "无法打开系统浏览器".to_string())
+}
+
+/// Open an allowlisted official link in the system browser (desktop/Android).
+#[tauri::command]
+async fn open_external_url(window: WebviewWindow, url: String) -> Result<(), String> {
+    validate_external_url(&url)?;
+    #[cfg(target_os = "android")]
+    {
+        android::open_url(&window, &url)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &window;
+        open_desktop_url(&url)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let result = tauri::Builder::default()
@@ -681,7 +748,8 @@ pub fn run() {
             desktop_open_file,
             desktop_open_folder,
             desktop_save_file,
-            sync_http_request
+            sync_http_request,
+            open_external_url
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
@@ -695,6 +763,31 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    #[test]
+    fn external_urls_are_limited_to_official_https_pages() {
+        for ok in [
+            "https://github.com/phonedu/Pixweft",
+            "https://github.com/phonedu/Pixweft/issues/new",
+            "https://github.com/phonedu/Pixweft/blob/main/docs/USER-GUIDE.md",
+            "https://phonedu.github.io/Pixweft/",
+        ] {
+            assert!(validate_external_url(ok).is_ok(), "should allow {ok}");
+        }
+        for bad in [
+            "",
+            "http://github.com/phonedu/Pixweft",
+            "https://github.com/phonedu/Pixweft-evil",
+            "https://github.com/other/Pixweft",
+            "https://phonedu.github.io/Pixweft/../../evil",
+            "javascript:alert(1)",
+            "https://github.com/phonedu/Pixweft/a b",
+            "https://github.com/phonedu/Pixweft/a\"b",
+            "https://github.com/phonedu/Pixweft/工程",
+        ] {
+            assert!(validate_external_url(bad).is_err(), "should reject {bad}");
+        }
+    }
 
     #[test]
     fn opened_file_framing_round_trips_names_and_bytes() {

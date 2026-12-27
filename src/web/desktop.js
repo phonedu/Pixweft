@@ -196,6 +196,36 @@ export async function pickFolderFiles() {
   return decodeFolderFrame(raw);
 }
 
+/** Open an official https link: system browser in the desktop/Android shell, new tab on the web. */
+export async function openExternalUrl(url) {
+  const href = String(url || '');
+  const allowed =
+    href === 'https://github.com/phonedu/Pixweft' ||
+    href.startsWith('https://github.com/phonedu/Pixweft/') ||
+    href.startsWith('https://phonedu.github.io/Pixweft/');
+  if (!allowed) {
+    toast('不支持的链接地址');
+    return false;
+  }
+  if (isDesktop()) {
+    try {
+      await invoke('open_external_url', { url: href });
+      return true;
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      toast(`无法打开链接：${message}`);
+      return false;
+    }
+  }
+  try {
+    window.open(href, '_blank', 'noopener,noreferrer');
+    return true;
+  } catch {
+    toast('无法打开新标签页，请检查浏览器弹出窗口设置');
+    return false;
+  }
+}
+
 /** Wire native title syncing and file-input interception once at boot. */
 export function initDesktop() {
   if (!isDesktop()) return false;

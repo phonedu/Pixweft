@@ -24,7 +24,7 @@ Pixweft 是**本地优先**应用：无账号、无后端、无遥测；工程�
 | 同步远端 | 用户的私有仓库（Gitee/GitHub）或桌面/Android 壳配置的 WebDAV 目录 `projects/<projectId>.pxproj` | 默认关闭；单工程 ≤2 MiB；桌面/Android 壳的 WebDAV 走 Rust 原生传输（不依赖 WebView CORS，不跟随重定向，保持 rustls 证书与主机名校验，自签证书不绕过）；桌面壳沿用系统信任库，Android 壳原生同步使用内置 Mozilla webpki 根证书（不读取系统额外安装的 CA） |
 | 导出文件 | 浏览器下载目录；桌面为用户在原生保存对话框选定的路径；Android 为用户在系统文件选择器选定的文档 | 桌面经 `desktop_save_file` + 原子写盘；打开仅经原生对话框读普通文件（≤288 MiB）；Android 通过 content URI 读写用户选定文档 |
 | Android 签名密钥 | 维护者仓库外离线 keystore + CI secrets | keystore 与口令不入库；APK 自签 v2 签名，仅 arm64 侧载 |
-| 离线壳/桌面 IPC | 浏览器 Cache Storage；桌面/Android 内嵌资源 | 桌面/Android 不注册 Service Worker；只暴露 `desktop_open_file` / `desktop_open_folder` / `desktop_save_file` 三个命令，无 `fs` 插件/任意路径能力，目录只来自原生目录选择器/SAF 目录树（递归 `.pxproj` 上限 512 个/单 288 MiB/总 512 MiB，不跟随符号链接），Rust 侧清洗文件名并拒绝静默覆盖候选；Android content URI 只来自系统选择器 |
+| 离线壳/桌面 IPC | 浏览器 Cache Storage；桌面/Android 内嵌资源 | 桌面/Android 不注册 Service Worker；只暴露 `desktop_open_file` / `desktop_open_folder` / `desktop_save_file` / `sync_http_request` / `open_external_url` 这组窄化命令（`open_external_url` 只接受 `https://github.com/phonedu/Pixweft` 与 `https://phonedu.github.io/Pixweft/` 前缀的官方链接，拒绝非 ASCII/可疑字符与 `..`，桌面调系统默认浏览器、Android 发 `ACTION_VIEW` Intent），无 `fs` 插件/任意路径能力，目录只来自原生目录选择器/SAF 目录树（递归 `.pxproj` 上限 512 个/单 288 MiB/总 512 MiB，不跟随符号链接），Rust 侧清洗文件名并拒绝静默覆盖候选；Android content URI 只来自系统选择器 |
 
 浏览器清除站点数据，或桌面/Android 清除应用数据/卸载，会丢失该壳本机工程、快照、主题与同步凭据；唯一完整的跨设备/跨壳备份是导出的 `.pxproj`。
 

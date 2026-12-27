@@ -3660,6 +3660,83 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
    fields reads as a stray divider inside one card. */
 #settings-dialog .settings-group > .settings-row.field::before,
 #settings-dialog .settings-group > .settings-row.field + *::before { display: none; }
+#settings-dialog .help-card > *,
+#settings-dialog .help-steps,
+#settings-dialog .help-note,
+#settings-dialog .help-faq-item,
+#settings-dialog .help-shortcut-list { position: relative; }
+#settings-dialog .help-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 20px 14px 38px;
+  color: var(--text-primary);
+  font-size: var(--font-13);
+  line-height: 1.55;
+}
+#settings-dialog .help-steps li { padding-inline-start: 2px; }
+#settings-dialog .help-steps li::marker { color: var(--brand-text); font-weight: 600; }
+#settings-dialog .help-steps b { display: block; font-weight: 600; }
+#settings-dialog .help-steps span { display: block; margin-top: 2px; color: var(--text-secondary); }
+#settings-dialog .help-note {
+  margin: 0;
+  padding: 12px 20px;
+  color: var(--text-secondary);
+  font-size: var(--font-12);
+  line-height: 1.55;
+}
+#settings-dialog .help-faq-item { padding: 12px 20px; }
+#settings-dialog .help-faq-item b {
+  display: block;
+  color: var(--text-primary);
+  font-size: var(--font-13);
+  font-weight: 600;
+  line-height: 1.45;
+}
+#settings-dialog .help-faq-item p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--font-12);
+  line-height: 1.55;
+}
+#settings-dialog .help-shortcut-list {
+  display: grid;
+  gap: 14px;
+  padding: 12px 20px 14px;
+}
+#settings-dialog .help-shortcut-block { display: grid; gap: 5px; }
+#settings-dialog .help-shortcut-group {
+  color: var(--text-secondary);
+  font-size: var(--font-11);
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+#settings-dialog .help-shortcut-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-primary);
+  font-size: var(--font-13);
+  line-height: 1.45;
+}
+#settings-dialog .help-shortcut-row span { min-width: 0; }
+#settings-dialog .help-shortcut-row kbd {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-6);
+  background: var(--surface-desk);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-11);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+#settings-dialog .help-link::after {
+  content: " ↗";
+  font-size: var(--font-11);
+}
 #settings-dialog .settings-group > * + *::before {
   content: "";
   position: absolute;
@@ -4143,6 +4220,13 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
   #settings-dialog .settings-help-btn { min-height: var(--control-44); padding: 0 10px; font-size: var(--font-12); }
   #settings-dialog .settings-help-mark { width: var(--icon-18); height: var(--icon-18); font-size: var(--font-12); }
   #settings-dialog .settings-row > button { height: 44px; margin-inline-start: auto; font-size: var(--font-15); }
+  #settings-dialog .help-steps { padding: 14px 16px 14px 34px; font-size: var(--font-15); }
+  #settings-dialog .help-note { padding: 12px 16px; font-size: var(--font-13); }
+  #settings-dialog .help-faq-item { padding: 12px 16px; }
+  #settings-dialog .help-faq-item b { font-size: var(--font-15); }
+  #settings-dialog .help-faq-item p { font-size: var(--font-13); }
+  #settings-dialog .help-shortcut-list { padding: 12px 16px 14px; }
+  #settings-dialog .help-shortcut-row { font-size: var(--font-15); }
   #settings-dialog .settings-actions {
     flex-direction: column;
     align-items: stretch;

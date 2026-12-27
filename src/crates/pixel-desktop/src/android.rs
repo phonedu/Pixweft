@@ -302,6 +302,58 @@ fn global_activity(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> Result<Globa
     env.new_global_ref(activity).map_err(jni_failure)
 }
 
+fn open_view_intent(env: &mut JNIEnv<'_>, activity: &JObject<'_>, url: &str) -> Result<(), String> {
+    let uri = jni_uri(env, url)?;
+    let action = env
+        .new_string("android.intent.action.VIEW")
+        .map_err(jni_failure)?;
+    let action_object: JObject = action.into();
+    let intent_class = env
+        .find_class("android/content/Intent")
+        .map_err(jni_failure)?;
+    let intent = env
+        .new_object(
+            &intent_class,
+            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            &[JValue::Object(&action_object), JValue::Object(&uri)],
+        )
+        .map_err(jni_failure)?;
+    env.call_method(
+        &intent,
+        "addFlags",
+        "(I)Landroid/content/Intent;",
+        &[JValue::Int(0x1000_0000)],
+    )
+    .map_err(jni_failure)?;
+    env.call_method(
+        activity,
+        "startActivity",
+        "(Landroid/content/Intent;)V",
+        &[JValue::Object(&intent)],
+    )
+    .map_err(jni_failure)?;
+    Ok(())
+}
+
+pub(crate) fn open_url(window: &WebviewWindow, url: &str) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    let url = url.to_string();
+    let dispatch = window.with_webview(move |webview| {
+        webview.jni_handle().exec(move |env, activity, _| {
+            let result = open_view_intent(env, activity, &url);
+            if result.is_err() {
+                clear_exception(env);
+            }
+            let _ = tx.send(result);
+        });
+    });
+    if let Err(error) = dispatch {
+        return Err(format!("无法调度系统浏览器：{error}"));
+    }
+    rx.recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "打开系统浏览器超时".to_string())?
+}
+
 pub(crate) fn read_uri(window: &WebviewWindow, uri: &str) -> Result<(String, Vec<u8>), String> {
     let (tx, rx) = mpsc::channel();
     let uri = uri.to_string();

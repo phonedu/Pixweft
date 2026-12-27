@@ -758,7 +758,7 @@ export async function run(ctx) {
         groups.length === 3 &&
           groups[0].join(",") === "appearance,editor,author" &&
           groups[1].join(",") === "sync,storage" &&
-          groups[2].join(",") === "about",
+          groups[2].join(",") === "help,about",
         `settings nav groups mismatch: ${JSON.stringify(groups)}`
       );
       const tokenNames = [
@@ -936,7 +936,7 @@ export async function run(ctx) {
     await runStep("all settings categories render across themes and viewports", async () => {
       const cats = [
         ["appearance", "外观"], ["editor", "编辑"], ["author", "作者"],
-        ["sync", "同步 · 私有仓库"], ["storage", "导入与存储"], ["about", "关于"],
+        ["sync", "同步 · 私有仓库"], ["storage", "导入与存储"], ["help", "帮助与反馈"], ["about", "关于"],
       ];
       const previousTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
       for (const vp of [{ w: 1280, h: 800, mobile: false }, { w: 390, h: 844, mobile: true }]) {

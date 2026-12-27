@@ -121,7 +121,7 @@ export async function run(ctx) {
       assert(emptyVisible.visibleCats === 0 && emptyVisible.empty,
         `empty search state wrong: ${JSON.stringify(emptyVisible)}`);
       await mp.locator("#settings-search").fill("");
-      await mp.waitForFunction(() => document.querySelectorAll("#settings-nav-list [data-settings-cat]:not([hidden])").length === 6);
+      await mp.waitForFunction(() => document.querySelectorAll("#settings-nav-list [data-settings-cat]:not([hidden])").length === 7);
     });
 
     await runStep("mobile settings detail uses a 52px back bar and full-row forms/actions", async () => {

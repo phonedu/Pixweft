@@ -1058,6 +1058,10 @@
               </button>
           </div>
           <div class="settings-nav-group">
+            <button type="button" data-settings-cat="help">
+                <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.2-1.5 2.3"/><path d="M12 17h.01"/></svg>
+                <span>帮助与反馈</span><span class="settings-chev">›</span>
+              </button>
             <button type="button" data-settings-cat="about">
                 <svg class="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7h.01"/></svg>
                 <span>关于</span><span class="settings-chev">›</span>
@@ -1384,6 +1388,66 @@
           <input id="author-signature-file" type="file" accept="image/png,image/webp,image/jpeg" hidden>
         </section>
 
+        <section class="settings-panel" data-settings-panel="help">
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.2-1.5 2.3"/><path d="M12 17h.01"/></svg>
+            <p class="settings-section">快速上手</p>
+          </div>
+          <div class="settings-group help-card">
+            <ol class="help-steps">
+              <li><b>新建或导入工程</b><span>在首页点「新建」，或到「设置 → 导入与存储」导入 .pxproj、.aseprite、PNG 或备份 ZIP。</span></li>
+              <li><b>画布与工具</b><span>用左侧工具轨切换铅笔、橡皮、填充、选区等；右侧面板调整图层与颜色；顶栏「更多」可打开时间轴。</span></li>
+              <li><b>保存与跨设备</b><span>工程自动保存在当前本机本壳。换设备请用「导出工程」得到 .pxproj，或在「设置 → 同步 · 私有仓库」配置自己的私有仓库。</span></li>
+            </ol>
+          </div>
+
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M4 5.5v16"/></svg>
+            <p class="settings-section">文档与链接</p>
+          </div>
+          <div class="settings-group">
+            <div class="settings-row"><span>上手指南</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/USER-GUIDE.md" target="_blank" rel="noopener noreferrer">打开完整上手指南</a></div>
+            <div class="settings-row"><span>常见问题</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/FAQ.md" target="_blank" rel="noopener noreferrer">查看 FAQ</a></div>
+            <div class="settings-row"><span>已知限制</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/docs/LIMITS.md" target="_blank" rel="noopener noreferrer">查看已知限制</a></div>
+            <div class="settings-row"><span>更新日志</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">查看更新日志</a></div>
+            <div class="settings-row"><span>项目官网</span><a class="settings-value help-link" data-external href="https://phonedu.github.io/Pixweft/" target="_blank" rel="noopener noreferrer">phonedu.github.io/Pixweft</a></div>
+            <div class="settings-row"><span>源码仓库</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft" target="_blank" rel="noopener noreferrer">github.com/phonedu/Pixweft</a></div>
+          </div>
+
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M6 14h4M12 14h6"/></svg>
+            <p class="settings-section">快捷键速查</p>
+          </div>
+          <div class="settings-group help-card">
+            <p class="help-note">Windows / Linux 用 Ctrl，macOS 用 ⌘；文本输入框聚焦时单键快捷键不生效（Esc 除外）。以下快捷键与应用命令注册表同源，随版本自动更新。</p>
+            <div id="help-shortcut-list" class="help-shortcut-list" aria-live="polite"></div>
+            <div class="help-faq-item"><b>鼠标与触控</b><p>滚轮或双指缩放；空格 / 中键拖动或抓手平移；Alt / 右键临时取色；触屏长按 500ms 取色。</p></div>
+          </div>
+
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19Z"/><path d="M12 9v5M12 17h.01"/></svg>
+            <p class="settings-section">故障排查</p>
+          </div>
+          <div class="settings-group help-card">
+            <div class="help-faq-item"><b>保存或同步失败</b><p>先看保存状态与同步提示。失败不会覆盖本机改动；到「设置 → 同步 · 私有仓库」查看状态并重试「同步全部工程」，冲突会保留副本。WebDAV 仅桌面 / Android 壳支持，网页测试入口请使用 Gitee 或 GitHub。</p></div>
+            <div class="help-faq-item"><b>换设备或换壳后看不到工程</b><p>工程默认只保存在当前浏览器或桌面 / Android 壳的本机，互不共享；请导出 .pxproj 再导入，或先配置私有仓库同步。</p></div>
+            <div class="help-faq-item"><b>导入失败或提示有损</b><p>确认格式与大小限制；.aseprite 为只读导入并显示损失报告，不支持写回；损坏或超限文件不会改动当前工程。</p></div>
+            <div class="help-faq-item"><b>页面异常或卡住</b><p>先导出 .pxproj 备份，再刷新网页测试入口或重启应用；清除站点数据 / 应用数据会清空本机工程，请勿在未备份时操作。</p></div>
+          </div>
+
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/><path d="M8 11h8M8 15h5"/></svg>
+            <p class="settings-section">反馈与支持</p>
+          </div>
+          <div class="settings-group help-card">
+            <div class="help-faq-item"><b>反馈前请准备</b><p>请附上版本（「设置 → 关于」可见）、平台（Windows / Linux / macOS / Android 或浏览器）、复现步骤、期望与实际结果；尽量用临时构造的样本复现。请勿发送令牌、密码、私有仓库地址或未公开作品；本应用不会自动上传任何内容。</p></div>
+            <div class="settings-row"><span>提交问题或建议</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/issues/new" target="_blank" rel="noopener noreferrer">GitHub Issues</a></div>
+            <div class="settings-row"><span>查看已有反馈</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/issues" target="_blank" rel="noopener noreferrer">Issues 列表</a></div>
+            <div class="settings-row"><span>安全漏洞（私密报告）</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a></div>
+            <p class="help-note">反馈为自愿提交，响应尽力而为，不承诺服务等级；安全漏洞请勿公开粘贴利用细节。</p>
+          </div>
+        </section>
+
         <section class="settings-panel" data-settings-panel="about">
           <div class="settings-section-row">
             <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>
@@ -1392,8 +1456,8 @@
           
           <div class="settings-group">
             <div class="settings-row"><span>版本</span><span id="settings-build" class="settings-value">—</span></div>
-            <div class="settings-row"><span>官网</span><a class="settings-value" href="https://phonedu.github.io/Pixweft/" target="_blank" rel="noopener noreferrer">phonedu.github.io/Pixweft</a></div>
-            <div class="settings-row"><span>源码与更新</span><a class="settings-value" href="https://github.com/phonedu/Pixweft" target="_blank" rel="noopener noreferrer">GitHub</a></div>
+            <div class="settings-row"><span>官网</span><a class="settings-value help-link" data-external href="https://phonedu.github.io/Pixweft/" target="_blank" rel="noopener noreferrer">phonedu.github.io/Pixweft</a></div>
+            <div class="settings-row"><span>源码与更新</span><a class="settings-value help-link" data-external href="https://github.com/phonedu/Pixweft" target="_blank" rel="noopener noreferrer">GitHub</a></div>
             <div class="settings-row"><span>版权</span><span class="settings-value">Copyright © 2026 phonedu</span></div>
             <div class="settings-row"><span>许可</span><span class="settings-value">Mozilla Public License 2.0</span></div>
           </div>
