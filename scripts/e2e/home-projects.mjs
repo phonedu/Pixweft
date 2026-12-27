@@ -965,6 +965,27 @@ export async function run(ctx) {
           `multi-select header should hide tools and show 已选 N: ${JSON.stringify(selHead)}`);
         await p.locator('#selAll').click();
         await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 3");
+        const desktopSel = await p.evaluate(() => {
+          const bar = document.querySelector("#selBar");
+          const box = bar.getBoundingClientRect();
+          const items = [...bar.querySelectorAll(".selbar-cnt, .selbar-acts button, #selDone")];
+          const mids = items.map((el) => { const r = el.getBoundingClientRect(); return +(r.top + r.height / 2).toFixed(1); });
+          const done = bar.querySelector("#selDone");
+          const act = bar.querySelector('[data-selact="move"]');
+          return {
+            width: box.width, center: box.left + box.width / 2, viewport: innerWidth,
+            rowSpread: Math.max(...mids) - Math.min(...mids),
+            heights: items.map((el) => el.getBoundingClientRect().height),
+            doneBg: getComputedStyle(done).backgroundColor,
+            actBg: getComputedStyle(act).backgroundColor,
+            sep: Boolean(bar.querySelector(".selbar-sep")),
+          };
+        });
+        assert(desktopSel.width <= 520 && Math.abs(desktopSel.center - desktopSel.viewport / 2) <= 1.5,
+          `desktop multi-select bar should be compact and centered: ${JSON.stringify(desktopSel)}`);
+        assert(desktopSel.rowSpread <= 1 && desktopSel.heights.every((h) => Math.abs(h - 28) <= 0.5)
+          && desktopSel.doneBg !== desktopSel.actBg && desktopSel.sep,
+          `desktop multi-select bar should align one row with a distinct done button: ${JSON.stringify(desktopSel)}`);
         await p.locator("#selAll").click();
         await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 0");
         for (const name of ["One", "Two"]) {
@@ -1036,6 +1057,56 @@ export async function run(ctx) {
         const leftover = records.filter((rec) => Object.hasOwn(metaMap, rec.id));
         assert(leftover.length <= 1 && !Object.keys(metaMap).some((id) => !records.some((rec) => rec.id === id)),
           "deleted projects kept local library metadata");
+      } finally {
+        await fresh.close();
+      }
+    });
+    await runStep("multi-select bar stays compact and aligned on a narrow phone", async () => {
+      const fresh = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+      try {
+        const p = await fresh.newPage();
+        p.on("pageerror", (error) => pageErrors.push(`home-selbar: ${String(error)}`));
+        await p.goto(`${base}/?debug=1`);
+        await waitSession(p);
+        for (const [w, h, name] of [[16, 16, "甲"], [24, 24, "乙"]]) {
+          await newCanvas(p, w, h, name);
+          await saveNow(p);
+        }
+        await p.locator("#btn-home").click();
+        await p.waitForSelector("#projects-dialog:not([hidden])");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
+        await p.locator("#libMore").click();
+        await p.locator('#library-menu [data-libact="select"]').click();
+        await p.waitForFunction(() => document.querySelector("#home-lib").dataset.sel === "1");
+        await p.setViewportSize({ width: 390, height: 844 });
+        await p.waitForTimeout(180);
+        await p.locator("#selAll").click();
+        await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 2");
+        const narrowSel = await p.evaluate(() => {
+          const bar = document.querySelector("#selBar");
+          const box = bar.getBoundingClientRect();
+          const cap = document.querySelector(".home-capsule")?.getBoundingClientRect();
+          const items = [...bar.querySelectorAll(".selbar-cnt, .selbar-acts button, #selDone")];
+          const mids = items.map((el) => { const r = el.getBoundingClientRect(); return +(r.top + r.height / 2).toFixed(1); });
+          const zip = bar.querySelector(".selbar-zip");
+          return {
+            left: box.left, right: box.right, width: box.width, height: box.height, viewport: innerWidth,
+            barBottom: box.bottom, capTop: cap ? cap.top : null,
+            rowSpread: Math.max(...mids) - Math.min(...mids),
+            inside: items.every((el) => {
+              const r = el.getBoundingClientRect();
+              return r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+            }),
+            zipDisplay: zip ? getComputedStyle(zip).display : "",
+            overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          };
+        });
+        assert(narrowSel.left >= 8 && narrowSel.right <= narrowSel.viewport - 8
+          && Math.abs((narrowSel.left + narrowSel.right) / 2 - narrowSel.viewport / 2) <= 1.5 && narrowSel.height <= 46,
+          `narrow multi-select bar should fit compact and centered: ${JSON.stringify(narrowSel)}`);
+        assert(narrowSel.rowSpread <= 1 && narrowSel.inside && narrowSel.zipDisplay === "none"
+          && narrowSel.capTop !== null && narrowSel.barBottom <= narrowSel.capTop - 4 && !narrowSel.overflowX,
+          `narrow multi-select bar should keep one aligned row above the capsule: ${JSON.stringify(narrowSel)}`);
       } finally {
         await fresh.close();
       }

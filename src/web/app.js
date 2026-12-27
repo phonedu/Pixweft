@@ -248,6 +248,12 @@ import {
   labelForKeys,
 } from './commands.js';
 
+const SYNC_PROVIDERS = {
+  gitee: { name: 'Gitee 私有仓库', mobileTitle: 'Gitee 同步' },
+  github: { name: 'GitHub 私有仓库', mobileTitle: 'GitHub 同步' },
+  webdav: { name: 'WebDAV', mobileTitle: 'WebDAV 同步' },
+};
+
 function syncProviderSupported(provider) {
   return isProviderAvailable(provider, isDesktop());
 }
@@ -258,29 +264,54 @@ function currentSyncProvider() {
   return provider && ['gitee', 'github', 'webdav'].includes(provider) ? provider : 'none';
 }
 
+function syncProviderName(provider) {
+  return SYNC_PROVIDERS[provider]?.name || SYNC_PROVIDERS.gitee.name;
+}
+
+function syncMobileTitle(provider) {
+  return SYNC_PROVIDERS[provider]?.mobileTitle || SYNC_PROVIDERS.gitee.mobileTitle;
+}
+
 function selectedSyncFormProvider() {
-  return document.querySelector('#sync-provider-list [data-sync-provider].on')?.dataset.syncProvider || 'gitee';
+  return document.querySelector('#sync-provider-menu [data-sync-provider].on')?.dataset.syncProvider || 'gitee';
+}
+
+function updateSyncProviderChrome(provider = selectedSyncFormProvider()) {
+  const name = syncProviderName(provider);
+  const current = $('#sync-provider-current');
+  if (current) current.textContent = name;
+  for (const id of ['#sync-provider-switch', '#sync-mobile-switch']) {
+    const button = $(id);
+    if (button) button.setAttribute('aria-label', `切换同步方式：当前 ${name}`);
+  }
+  const shell = $('#settings-shell');
+  const title = $('#settings-title');
+  if (shell && title && shell.dataset.detail === '1' && narrowScreen()
+    && document.querySelector('[data-settings-panel].on')?.dataset.settingsPanel === 'sync') {
+    title.textContent = syncMobileTitle(provider);
+  }
 }
 
 function configureSyncProviderOptions() {
-  document.querySelectorAll('#sync-provider-list [data-sync-provider]').forEach((button) => {
+  document.querySelectorAll('#sync-provider-menu [data-sync-provider]').forEach((button) => {
     const supported = syncProviderSupported(button.dataset.syncProvider);
     button.hidden = !supported;
     button.disabled = !supported;
   });
   if (!syncProviderSupported(selectedSyncFormProvider())) setSyncFormProvider('gitee', null);
+  else updateSyncProviderChrome();
 }
 
 function setSyncFormProvider(provider, info = null) {
-  const allowed = ['gitee', 'github', 'webdav'].includes(provider) && syncProviderSupported(provider)
-    ? provider
-    : 'gitee';
-  document.querySelectorAll('#sync-provider-list [data-sync-provider]').forEach((button) => {
+  const allowed = SYNC_PROVIDERS[provider] && syncProviderSupported(provider) ? provider : 'gitee';
+  document.querySelectorAll('#sync-provider-menu [data-sync-provider]').forEach((button) => {
     const on = button.dataset.syncProvider === allowed;
     button.classList.toggle('on', on);
     button.setAttribute('aria-checked', String(on));
   });
   syncFormProviderUi(allowed, info);
+  updateSyncProviderChrome(allowed);
+  updateSyncSettings();
   return allowed;
 }
 
@@ -299,6 +330,14 @@ function syncFormProviderUi(provider, info = null) {
   if (userRow) userRow.hidden = !webdav;
   if (passRow) passRow.hidden = !webdav;
   if (tokenRow) tokenRow.hidden = webdav;
+  const tokenHint = $('#sync-token-hint');
+  if (tokenHint) {
+    tokenHint.textContent = kind === 'github'
+      ? '令牌需带 repo 权限。'
+      : '使用私人令牌，需要该仓库的读写权限。';
+  }
+  const webdavRule = $('#sync-rule-webdav');
+  if (webdavRule) webdavRule.hidden = !webdav;
   const userInput = $('#sync-username');
   if (userInput) {
     userInput.value = '';
@@ -314,6 +353,75 @@ function syncFormProviderUi(provider, info = null) {
     tokenInput.value = '';
     tokenInput.placeholder = hasSaved ? saved : 'personal access token';
   }
+}
+
+let syncMenuTrigger = null;
+
+function closeSyncProviderMenu({ restoreFocus = false } = {}) {
+  const menu = $('#sync-provider-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  for (const id of ['#sync-provider-switch', '#sync-mobile-switch']) {
+    $(id)?.setAttribute('aria-expanded', 'false');
+  }
+  if (restoreFocus && syncMenuTrigger) syncMenuTrigger.focus({ preventScroll: true });
+  syncMenuTrigger = null;
+}
+
+function closeSyncRulesPopover({ restoreFocus = false } = {}) {
+  const pop = $('#sync-rules-popover');
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  $('#sync-rules-btn')?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) $('#sync-rules-btn')?.focus({ preventScroll: true });
+}
+
+function closeSyncPopups(options = {}) {
+  closeSyncProviderMenu(options);
+  closeSyncRulesPopover(options);
+}
+
+function positionFloatingBox(pop, rect, { align = 'end', margin = 8, gap = 8 } = {}) {
+  pop.style.left = '0px';
+  pop.style.top = '0px';
+  const boxW = pop.offsetWidth;
+  const boxH = pop.offsetHeight;
+  const viewW = document.documentElement.clientWidth || window.innerWidth;
+  const viewH = window.innerHeight;
+  let left = align === 'end' ? rect.right - boxW : rect.left;
+  left = Math.min(Math.max(left, margin), Math.max(margin, viewW - boxW - margin));
+  let top = rect.bottom + gap;
+  if (top + boxH > viewH - margin) top = Math.max(margin, rect.top - boxH - gap);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function openSyncProviderMenu(button) {
+  const menu = $('#sync-provider-menu');
+  if (!menu) return;
+  if (!menu.hidden && syncMenuTrigger === button) {
+    closeSyncProviderMenu({ restoreFocus: true });
+    return;
+  }
+  closeSyncPopups();
+  syncMenuTrigger = button;
+  menu.hidden = false;
+  $('#sync-provider-switch')?.setAttribute('aria-expanded', 'true');
+  $('#sync-mobile-switch')?.setAttribute('aria-expanded', 'true');
+  positionFloatingBox(menu, button.getBoundingClientRect(), { align: 'end', margin: 8, gap: 8 });
+}
+
+function openSyncRulesPopover(button) {
+  const pop = $('#sync-rules-popover');
+  if (!pop) return;
+  if (!pop.hidden) {
+    closeSyncRulesPopover({ restoreFocus: true });
+    return;
+  }
+  closeSyncPopups();
+  pop.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+  positionFloatingBox(pop, button.getBoundingClientRect(), { align: 'end', margin: 12, gap: 8 });
 }
 
 function syncStatusText(status = getStatus()) {
@@ -339,10 +447,31 @@ function syncStatusText(status = getStatus()) {
 function updateSyncSettings(status = getStatus()) {
   const el = $('#sync-status');
   if (!el) return;
-  el.textContent = syncStatusText(status);
+  const conf = configStatus();
+  const cred = credentialInfo();
+  const configured = conf.configured;
+  const rawStatus = syncStatusText(status);
+  const providerName = syncProviderName(configured ? conf.provider : selectedSyncFormProvider());
+  const detail = $('#sync-status-detail');
+  const specialPhase = ['syncing', 'error', 'stale', 'conflict', 'preview', 'unconfigured'].includes(status.phase);
+  if (cred && !syncProviderSupported(cred.provider)) {
+    el.textContent = rawStatus;
+    if (detail) detail.hidden = true;
+  } else if (!configured) {
+    el.textContent = `未配置 · ${providerName}`;
+    if (detail) {
+      detail.textContent = '填写同步配置，保存后启用。';
+      detail.hidden = false;
+    }
+  } else if (specialPhase) {
+    el.textContent = rawStatus;
+    if (detail) detail.hidden = true;
+  } else {
+    el.textContent = `已连接 · ${providerName}`;
+    if (detail) detail.hidden = true;
+  }
   const card = $('#sync-status-card');
   if (card) {
-    const configured = configStatus().configured;
     const bad = ['error', 'stale', 'conflict'].includes(status.phase);
     card.dataset.state = !configured || status.phase === 'unconfigured' ? 'off' : bad ? 'error' : 'ok';
     const runActions = $('#sync-run-actions');
@@ -354,17 +483,15 @@ function updateSyncSettings(status = getStatus()) {
   }
   const home = $('#home-sync');
   if (home) {
-    const configured = configStatus().configured;
     const phase = status.phase;
     home.classList.toggle('ok', configured && !['error', 'stale', 'conflict', 'unconfigured'].includes(phase));
     home.classList.toggle('error', configured && ['error', 'stale', 'conflict'].includes(phase));
-    const label = syncStatusText(status);
     const info = libraryStatus();
     // The home badge answers "is my library in sync", not just "did the
     // last request fail": the synced count travels with the title.
-    const detail = info.configured && info.synced ? ` · 工程库 ${info.synced} 个已同步` : '';
-    home.title = label + detail;
-    home.setAttribute('aria-label', label + detail);
+    const homeDetail = info.configured && info.synced ? ` · 工程库 ${info.synced} 个已同步` : '';
+    home.title = rawStatus + homeDetail;
+    home.setAttribute('aria-label', rawStatus + homeDetail);
   }
 }
 
@@ -880,6 +1007,7 @@ const SETTINGS_CATS = {
 };
 
 function selectSettingsCategory(cat, detail = true, { focus = true } = {}) {
+  closeSyncPopups();
   const shell = $('#settings-shell');
   const title = $('#settings-title');
   const back = $('#settings-back');
@@ -909,8 +1037,12 @@ function selectSettingsCategory(cat, detail = true, { focus = true } = {}) {
   if (touch && wasOpenDetail && openDetail && prevPanel && prevPanel !== cat) shell.classList.add('settings-swap');
   else shell.classList.remove('settings-swap');
   shell.classList.toggle('theme-editing', editing);
-  title.textContent = editing ? '编辑主题' : (openDetail ? (SETTINGS_CATS[cat] || '设置') : '设置');
+  const mobileTitle = cat === 'sync' ? syncMobileTitle(selectedSyncFormProvider()) : (SETTINGS_CATS[cat] || '设置');
+  title.textContent = editing ? '编辑主题' : (openDetail ? mobileTitle : '设置');
   back.hidden = !(openDetail || editing);
+  const syncMobileSwitch = $('#sync-mobile-switch');
+  if (syncMobileSwitch) syncMobileSwitch.hidden = !(openDetail && cat === 'sync');
+  updateSyncProviderChrome();
   // Keep the off-screen page out of the tab order on the mobile push layout.
   const content = $('.settings-content');
   const nav = $('.settings-nav');
@@ -963,12 +1095,19 @@ function settingsSearchIndex() {
     const label = button.querySelector('span')?.textContent.trim() || cat;
     const panel = document.querySelector(`[data-settings-panel="${cat}"]`);
     const targets = panel
-      ? panel.querySelectorAll('.settings-page-head, .settings-section, .settings-section-desc, .settings-row, .settings-provider-row, .settings-theme button, .repo-theme-row, .settings-actions button, .settings-rule-list, .help-faq, .mini.text')
+      ? panel.querySelectorAll('.settings-page-head, .settings-section, .settings-section-desc, .settings-row, .sync-provider-switch, .sync-rules-btn, .settings-theme button, .repo-theme-row, .settings-actions button, .help-faq, .mini.text')
       : [];
-    const text = [...targets]
+    let text = [...targets]
       .map((target) => target.textContent.replace(/\s+/g, ' ').trim())
       .filter(Boolean)
       .join(' ');
+    if (cat === 'sync') {
+      const extra = [...document.querySelectorAll('#sync-provider-menu, #sync-rules-popover')]
+        .map((node) => node.textContent.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join(' ');
+      text = [text, extra].filter(Boolean).join(' ');
+    }
     return { cat, label, text, button, group: button.closest('.settings-nav-group') };
   });
 }
@@ -4714,6 +4853,7 @@ function wire() {
     const closeSettings = () => {
       if (!settingsOpen) return;
       closeSettingsHelp();
+      closeSyncPopups();
       settings.hidden = true;
     };
     if (tab.dataset.homeTab === 'home') {
@@ -4742,9 +4882,14 @@ function wire() {
   $('#home-nav').addEventListener('animationend', (event) => {
     if (event.target === event.currentTarget) event.currentTarget.classList.remove('enter');
   });
-  $('#settings-close').addEventListener('click', () => { closeSettingsHelp(); $('#settings-dialog').hidden = true; });
+  $('#settings-close').addEventListener('click', () => {
+    closeSettingsHelp();
+    closeSyncPopups();
+    $('#settings-dialog').hidden = true;
+  });
   $('#settings-back').addEventListener('click', () => {
     closeSettingsHelp();
+    closeSyncPopups();
     if (themeDraft) {
       void cancelThemeEditor({ navigate: true, notify: true });
       return;
@@ -4755,7 +4900,10 @@ function wire() {
   // Any close path (close button, Escape, import picker, category) must drop the
   // unsaved editor preview back to the saved theme.
   new MutationObserver(() => {
-    if ($('#settings-dialog').hidden) closeSettingsHelp();
+    if ($('#settings-dialog').hidden) {
+      closeSettingsHelp();
+      closeSyncPopups();
+    }
     if ($('#settings-dialog').hidden && themeDraft) void cancelThemeEditor({ navigate: false, notify: true });
   }).observe($('#settings-dialog'), { attributes: true, attributeFilter: ['hidden'] });
   document.querySelectorAll('[data-settings-cat]').forEach((b) => {
@@ -4824,11 +4972,43 @@ function wire() {
     setMoreOpen(false);
   });
   $('#timeline-close').addEventListener('click', () => setTimelineOpen(false));
-  $('#sync-provider-list').addEventListener('click', (event) => {
-    const button = event.target.closest('[data-sync-provider]');
-    if (!button || button.disabled) return;
-    setSyncFormProvider(button.dataset.syncProvider, null);
+  $('#sync-provider-switch').addEventListener('click', (event) => {
+    event.stopPropagation();
+    openSyncProviderMenu(event.currentTarget);
   });
+  $('#sync-mobile-switch').addEventListener('click', (event) => {
+    event.stopPropagation();
+    openSyncProviderMenu(event.currentTarget);
+  });
+  $('#sync-provider-menu').addEventListener('click', (event) => {
+    const option = event.target.closest('[data-sync-provider]');
+    if (!option || option.disabled) return;
+    setSyncFormProvider(option.dataset.syncProvider, null);
+    closeSyncProviderMenu({ restoreFocus: true });
+  });
+  $('#sync-rules-btn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    openSyncRulesPopover(event.currentTarget);
+  });
+  $('#sync-rules-close').addEventListener('click', () => closeSyncRulesPopover({ restoreFocus: true }));
+  document.addEventListener('pointerdown', (event) => {
+    const menu = $('#sync-provider-menu');
+    const rules = $('#sync-rules-popover');
+    if ((!menu || menu.hidden) && (!rules || rules.hidden)) return;
+    if (event.target.closest('#sync-provider-menu, #sync-rules-popover, #sync-provider-switch, #sync-mobile-switch, #sync-rules-btn')) return;
+    closeSyncPopups();
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const menu = $('#sync-provider-menu');
+    const rules = $('#sync-rules-popover');
+    if ((!menu || menu.hidden) && (!rules || rules.hidden)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeSyncPopups({ restoreFocus: true });
+  }, true);
+  window.addEventListener('resize', () => closeSyncPopups());
+  $('.settings-content')?.addEventListener('scroll', () => closeSyncPopups(), { passive: true });
   $('#sync-save').addEventListener('click', () => {
     const selectedProvider = selectedSyncFormProvider();
     const provider = ['gitee', 'github', 'webdav'].includes(selectedProvider) ? selectedProvider : 'none';
@@ -4849,6 +5029,7 @@ function wire() {
       diag('sync.config_saved', { enums: { provider }, bools: { hasToken: Boolean(credentialInfo()?.hasToken) } });
       toast('同步已启用');
       updateSyncSettings();
+      void refreshLibraryStatus();
       updateCloudHint();
     } catch (e) {
       diagError('sync.config_failed', e, { enums: { provider } });
@@ -4862,6 +5043,7 @@ function wire() {
     $('#sync-repo').value = '';
     setSyncFormProvider('gitee', null);
     updateSyncSettings();
+    void refreshLibraryStatus();
     updateCloudHint();
     toast('已清除同步凭据');
   });

@@ -130,7 +130,8 @@ export async function run(ctx) {
       await mp.waitForTimeout(360);
       const detail = await mp.evaluate(() => {
         const shell = document.querySelector("#settings-shell");
-        const head = document.querySelector("#settings-dialog .settings-head").getBoundingClientRect();
+        const headEl = document.querySelector("#settings-dialog .settings-head");
+        const head = headEl.getBoundingClientRect();
         const titleCs = getComputedStyle(document.querySelector("#settings-title"));
         const back = document.querySelector("#settings-back").getBoundingClientRect();
         const content = document.querySelector("#settings-dialog .settings-content");
@@ -145,16 +146,16 @@ export async function run(ctx) {
             const r = button.getBoundingClientRect();
             return { id: button.id, w: r.width, h: r.height, top: r.top, bottom: r.bottom };
           }).filter((button) => button.w > 0);
-        const providers = [...document.querySelectorAll("#sync-provider-list [data-sync-provider]")]
-          .filter((button) => !button.hidden)
-          .map((button) => {
-            const r = button.getBoundingClientRect();
-            return { id: button.dataset.syncProvider, w: r.width, h: r.height, on: button.classList.contains("on") };
-          });
+        const syncSwitch = document.querySelector("#sync-mobile-switch");
+        const switchRect = syncSwitch.getBoundingClientRect();
+        const rulesBtn = document.querySelector("#sync-rules-btn");
+        const rulesPop = document.querySelector("#sync-rules-popover");
+        const detailEl = document.querySelector("#sync-status-detail");
         return {
           detail: shell.dataset.detail,
           title: document.querySelector("#settings-title").textContent.trim(),
           headHeight: head.height,
+          headRight: head.right,
           titleAlign: titleCs.textAlign,
           back: {
             display: getComputedStyle(document.querySelector("#settings-back")).display,
@@ -173,25 +174,48 @@ export async function run(ctx) {
           labelBottom: label.bottom,
           inputTop: input.top,
           actions,
-          providers,
           contentRight: inner.right - parseFloat(getComputedStyle(content).paddingRight),
           contentLeft: inner.left + parseFloat(getComputedStyle(content).paddingLeft),
+          statusText: document.querySelector("#sync-status").textContent.trim(),
+          statusDetailHidden: detailEl.hidden,
+          statusDetailText: detailEl.textContent.trim(),
+          syncSwitch: {
+            hidden: syncSwitch.hidden,
+            display: getComputedStyle(syncSwitch).display,
+            w: switchRect.width,
+            h: switchRect.height,
+            top: switchRect.top,
+            bottom: switchRect.bottom,
+            rightGap: head.right - switchRect.right,
+            expanded: syncSwitch.getAttribute("aria-expanded"),
+            label: syncSwitch.getAttribute("aria-label"),
+          },
+          menuHidden: document.querySelector("#sync-provider-menu").hidden,
+          rulesExpanded: rulesBtn.getAttribute("aria-expanded"),
+          rulesHidden: rulesPop.hidden,
         };
       });
-      assert(detail.detail === "1" && detail.title === "同步" && Math.abs(detail.headHeight - 52) <= 1
+      assert(detail.detail === "1" && detail.title === "Gitee 同步" && Math.abs(detail.headHeight - 52) <= 1
         && detail.titleAlign === "center", `mobile detail header mismatch: ${JSON.stringify(detail)}`);
       assert(detail.back.display !== "none" && detail.back.w === 48 && detail.back.h === 48
         && detail.close === "none", `mobile detail back/close mismatch: ${JSON.stringify(detail)}`);
+      assert(detail.syncSwitch.hidden === false && detail.syncSwitch.display !== "none"
+        && detail.syncSwitch.w === 48 && detail.syncSwitch.h === 48
+        && detail.syncSwitch.top >= 0 && detail.syncSwitch.bottom <= detail.headHeight + 1
+        && detail.syncSwitch.rightGap >= 3 && detail.syncSwitch.rightGap <= 8
+        && detail.syncSwitch.expanded === "false"
+        && (detail.syncSwitch.label || "").includes("Gitee"), `mobile sync provider switch mismatch: ${JSON.stringify(detail.syncSwitch)}`);
       assert(detail.contentInert === false && detail.navInert === true && detail.contentPad >= 104
         && detail.transform === "matrix(1, 0, 0, 1, 0, 0)", `mobile detail push state wrong: ${JSON.stringify(detail)}`);
       assert(detail.overflow <= 1, `mobile sync detail overflows by ${detail.overflow}px`);
       assert(detail.input.h >= 44 && detail.input.w >= detail.rowInner - 1
         && detail.input.left >= detail.contentLeft - 1 && detail.input.right <= detail.contentRight + 1
         && detail.labelBottom <= detail.inputTop + 1, `mobile field not stacked/full width: ${JSON.stringify(detail)}`);
-      assert(detail.providers.length >= 2 && detail.providers.every((button) => button.h >= 44
-        && Math.abs(button.w - (detail.contentRight - detail.contentLeft)) <= 3)
-        && detail.providers.filter((button) => button.on).length === 1,
-      `mobile sync provider rows not full width/single selected: ${JSON.stringify(detail.providers)}`);
+      assert(detail.statusText === "未配置 · Gitee 私有仓库" && detail.statusDetailHidden === false
+        && detail.statusDetailText === "填写同步配置，保存后启用。",
+      `sync status card copy mismatch: ${JSON.stringify({ statusText: detail.statusText, detail: detail.statusDetailText })}`);
+      assert(detail.menuHidden === true && detail.rulesExpanded === "false" && detail.rulesHidden === true,
+        `sync popovers should start closed: ${JSON.stringify({ menu: detail.menuHidden, rules: detail.rulesHidden })}`);
       assert(detail.actions.length >= 1 && detail.actions.some((button) => button.id === "sync-save")
         && detail.actions.every((button) => button.h >= 44
           && Math.abs(button.w - (detail.contentRight - detail.contentLeft)) <= 1),
@@ -200,6 +224,100 @@ export async function run(ctx) {
         assert(detail.actions[i].top >= detail.actions[i - 1].bottom - 1,
           `mobile sync actions overlap: ${JSON.stringify(detail.actions)}`);
       }
+
+      await mp.locator("#sync-mobile-switch").click();
+      await mp.waitForFunction(() => !document.querySelector("#sync-provider-menu").hidden);
+      const providerMenu = await mp.evaluate(() => {
+        const trigger = document.querySelector("#sync-mobile-switch").getBoundingClientRect();
+        const box = document.querySelector("#sync-provider-menu").getBoundingClientRect();
+        const options = [...document.querySelectorAll("#sync-provider-menu [data-sync-provider]")]
+          .filter((button) => !button.hidden && !button.disabled)
+          .map((button) => {
+            const r = button.getBoundingClientRect();
+            return {
+              id: button.dataset.syncProvider,
+              w: r.width,
+              h: r.height,
+              left: r.left,
+              right: r.right,
+              on: button.classList.contains("on"),
+            };
+          });
+        return {
+          top: box.top,
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
+          w: box.width,
+          triggerBottom: trigger.bottom,
+          triggerRight: trigger.right,
+          viewW: innerWidth,
+          viewH: innerHeight,
+          expanded: document.querySelector("#sync-mobile-switch").getAttribute("aria-expanded"),
+          options,
+        };
+      });
+      assert(providerMenu.expanded === "true"
+        && providerMenu.top >= providerMenu.triggerBottom - 1
+        && providerMenu.top < providerMenu.viewH / 2
+        && providerMenu.bottom <= providerMenu.viewH - 7
+        && providerMenu.left >= 7.5 && providerMenu.right <= providerMenu.viewW - 7.5
+        && Math.abs(providerMenu.right - providerMenu.triggerRight) <= 24,
+      `mobile sync provider menu not anchored to header: ${JSON.stringify(providerMenu)}`);
+      assert(providerMenu.options.length >= 2
+        && providerMenu.options.every((option) => option.h >= 44 && option.w >= providerMenu.w - 18
+          && option.left >= providerMenu.left && option.right <= providerMenu.right + 1)
+        && providerMenu.options.filter((option) => option.on).length === 1,
+      `mobile sync provider menu options wrong: ${JSON.stringify(providerMenu.options)}`);
+      await mp.locator('#sync-provider-menu [data-sync-provider="gitee"]').click();
+      await mp.waitForFunction(() => document.querySelector("#sync-provider-menu").hidden);
+      const menuClosed = await mp.evaluate(() => ({
+        expanded: document.querySelector("#sync-mobile-switch").getAttribute("aria-expanded"),
+        focus: document.activeElement?.id || "",
+      }));
+      assert(menuClosed.expanded === "false" && menuClosed.focus === "sync-mobile-switch",
+        `sync provider menu did not close back to trigger: ${JSON.stringify(menuClosed)}`);
+
+      await mp.locator("#sync-rules-btn").click();
+      await mp.waitForFunction(() => !document.querySelector("#sync-rules-popover").hidden);
+      const rules = await mp.evaluate(() => {
+        const box = document.querySelector("#sync-rules-popover").getBoundingClientRect();
+        const btn = document.querySelector("#sync-rules-btn").getBoundingClientRect();
+        const items = [...document.querySelectorAll("#sync-rules-popover .sync-rules-list li")]
+          .filter((li) => !li.hidden)
+          .map((li) => li.textContent.replace(/\s+/g, " ").trim());
+        return {
+          top: box.top,
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
+          btnTop: btn.top,
+          btnBottom: btn.bottom,
+          btnRight: btn.right,
+          viewW: innerWidth,
+          viewH: innerHeight,
+          expanded: document.querySelector("#sync-rules-btn").getAttribute("aria-expanded"),
+          items,
+          inPanel: document.querySelector('[data-settings-panel="sync"]').textContent.includes("冲突按工程记录的新旧合并"),
+        };
+      });
+      assert(rules.expanded === "true" && rules.items.length === 3
+        && rules.items[0].includes("projects/") && rules.items[1].includes("视图与排序偏好")
+        && rules.items[2].includes("删除不会传播到云端"),
+      `mobile sync rules popover copy mismatch: ${JSON.stringify(rules)}`);
+      assert(rules.inPanel === false, "sync rules should not stay inline in the sync panel");
+      assert(rules.top >= rules.btnBottom - 1 && rules.top < rules.viewH / 2
+        && rules.bottom <= rules.viewH - 11 && rules.left >= 11.5 && rules.right <= rules.viewW - 11.5
+        && rules.right >= rules.btnRight - 24,
+      `mobile sync rules popover not anchored near trigger: ${JSON.stringify(rules)}`);
+      await mp.locator("#sync-rules-close").click();
+      await mp.waitForFunction(() => document.querySelector("#sync-rules-popover").hidden);
+      const rulesClosed = await mp.evaluate(() => ({
+        expanded: document.querySelector("#sync-rules-btn").getAttribute("aria-expanded"),
+        focus: document.activeElement?.id || "",
+      }));
+      assert(rulesClosed.expanded === "false" && rulesClosed.focus === "sync-rules-btn",
+        `sync rules popover did not close back to trigger: ${JSON.stringify(rulesClosed)}`);
 
       await mp.locator("#settings-back").click();
       await mp.waitForFunction(() => document.querySelector("#settings-shell").dataset.detail === "0");

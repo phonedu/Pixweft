@@ -976,8 +976,10 @@ export async function run(ctx) {
               };
             });
             assert(info.cat === cat, `${theme}/${vp.w}: opened ${cat}, panel ${info.cat}`);
-            if (vp.mobile) assert(info.title === label, `${theme}/390: ${cat} title ${info.title}`);
-            else assert(info.title === "设置", `${theme}/1280: ${cat} desktop title ${info.title}`);
+            if (vp.mobile) {
+              const expectedTitle = cat === "sync" ? "Gitee 同步" : label;
+              assert(info.title === expectedTitle, `${theme}/390: ${cat} title ${info.title}`);
+            } else assert(info.title === "设置", `${theme}/1280: ${cat} desktop title ${info.title}`);
             assert(info.chars > 0, `${theme}/${vp.w}: ${cat} panel empty`);
             assert(info.overflow <= 1, `${theme}/${vp.w}: ${cat} overflows by ${info.overflow}`);
             assert(info.cardShadow.includes("rgba("), `${theme}/${vp.w}: ${cat} card shadow missing`);
@@ -1418,7 +1420,8 @@ export async function run(ctx) {
       });
       try {
         await page.evaluate(() => window.__openSettings("sync"));
-        await page.locator('[data-sync-provider="github"]').click();
+        await page.locator("#sync-provider-switch").click();
+        await page.locator('#sync-provider-menu [data-sync-provider="github"]').click();
         await page.locator("#sync-repo").fill("owner/repo");
         await page.locator("#sync-token").fill("gh-token");
         await page.locator("#sync-save").click();
@@ -1788,7 +1791,7 @@ export async function run(ctx) {
       try {
         await page.evaluate(() => window.__openSettings("sync"));
         const browserGate = await page.evaluate(() => {
-          const option = document.querySelector('#sync-provider-list [data-sync-provider="webdav"]');
+          const option = document.querySelector('#sync-provider-menu [data-sync-provider="webdav"]');
           return { disabled: Boolean(option?.disabled), hidden: Boolean(option?.hidden) };
         });
         assert(browserGate.disabled && browserGate.hidden,
@@ -1800,7 +1803,28 @@ export async function run(ctx) {
           window.__TAURI__ = { core: { invoke: async () => ({}) } };
           window.__openSettings("sync");
         });
-        await page.locator('[data-sync-provider="webdav"]').click();
+        await page.locator("#sync-provider-switch").click();
+        await page.locator('#sync-provider-menu [data-sync-provider="webdav"]').click();
+        const webdavUi = await page.evaluate(() => ({
+          label: document.querySelector("#sync-provider-current").textContent.trim(),
+          switchLabel: document.querySelector("#sync-provider-switch").getAttribute("aria-label"),
+          ruleHidden: document.querySelector("#sync-rule-webdav").hidden,
+        }));
+        assert(webdavUi.label === "WebDAV" && (webdavUi.switchLabel || "").includes("WebDAV") && webdavUi.ruleHidden === false,
+          `switching to WebDAV did not update the sync chrome: ${JSON.stringify(webdavUi)}`);
+        await page.locator("#sync-rules-btn").click();
+        const webdavRules = await page.evaluate(() => ({
+          hidden: document.querySelector("#sync-rules-popover").hidden,
+          items: [...document.querySelectorAll("#sync-rules-popover .sync-rules-list li")]
+            .filter((li) => !li.hidden)
+            .map((li) => li.textContent.replace(/\s+/g, " ").trim()),
+        }));
+        assert(webdavRules.hidden === false && webdavRules.items.length === 4
+          && webdavRules.items[3].includes("仅桌面与 Android 应用支持")
+          && webdavRules.items[3].includes("CORS") && webdavRules.items[3].includes("HTTPS"),
+        `WebDAV sync rules mismatch: ${JSON.stringify(webdavRules)}`);
+        await page.locator("#sync-rules-close").click();
+        assert(await page.locator("#sync-rules-popover").isHidden(), "sync rules popover did not close");
         assert(await page.locator("#sync-username-row").isVisible(), "WebDAV username field is hidden");
         assert(await page.locator("#sync-password-row").isVisible(), "WebDAV password field is hidden");
         assert(!(await page.locator("#sync-token-row").isVisible()), "token field is still visible for WebDAV");
@@ -1834,14 +1858,18 @@ export async function run(ctx) {
         await closeSettings(page);
         await page.evaluate(() => window.__openSettings("sync"));
         const reopened = await page.evaluate(() => ({
-          provider: document.querySelector("#sync-provider-list [data-sync-provider].on")?.dataset.syncProvider,
+          provider: document.querySelector("#sync-provider-menu [data-sync-provider].on")?.dataset.syncProvider,
+          label: document.querySelector("#sync-provider-current").textContent.trim(),
           repo: document.querySelector("#sync-repo").value,
           user: document.querySelector("#sync-username").value,
           userPlaceholder: document.querySelector("#sync-username").placeholder,
           pass: document.querySelector("#sync-password").value,
           passPlaceholder: document.querySelector("#sync-password").placeholder,
+          statusText: document.querySelector("#sync-status").textContent.trim(),
         }));
         assert(reopened.provider === "webdav", `reopened provider was ${reopened.provider}`);
+        assert(reopened.label === "WebDAV" && reopened.statusText === "已连接 · WebDAV",
+          `reopened WebDAV chrome was ${JSON.stringify({ label: reopened.label, status: reopened.statusText })}`);
         assert(reopened.repo === "https://dav.example.com/files/alice", `reopened repo was ${reopened.repo}`);
         assert(reopened.user === "" && reopened.pass === "", "reopening settings echoed stored WebDAV credentials");
         assert(reopened.userPlaceholder.includes("已保存") && reopened.passPlaceholder.includes("已保存"),
