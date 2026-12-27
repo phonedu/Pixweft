@@ -746,6 +746,13 @@ export async function run(ctx) {
           const headKids = [...document.querySelector(".lib-head").children]
             .filter((el) => getComputedStyle(el).display !== "none")
             .map((el) => el.className);
+          const center = (sel) => {
+            const el = document.querySelector(sel);
+            if (!el || getComputedStyle(el).display === "none") return null;
+            const b = el.getBoundingClientRect();
+            return +(b.top + b.height / 2).toFixed(1);
+          };
+          const titleStyle = getComputedStyle(document.querySelector("#libTitle"));
           return {
             title: document.querySelector("#libTitle").textContent.trim(),
             titleRect: rect("#libTitle"),
@@ -757,6 +764,12 @@ export async function run(ctx) {
             newDisplay: getComputedStyle(document.querySelector("#projects-new")).display,
             heroDisplay: getComputedStyle(document.querySelector("#home-hero")).display,
             firstHeadKid: headKids[0] || "",
+            titleFont: titleStyle.fontSize,
+            titleMarginBottom: titleStyle.marginBottom,
+            centers: {
+              title: center("#libTitle"), count: center("#projects-count"), seg: center("#libView"),
+              sort: center("#libSort"), more: center("#libMore"), newBtn: center("#projects-new"),
+            },
           };
         });
         assert(deskLayout.title === "全部工程", `desktop library title should be fixed: ${JSON.stringify(deskLayout)}`);
@@ -768,6 +781,11 @@ export async function run(ctx) {
         assert(deskLayout.filterDisplay === "none" && deskLayout.sortDisplay !== "none" && deskLayout.newDisplay !== "none",
           `desktop library tools visibility wrong: ${JSON.stringify(deskLayout)}`);
         assert(deskLayout.heroDisplay === "none", `desktop home should hide the hero: ${JSON.stringify(deskLayout)}`);
+        const headCenters = Object.values(deskLayout.centers).filter((value) => value !== null);
+        assert(Math.max(...headCenters) - Math.min(...headCenters) <= 0.6,
+          `library title, count and right tools should share one vertical center: ${JSON.stringify(deskLayout.centers)}`);
+        assert(deskLayout.titleFont === "14px" && deskLayout.titleMarginBottom === "0px",
+          `library title should keep the 14px heading style without dialog margins: ${deskLayout.titleFont}/${deskLayout.titleMarginBottom}`);
 
         // Grid columns follow the prototype width tiers.
         const columnCount = () => p.evaluate(() => {
@@ -801,6 +819,28 @@ export async function run(ctx) {
         // List view + name sort persist across a reload.
         await p.locator('#libView [data-lv="list"]').click();
         await p.locator("#libSort").click();
+        await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);
+        const sortMenu = await p.evaluate(() => {
+          const menu = document.querySelector("#library-menu");
+          const start = (el) => {
+            const target = el.classList.contains("menu-item")
+              ? [...el.children].find((c) => c.tagName === "SPAN" && !c.classList.contains("ck"))
+              : el;
+            const range = document.createRange();
+            range.selectNodeContents(target);
+            return +range.getBoundingClientRect().left.toFixed(1);
+          };
+          const rows = [...menu.querySelectorAll(".menu-label, .menu-item, .menu-note")];
+          const lefts = rows.map(start);
+          const items = [...menu.querySelectorAll(".menu-item")];
+          return {
+            lefts, spread: Math.max(...lefts) - Math.min(...lefts),
+            justify: items.map((el) => getComputedStyle(el).justifyContent),
+            width: menu.getBoundingClientRect().width,
+          };
+        });
+        assert(sortMenu.spread <= 0.6 && sortMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
+          `desktop menu labels and items should share one left text column: ${JSON.stringify(sortMenu)}`);
         await p.locator('#library-menu [data-libact="lsort:name"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
           && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta,Gamma");
@@ -915,6 +955,33 @@ export async function run(ctx) {
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
           && /视图/.test(document.querySelector("#library-menu").textContent)
           && /排序/.test(document.querySelector("#library-menu").textContent));
+        const filterMenu = await p.evaluate(() => {
+          const menu = document.querySelector("#library-menu");
+          const anchor = document.querySelector("#libFilter").getBoundingClientRect();
+          const box = menu.getBoundingClientRect();
+          const start = (el) => {
+            const target = el.classList.contains("menu-item")
+              ? [...el.children].find((c) => c.tagName === "SPAN" && !c.classList.contains("ck"))
+              : el;
+            const range = document.createRange();
+            range.selectNodeContents(target);
+            return +range.getBoundingClientRect().left.toFixed(1);
+          };
+          const rows = [...menu.querySelectorAll(".menu-label, .menu-item, .menu-note")];
+          const lefts = rows.map(start);
+          const items = [...menu.querySelectorAll(".menu-item")];
+          return {
+            lefts, spread: Math.max(...lefts) - Math.min(...lefts),
+            justify: items.map((el) => getComputedStyle(el).justifyContent),
+            box: { left: +box.left.toFixed(1), right: +box.right.toFixed(1), width: +box.width.toFixed(1) },
+            anchorRight: +anchor.right.toFixed(1), viewport: innerWidth,
+          };
+        });
+        assert(filterMenu.spread <= 0.6 && filterMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
+          `narrow filter menu labels and items should share one left text column: ${JSON.stringify(filterMenu)}`);
+        assert(filterMenu.box.left >= 8 && filterMenu.box.right <= filterMenu.viewport - 8
+          && Math.abs(filterMenu.box.right - filterMenu.anchorRight) <= 1.5,
+          `narrow filter menu should stay inside the viewport aligned to its trigger: ${JSON.stringify(filterMenu)}`);
         await p.locator('#library-menu [data-libact="lview:list"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
           && document.querySelector("#library-menu").hidden);

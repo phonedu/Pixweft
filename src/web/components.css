@@ -2579,10 +2579,11 @@ html[data-hand="left"] #panels.collapsed {
   min-width: 0;
   flex: 1 1 auto;
 }
-.lib-title-wrap h2 {
+#projects-dialog .lib-title-wrap h2 {
   margin: 0;
   font-size: var(--font-14);
   font-weight: 600;
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3008,8 +3009,8 @@ html[data-hand="left"] #panels.collapsed {
 .library-menu {
   position: fixed;
   z-index: 80;
-  min-width: 210px;
-  max-width: min(280px, calc(100vw - 16px));
+  min-width: 248px;
+  max-width: min(300px, calc(100vw - 16px));
   padding: 5px;
   display: flex;
   flex-direction: column;
@@ -3023,8 +3024,9 @@ html[data-hand="left"] #panels.collapsed {
 }
 .library-menu[hidden] { display: none; }
 .library-menu .menu-label {
-  padding: 5px 8px 2px;
+  padding: 6px 8px 2px 32px;
   font-size: var(--font-11);
+  font-weight: 600;
   color: var(--text-secondary);
 }
 .library-menu .menu-item {
@@ -3033,6 +3035,7 @@ html[data-hand="left"] #panels.collapsed {
   padding: 0 8px;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   border-radius: var(--radius-8);
   background: transparent;
@@ -3044,7 +3047,12 @@ html[data-hand="left"] #panels.collapsed {
 .library-menu .menu-item:focus-visible { background: var(--state-hover); outline: none; }
 .library-menu .menu-item .ck {
   width: 16px;
+  height: 16px;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   text-align: center;
   color: var(--brand-text);
   font-size: var(--font-12);
@@ -3057,10 +3065,10 @@ html[data-hand="left"] #panels.collapsed {
 }
 .library-menu .menu-sep { height: .5px; margin: 3px 4px; background: var(--line-hairline); }
 .library-menu .menu-note {
-  padding: 4px 8px 2px;
+  padding: 4px 8px 2px 32px;
   color: var(--text-secondary);
   font-size: var(--font-11);
-  line-height: 1.4;
+  line-height: 1.5;
 }
 #library-move-dialog .dialog { width: min(380px, 92vw); }
 #library-move-dialog .dialog-hint { margin: 0 0 12px; color: var(--text-secondary); font-size: var(--font-12); line-height: 1.5; }

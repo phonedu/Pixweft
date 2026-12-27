@@ -356,6 +356,7 @@ function syncFormProviderUi(provider, info = null) {
 }
 
 let syncMenuTrigger = null;
+let syncPopupScrollTop = 0;
 
 function closeSyncProviderMenu({ restoreFocus = false } = {}) {
   const menu = $('#sync-provider-menu');
@@ -405,6 +406,7 @@ function openSyncProviderMenu(button) {
   }
   closeSyncPopups();
   syncMenuTrigger = button;
+  syncPopupScrollTop = $('.settings-content')?.scrollTop ?? 0;
   menu.hidden = false;
   $('#sync-provider-switch')?.setAttribute('aria-expanded', 'true');
   $('#sync-mobile-switch')?.setAttribute('aria-expanded', 'true');
@@ -419,6 +421,7 @@ function openSyncRulesPopover(button) {
     return;
   }
   closeSyncPopups();
+  syncPopupScrollTop = $('.settings-content')?.scrollTop ?? 0;
   pop.hidden = false;
   button.setAttribute('aria-expanded', 'true');
   positionFloatingBox(pop, button.getBoundingClientRect(), { align: 'end', margin: 12, gap: 8 });
@@ -5008,7 +5011,13 @@ function wire() {
     closeSyncPopups({ restoreFocus: true });
   }, true);
   window.addEventListener('resize', () => closeSyncPopups());
-  $('.settings-content')?.addEventListener('scroll', () => closeSyncPopups(), { passive: true });
+  $('.settings-content')?.addEventListener('scroll', () => {
+    const content = $('.settings-content');
+    // A scroll event queued by bringing the trigger into view arrives after
+    // the popup opens at that same scroll position; only a later move closes it.
+    if (content && Math.abs(content.scrollTop - syncPopupScrollTop) < 1) return;
+    closeSyncPopups();
+  }, { passive: true });
   $('#sync-save').addEventListener('click', () => {
     const selectedProvider = selectedSyncFormProvider();
     const provider = ['gitee', 'github', 'webdav'].includes(selectedProvider) ? selectedProvider : 'none';

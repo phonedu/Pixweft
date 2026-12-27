@@ -2230,10 +2230,15 @@ function openLibraryMenu(kind, anchor) {
     html += '<div class="menu-note">支持 .pxproj / 备份 ZIP / PNG / .aseprite</div>';
   }
   menu.innerHTML = html;
+  // Clear the previous anchor position first: a stale inline `left` narrows
+  // the shrink-to-fit width before it is measured, so a wider menu (filter)
+  // would be positioned using the old, smaller width.
+  menu.style.left = '';
+  menu.style.top = '';
   menu.hidden = false;
   libraryMenuKey = kind;
   const rect = anchor.getBoundingClientRect();
-  const width = menu.offsetWidth || 210;
+  const width = menu.offsetWidth || 248;
   const height = menu.offsetHeight || 200;
   let left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8);
   let top = rect.bottom + 6;
