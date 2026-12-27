@@ -58,10 +58,10 @@ if (manifest) {
   for (const field of ["id", "name", "short_name", "start_url", "scope", "display"]) {
     if (!manifest[field]) fail(`manifest.webmanifest: missing ${field}`);
   }
-  if (manifest.theme_color !== "#17212d") {
+  if (manifest.theme_color !== "#1b1d20") {
     fail("manifest.webmanifest: theme_color drifted from the --chrome token");
   }
-  if (manifest.background_color !== "#101822") {
+  if (manifest.background_color !== "#141618") {
     fail("manifest.webmanifest: background_color drifted from the --desk token");
   }
 

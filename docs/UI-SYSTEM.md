@@ -1,6 +1,6 @@
 # UI 系统与贡献规范
 
-> Pixweft 的界面采用 Frost Contour 冰蓝石板方向：深/浅两套主题共用同一冷蓝灰中性色相与钢蓝强调色，固定三主题 + 可删除主题与语义令牌体系。布局与组件规则是贡献者契约：令牌值唯一来源是 `src/web/tokens.css`，本页只登记名称与用法；`npm run check:ui-doc` 校验两边一致。
+> Pixweft 的界面采用「石墨中性 + Frost 钢蓝」方向：深/浅两套主题共用同一冷中性石墨色相与钢蓝强调色，固定三主题 + 可删除主题与语义令牌体系。布局与组件规则是贡献者契约：令牌值唯一来源是 `src/web/tokens.css`，本页只登记名称与用法；`npm run check:ui-doc` 校验两边一致。
 
 ## 1. 设计原则
 
@@ -22,7 +22,7 @@
 | 令牌 | 用途 |
 |---|---|
 | `--blue-50` / `--blue-100` / `--blue-200` / `--blue-300` / `--blue-400` / `--blue-500` / `--blue-600` / `--blue-700` / `--blue-800` / `--blue-900` / `--blue-950` | Frost Blue 11 级原始色阶（400 深色图形与焦点基准、600 实心按钮与浅色图形、300 深色文字） |
-| `--gray-50` / `--gray-100` / `--gray-200` / `--gray-300` / `--gray-400` / `--gray-500` / `--gray-600` / `--gray-700` / `--gray-750` / `--gray-800` / `--gray-900` / `--gray-950` | 冷蓝灰 12 级原始灰阶（深/浅主题共用同一色相） |
+| `--gray-50` / `--gray-100` / `--gray-200` / `--gray-300` / `--gray-400` / `--gray-500` / `--gray-600` / `--gray-700` / `--gray-750` / `--gray-800` / `--gray-900` / `--gray-950` | 冷中性石墨灰 12 级原始灰阶（深/浅主题共用同一色相） |
 | `--green-500` / `--orange-500` / `--red-300` / `--red-500` / `--cyan-400` / `--amber-400` | 状态与辅助原始色 |
 | `--text-primary` / `--text-secondary` / `--text-tertiary` / `--text-disabled` | 一级/二级/三级/禁用文字 |
 | `--on-brand` | 主色填充上的文字 |
@@ -31,7 +31,7 @@
 | `--aux-cyan` / `--aux-amber` | 链接 Cel 与信息 / 标签默认色 |
 | `--status-success` / `--status-warning` / `--status-danger` / `--status-danger-fill` / `--status-danger-text` / `--status-info` | 成功 / 警告 / 错误图形 / 错误按钮填充 / 错误文字 / 信息 |
 | `--surface-desk` / `--surface-chrome` / `--surface-panel` / `--surface-panel-alpha` / `--surface-menu` / `--surface-status` | 画布底 / 顶栏与轨 / 面板实色 / 面板材质 / 菜单 / 状态胶囊 |
-| `--line-hairline` / `--line-soft` / `--line-strong` | 0.5px 发丝边 / 柔和描边（浅色为石板墨 alpha，不用青色） / 强描边 |
+| `--line-hairline` / `--line-soft` / `--line-strong` | 0.5px 发丝边 / 柔和描边（浅色为石墨墨 alpha，不用青色） / 强描边 |
 | `--state-hover` / `--state-active` / `--state-selected` / `--state-disabled` | 悬停 / 按下 / 选中 / 禁用 |
 | `--field-focus-bg` | 输入聚焦底 |
 | `--swatch-empty` | 透明/空色块底 |
@@ -69,7 +69,7 @@
 规则：
 
 - 每个语义只有一个规范名；禁止别名/同义名/语义间重定向。唯一允许派生是语义名引用原始色阶；组件与 JS 不得直接消费原始色阶。
-- 深浅主题只在同一蓝灰石板色相内取明度阶梯：`--surface-desk < --surface-chrome < --surface-panel < --surface-menu`（深色逐级提亮，浅色 desk 为冷蓝白、chrome 更白、panel/menu 为纸白），不再混用中性灰面板与藏青底；主色只用 Frost Blue，浅色对白字 4.81:1，深色 `--brand-text` 最差卡片底 5.61:1。
+- 深浅主题只在同一冷中性石墨色相内取明度阶梯：`--surface-desk < --surface-chrome < --surface-panel < --surface-menu`（深色黑灰、绝不是纯黑：desk `#141618`、chrome `#1B1D20`、panel `#24272B`、menu `#303237` 逐级提亮；浅色 desk `#E9EBEE`、chrome `#F1F3F5`、panel `#F9FAFB`、menu `#FCFCFD` 同族，卡片不再用与底色异族的纯白，浅色 chrome/status 见 `tokens.css`）；主色只用 Frost Blue（钢蓝 `#2F6FD6` 实心按钮，浅色对白字 4.81:1）。
 - 浅色/高对比/自定义主题只覆写语义块，不修改组件选择器、不新增变量名。
 - `check:ui-raw` 禁止组件/屏幕 CSS 写颜色与圆角字面量（`0`/`50%` 例外），并校验 transition/animation 必须使用 motion/ease 令牌、只动画允许的颜色/透明度/transform 属性，禁止布局与 blur/filter 动画。
 - 动效只用 `--motion-*` 与 `--ease-*` 令牌；只动画 `transform`/`opacity`/颜色，不动画布局、`blur`/`backdrop-filter`，不进入画布绘制路径，不阻塞输入与保存；单次过渡上限 `--motion-320`；`prefers-reduced-motion: reduce` 时全部降级为近零且无延迟。

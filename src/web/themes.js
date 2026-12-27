@@ -682,7 +682,7 @@ export function buildThemeVars(theme) {
 }
 
 /** Six-digit theme-color meta value from an applied variable map. */
-export function metaColorFor(vars, fallback = '#17212D') {
+export function metaColorFor(vars, fallback = '#1B1D20') {
   const color = parseColor(vars?.['--surface-chrome'] || vars?.['--surface-desk'] || '');
   return color ? toHex({ ...color, a: 1 }) : fallback;
 }
