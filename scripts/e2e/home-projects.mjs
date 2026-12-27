@@ -751,10 +751,17 @@ export async function run(ctx) {
             const b = el.getBoundingClientRect();
             return +(b.top + b.height / 2).toFixed(1);
           };
-          const titleStyle = getComputedStyle(document.querySelector("#libTitle"));
+          const titleEl = document.querySelector("#libTitle");
+          const segEl = document.querySelector("#libSeg");
+          const segSelected = segEl ? segEl.querySelector('.notes-seg-btn[aria-selected="true"]') : null;
+          const segStyle = segSelected ? getComputedStyle(segSelected) : null;
           return {
-            title: document.querySelector("#libTitle").textContent.trim(),
-            titleRect: rect("#libTitle"),
+            title: titleEl ? titleEl.textContent.trim() : "",
+            titleHidden: Boolean(titleEl && titleEl.hidden),
+            segSelected: segSelected ? segSelected.textContent.trim() : "",
+            segHidden: Boolean(segEl && segEl.hidden),
+            segRect: rect("#libSeg"),
+            segFont: segStyle ? segStyle.fontSize : null,
             toolsRect: rect(".lib-tools"),
             viewExists: Boolean(document.querySelector("#libView")),
             filterExists: Boolean(document.querySelector("#libFilter")),
@@ -763,18 +770,17 @@ export async function run(ctx) {
             newDisplay: getComputedStyle(document.querySelector("#projects-new")).display,
             heroDisplay: getComputedStyle(document.querySelector("#home-hero")).display,
             firstHeadKid: headKids[0] || "",
-            titleFont: titleStyle.fontSize,
-            titleMarginBottom: titleStyle.marginBottom,
             centers: {
-              title: center("#libTitle"), count: center("#projects-count"),
+              seg: center("#libSeg"), count: center("#projects-count"),
               sort: center("#libSort"), more: center("#libMore"), newBtn: center("#projects-new"),
             },
           };
         });
-        assert(deskLayout.title === "全部工程", `desktop library title should be fixed: ${JSON.stringify(deskLayout)}`);
-        assert(deskLayout.titleRect.left < deskLayout.toolsRect.left
+        assert(deskLayout.segSelected === "工程" && !deskLayout.segHidden && deskLayout.titleHidden,
+          `desktop library should open on the 工程 segment: ${JSON.stringify(deskLayout)}`);
+        assert(deskLayout.segRect.left < deskLayout.toolsRect.left
           && deskLayout.firstHeadKid.includes("lib-title-wrap"),
-          `library title should be the first element on the left: ${JSON.stringify(deskLayout)}`);
+          `library segment switch should be the first element on the left: ${JSON.stringify(deskLayout)}`);
         assert(!deskLayout.viewExists && !deskLayout.filterExists,
           `grid-only library should not keep a view switcher or filter: ${JSON.stringify(deskLayout)}`);
         assert(deskLayout.sortDisplay !== "none" && deskLayout.moreDisplay !== "none" && deskLayout.newDisplay !== "none",
@@ -782,9 +788,9 @@ export async function run(ctx) {
         assert(deskLayout.heroDisplay === "none", `desktop home should hide the hero: ${JSON.stringify(deskLayout)}`);
         const headCenters = Object.values(deskLayout.centers).filter((value) => value !== null);
         assert(Math.max(...headCenters) - Math.min(...headCenters) <= 0.6,
-          `library title, count and right tools should share one vertical center: ${JSON.stringify(deskLayout.centers)}`);
-        assert(deskLayout.titleFont === "26px" && deskLayout.titleMarginBottom === "0px",
-          `library title should use the 26px display heading without dialog margins: ${deskLayout.titleFont}/${deskLayout.titleMarginBottom}`);
+          `library segment, count and right tools should share one vertical center: ${JSON.stringify(deskLayout.centers)}`);
+        assert(deskLayout.segFont === "13px",
+          `library segment buttons should use the compact 13px control text: ${deskLayout.segFont}`);
 
         // Grid columns follow the prototype width tiers.
         const columnCount = () => p.evaluate(() => {
@@ -981,7 +987,7 @@ export async function run(ctx) {
           `card menu items changed: ${cardMenu.items.join("|")}`);
         assert(cardMenu.firstBg === "rgba(0, 0, 0, 0)" && cardMenu.firstFont >= 12.5 && cardMenu.firstHeight >= 32,
           `card menu items should be plain menu rows, not grey pills: ${JSON.stringify(cardMenu)}`);
-        await p.locator("#libTitle").click();
+        await p.locator("#libSegProjects").click();
         await p.waitForFunction(() => document.querySelectorAll("#projects-list .project-menu").length === 0
           || document.querySelectorAll("#projects-list .project-menu:not([hidden])").length === 0);
 
@@ -1037,8 +1043,9 @@ export async function run(ctx) {
         await p.locator("#libChips .lchip", { hasText: "角色" }).click();
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
           && /Alpha/.test(document.querySelector("#projects-list").textContent));
-        assert((await p.locator("#libTitle").textContent()).trim() === "全部工程",
-          "library title must stay fixed when a category chip is selected");
+        assert((await p.locator("#libSegProjects").getAttribute("aria-selected")) === "true"
+          && await p.locator("#libTitle").evaluate((el) => el.hidden),
+          "library header must stay on the 工程 segment when a category chip is selected");
 
         // Archive from card menu, check archive empty/non-empty states, restore.
         await p.locator("#libChips .lchip", { hasText: "全部" }).click();
@@ -1050,8 +1057,8 @@ export async function run(ctx) {
         await p.locator("#libChips .lchip", { hasText: "归档" }).click();
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
           && /Beta/.test(document.querySelector("#projects-list").textContent));
-        assert((await p.locator("#libTitle").textContent()).trim() === "全部工程",
-          "library title must stay fixed when the archive chip is selected");
+        assert((await p.locator("#libSegProjects").getAttribute("aria-selected")) === "true",
+          "library header must stay on the 工程 segment when the archive chip is selected");
         const archivedCard = p.locator(".project-card", { hasText: "Beta" });
         await archivedCard.locator(".project-menu-btn").click();
         await archivedCard.locator(".project-action", { hasText: "恢复归档" }).click();
@@ -1093,7 +1100,8 @@ export async function run(ctx) {
             moreRight: +more.right.toFixed(1),
             moreVisible: getComputedStyle(document.querySelector("#libMore")).display !== "none",
             newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
-            title: document.querySelector("#libTitle").textContent.trim(),
+            segSelected: document.querySelector("#libSegProjects").getAttribute("aria-selected"),
+            segVisible: getComputedStyle(document.querySelector("#libSeg")).display !== "none",
             chipAddLabel: document.querySelector(".lib-chip-add-txt")
               ? getComputedStyle(document.querySelector(".lib-chip-add-txt")).display : "",
             cols: list.classList.contains("home-grid")
@@ -1107,7 +1115,7 @@ export async function run(ctx) {
         assert(narrow.sortText === "编辑时间 新→旧" && narrow.sortWidth >= 70 && narrow.moreRight <= narrow.viewport - 8
           && !narrow.overflow,
           `narrow library toolbar should fit sort and more without overflow: ${JSON.stringify(narrow)}`);
-        assert(narrow.title === "全部工程" && narrow.chipAddLabel === "none" && narrow.cols === 2,
+        assert(narrow.segVisible && narrow.segSelected === "true" && narrow.chipAddLabel === "none" && narrow.cols === 2,
           `narrow library layout wrong: ${JSON.stringify(narrow)}`);
         await p.locator("#libSort").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
@@ -1199,12 +1207,15 @@ export async function run(ctx) {
           const wrap = document.querySelector(".project-card .project-menu-wrap");
           return {
             title: document.querySelector("#libTitle").textContent.trim(),
+            titleHidden: document.querySelector("#libTitle").hidden,
+            segHidden: document.querySelector("#libSeg").hidden,
             tools: getComputedStyle(document.querySelector(".lib-tools")).display,
             cardMenu: wrap ? getComputedStyle(wrap).visibility : "",
           };
         });
-        assert(selHead.title === "已选 0" && selHead.tools === "none" && selHead.cardMenu === "hidden",
-          `multi-select header should hide tools and show 已选 N: ${JSON.stringify(selHead)}`);
+        assert(selHead.title === "已选 0" && selHead.titleHidden === false && selHead.segHidden === true
+          && selHead.tools === "none" && selHead.cardMenu === "hidden",
+          `multi-select header should hide the segment and tools, and show 已选 N: ${JSON.stringify(selHead)}`);
         await p.locator('#selAll').click();
         await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 3");
         const desktopSel = await p.evaluate(() => {

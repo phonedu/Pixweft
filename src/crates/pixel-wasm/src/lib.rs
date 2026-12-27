@@ -618,6 +618,31 @@ pub fn command_schema_for_json(command_id: &str) -> Result<String, JsError> {
         .ok_or_else(|| err(format!("unknown command `{command_id}`")))
 }
 
+/// Validate and normalize a `NoteDoc` JSON string (canonical compact JSON).
+/// Errors are a JSON payload `{ "code": ..., "message": ... }` so the Web
+/// adapter can surface stable codes without parsing prose.
+#[wasm_bindgen]
+pub fn note_normalize_json(input: &str) -> Result<String, JsError> {
+    pixel_notes::normalize_json(input)
+        .map(|normalized| normalized.json)
+        .map_err(|error| JsError::new(&error.to_json()))
+}
+
+/// Same normalization plus the `readOnly` flag (future schema versions), so
+/// the Web adapter does not have to re-implement the schema-version rule.
+#[wasm_bindgen]
+pub fn note_normalize_meta_json(input: &str) -> Result<String, JsError> {
+    pixel_notes::normalize_json(input)
+        .map(|normalized| {
+            serde_json::json!({
+                "json": normalized.json,
+                "readOnly": normalized.read_only,
+            })
+            .to_string()
+        })
+        .map_err(|error| JsError::new(&error.to_json()))
+}
+
 #[wasm_bindgen]
 pub struct Session {
     editor: Editor,

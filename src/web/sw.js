@@ -3,7 +3,7 @@
 // Network-first: a rebuild always reaches an online client, and the cache is
 // only used when the network fails. Cache-first was tried and it left open tabs
 // running stale code after every deploy. Bump CACHE when shipping changes.
-const CACHE = 'pixweft-v158';
+const CACHE = 'pixweft-v159';
 
 const ASSETS = [
   './',
@@ -68,6 +68,15 @@ const ASSETS = [
   './icon-512-maskable.png',
   './pkg/pixel_wasm.js',
   './pkg/pixel_wasm_bg.wasm',
+  // Notes module shell. Lexical vendor is intentionally NOT pre-cached:
+  // it is lazy-loaded on first editor open and picked up by runtime cache.
+  './notes/index.js',
+  './notes/note-store.js',
+  './notes/snapshot.js',
+  './notes/note-editor.js',
+  './notes/note-page.js',
+  './notes/notes-home.js',
+  './notes/notes.css',
 ];
 
 self.addEventListener('install', (event) => {

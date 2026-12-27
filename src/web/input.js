@@ -743,8 +743,18 @@ function isTyping(e) {
   );
 }
 
+function notesLayerOpen() {
+  const layer = $('#notesLayer');
+  return Boolean(layer && !layer.hidden);
+}
+
+function notesReturnOpen() {
+  const chip = $('#noteReturnChip');
+  return Boolean(chip && !chip.hidden);
+}
+
 function dialogOpen() {
-  return commandPaletteOpen() || !$('#loss-dialog').hidden || !$('#projects-dialog').hidden
+  return commandPaletteOpen() || notesLayerOpen() || !$('#loss-dialog').hidden || !$('#projects-dialog').hidden
     || !$('#settings-dialog').hidden || !$('#tag-dialog').hidden
     || !$('#new-dialog').hidden || !$('#canvas-dialog').hidden || !$('#export-dialog').hidden
     || !$('#project-action-dialog').hidden || !$('#import-dialog').hidden;
@@ -768,11 +778,20 @@ function onKeyDown(e) {
       else if (!$('#settings-dialog').hidden) $('#settings-dialog').hidden = true;
       else if (!$('#new-dialog').hidden) $('#new-cancel').click();
       else if (!$('#canvas-dialog').hidden) $('#canvas-dialog').hidden = true;
+      else if (notesLayerOpen()) $('#notesLayer').dispatchEvent(new CustomEvent('pixweft-notes-close'));
       else {
         $('#projects-dialog').hidden = true;
         playPageEnter();
       }
+    } else if (notesLayerOpen() && (e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyP') {
+      // The command palette stays reachable from the notes editor (n:snap etc.).
+      handleKey(e);
     }
+    return;
+  }
+  if (e.key === 'Escape' && notesReturnOpen()) {
+    e.preventDefault();
+    $('#noteReturnChip').dispatchEvent(new CustomEvent('pixweft-notes-return'));
     return;
   }
   if (isTyping(e)) return;
@@ -890,6 +909,8 @@ function projectsOverlayOpen() {
 
 function backActionAvailable() {
   if (commandPaletteOpen()) return true;
+  if (notesReturnOpen()) return true;
+  if (notesLayerOpen()) return true;
   for (const id of [
     'loss-dialog', 'import-dialog', 'tag-dialog', 'export-dialog', 'new-dialog',
     'canvas-dialog', 'project-action-dialog', 'settings-dialog',
@@ -942,6 +963,14 @@ function closeTopBackLayer() {
   if (!$('#settings-dialog').hidden) {
     if (!$('#settings-back').hidden) $('#settings-back').click();
     else $('#settings-close').click();
+    return true;
+  }
+  if (notesReturnOpen()) {
+    $('#noteReturnChip').dispatchEvent(new CustomEvent('pixweft-notes-return'));
+    return true;
+  }
+  if (notesLayerOpen()) {
+    $('#notesLayer').dispatchEvent(new CustomEvent('pixweft-notes-close'));
     return true;
   }
   if (projectsOverlayOpen()) {
@@ -1025,6 +1054,7 @@ function wireBackNavigation() {
   const ids = [
     'command-palette', 'loss-dialog', 'import-dialog', 'tag-dialog', 'export-dialog', 'new-dialog',
     'canvas-dialog', 'project-action-dialog', 'settings-dialog', 'projects-dialog',
+    'notesLayer', 'noteReturnChip',
   ];
   const observer = new MutationObserver(() => syncBackGuard());
   for (const id of ids) {

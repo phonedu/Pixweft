@@ -17,6 +17,7 @@ import * as helpFeedback from "./e2e/help-feedback.mjs";
 import * as themesBackgrounds from "./e2e/themes-backgrounds.mjs";
 import * as canvasTools from "./e2e/canvas-tools.mjs";
 import * as metadataPerformance from "./e2e/metadata-performance.mjs";
+import * as notes from "./e2e/notes.mjs";
 import * as publishExport from "./e2e/publish.mjs";
 
 const { WEB, serve, assert, passed } = harness;
@@ -117,6 +118,7 @@ async function main() {
     await themesBackgrounds.run(ctx);
     await canvasTools.run(ctx);
     await publishExport.run(ctx);
+    await notes.run(ctx);
     await metadataPerformance.run(ctx);
 
     assert(externalRequests.length === 0, `unexpected external requests: ${externalRequests.join(" | ")}`);

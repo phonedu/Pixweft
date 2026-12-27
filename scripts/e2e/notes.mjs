@@ -1,0 +1,1313 @@
+import { readFileSync } from "node:fs";
+import * as harness from "./harness.mjs";
+
+const {
+  assert,
+  runStep,
+  waitSession,
+  newCanvas,
+  drawStroke,
+  saveNow,
+  waitToast,
+  frameIds,
+  openMore,
+} = harness;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function docOf(rec) {
+  return JSON.parse(rec.doc);
+}
+
+function noteText(rec) {
+  try {
+    return docOf(rec)
+      .blocks.filter((block) => block && block.type === "text")
+      .map((block) => block.text || "")
+      .join("\n");
+  } catch {
+    return "";
+  }
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function attachPage(page, ctx, label) {
+  page.on("pageerror", (error) => ctx.pageErrors.push(`notes ${label}: ${error.stack || String(error)}`));
+}
+
+async function makeContext(ctx, opts = {}) {
+  const context = await ctx.browser.newContext({
+    acceptDownloads: opts.acceptDownloads !== false,
+    serviceWorkers: opts.serviceWorkers || "block",
+    viewport: opts.viewport || { width: 1280, height: 800 },
+  });
+  if (!opts.noRoute) {
+    await context.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url.startsWith(ctx.base) || url.startsWith("blob:") || url.startsWith("data:")) {
+        await route.continue();
+        return;
+      }
+      ctx.externalRequests.push(url);
+      await route.abort();
+    });
+  }
+  return context;
+}
+
+function dbAll(page) {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open("pixeltool");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const names = [...db.objectStoreNames];
+      if (!names.includes("notes")) {
+        db.close();
+        resolve({ version: db.version, notes: [], snaps: [], tombstones: [], projects: [] });
+        return;
+      }
+      const wanted = ["notes", "noteSnapshots", "noteTombstones", "projects"].filter((name) => names.includes(name));
+      const tx = db.transaction(wanted, "readonly");
+      const reqs = {};
+      for (const name of wanted) reqs[name] = tx.objectStore(name).getAll();
+      tx.oncomplete = () => {
+        const notes = reqs.notes ? reqs.notes.result : [];
+        const snaps = reqs.noteSnapshots ? reqs.noteSnapshots.result : [];
+        const tombstones = reqs.noteTombstones ? reqs.noteTombstones.result : [];
+        const projects = (reqs.projects ? reqs.projects.result : []).map((rec) => ({
+          id: rec.id, name: rec.name, updatedAt: rec.updatedAt,
+        }));
+        db.close();
+        resolve({ version: db.version, notes, snaps, tombstones, projects, stores: names });
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+}
+
+async function waitDb(page, predicate, label, timeout = 9000) {
+  const started = Date.now();
+  let last = null;
+  while (Date.now() - started < timeout) {
+    last = await dbAll(page);
+    if (predicate(last)) return last;
+    await wait(60);
+  }
+  const status = await page.locator(".notes-save-status").getAttribute("data-state").catch(() => "?");
+  const titles = last ? last.notes.map((rec) => `${rec.title || "(untitled)"}#${docOf(rec).revision}`).join(", ") : "?";
+  throw new Error(`timed out waiting for ${label}; status=${status}; notes=[${titles}]`);
+}
+
+async function waitNote(page, noteId, predicate, label, timeout) {
+  const db = await waitDb(page, (data) => {
+    const rec = data.notes.find((item) => item.id === noteId);
+    return Boolean(rec) && predicate(rec, data);
+  }, label, timeout);
+  return db.notes.find((item) => item.id === noteId);
+}
+
+function projectBytesHash(page, projectId) {
+  return page.evaluate(async (id) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("pixeltool");
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve(req.result);
+    });
+    const rec = await new Promise((resolve, reject) => {
+      const req = db.transaction("projects", "readonly").objectStore("projects").get(id);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!rec || !rec.bytes) return "";
+    const digest = await crypto.subtle.digest("SHA-256", rec.bytes);
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }, projectId);
+}
+
+async function goHome(page) {
+  const hidden = await page.locator("#projects-dialog").evaluate((el) => el.hidden);
+  if (hidden) await page.locator("#btn-home").click();
+  await page.waitForSelector("#projects-dialog:not([hidden])");
+  await wait(80);
+}
+
+async function showNotesHome(page) {
+  await goHome(page);
+  if ((await page.locator("#libSegNotes").getAttribute("aria-selected")) !== "true") {
+    await page.locator("#libSegNotes").click();
+  }
+  await page.waitForFunction(() => {
+    const view = document.querySelector("#notes-home-view");
+    if (!view || view.hidden) return false;
+    return Boolean(view.querySelector(".notes-card") || view.querySelector(".notes-empty"));
+  }, undefined, { timeout: 10000 });
+  await wait(80);
+}
+
+async function showProjectsHome(page) {
+  await goHome(page);
+  if ((await page.locator("#libSegProjects").getAttribute("aria-selected")) !== "true") {
+    await page.locator("#libSegProjects").click();
+  }
+  await page.waitForFunction(() => {
+    const list = document.querySelector("#projects-list");
+    const view = document.querySelector("#notes-home-view");
+    return Boolean(list && !list.hidden && view && view.hidden);
+  }, undefined, { timeout: 10000 });
+  await wait(80);
+}
+
+async function clickNoteByTitle(page, title, exact = true) {
+  await page.waitForSelector(".notes-card");
+  const cards = page.locator(".notes-card");
+  const count = await cards.count();
+  for (let i = 0; i < count; i += 1) {
+    const text = (await cards.nth(i).locator(".notes-card-title").innerText()).trim();
+    if (exact ? text === title : text.includes(title)) {
+      await cards.nth(i).click();
+      await page.waitForSelector("#notesLayer:not([hidden])");
+      return;
+    }
+  }
+  throw new Error(`note card not found: ${title}`);
+}
+
+async function closeNote(page) {
+  await page.locator(".notes-back").click();
+  await page.waitForFunction(() => document.querySelector("#notesLayer").hidden, undefined, { timeout: 10000 });
+  await wait(80);
+}
+
+async function seedRecords(page, payload) {
+  await page.evaluate(async ({ notes, snaps }) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("pixeltool");
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve(req.result);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(["notes", "noteSnapshots"], "readwrite");
+      const noteStore = tx.objectStore("notes");
+      const snapStore = tx.objectStore("noteSnapshots");
+      for (const rec of notes) noteStore.put(rec);
+      for (const snap of snaps || []) snapStore.put(snap);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.abort || tx.error);
+    });
+    db.close();
+  }, payload);
+}
+
+async function parseDownload(download) {
+  const path = await download.path();
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+export async function run(ctx) {
+  const coreContext = await makeContext(ctx);
+  const page = await coreContext.newPage();
+  await attachPage(page, ctx, "core");
+  const cdp = await coreContext.newCDPSession(page);
+  const seeded = {};
+
+  try {
+    await runStep("notes: home defaults to projects, narrow segment fits and last segment is remembered", async () => {
+      await page.goto(`${ctx.base}/?debug=1`);
+      await waitSession(page);
+      await newCanvas(page, 32, 32, "星点工程");
+      await drawStroke(page);
+      await page.locator("#frame-add").click();
+      await page.locator("#layer-add").click();
+      await page.locator('.layer-row[data-index="0"] .name').click();
+      await page.locator('.frame-block[data-index="1"]').click();
+      await saveNow(page);
+      seeded.projectId = await page.evaluate(() => window.__pt.session().project_id());
+      seeded.frameIndex = await page.evaluate(() => window.__pt.ui.frame);
+      seeded.layerId = await page.evaluate(() => window.__pt.ui.layerId);
+      seeded.frames = await frameIds(page);
+      seeded.hashBefore = await projectBytesHash(page, seeded.projectId);
+      assert(seeded.frameIndex === 1 && seeded.frames.length === 2, "fixture should sit on frame 2 with two frames");
+      assert(typeof seeded.layerId === "string" && seeded.layerId.length > 0, "fixture should have an active layer");
+
+      await goHome(page);
+      const home = await page.evaluate(() => ({
+        projSel: document.querySelector("#libSegProjects").getAttribute("aria-selected"),
+        notesSel: document.querySelector("#libSegNotes").getAttribute("aria-selected"),
+        notesHidden: document.querySelector("#notes-home-view").hidden,
+        projectsHidden: document.querySelector("#projects-list").hidden,
+        newDisplay: getComputedStyle(document.querySelector("#projects-new")).display,
+        countDisplay: getComputedStyle(document.querySelector("#projects-count")).display,
+        countText: document.querySelector("#projects-count").textContent,
+        searchPlaceholder: document.querySelector("#home-search").getAttribute("placeholder"),
+      }));
+      assert(home.projSel === "true" && home.notesSel === "false", "home should open on the projects segment");
+      assert(home.notesHidden && !home.projectsHidden, "notes view should be hidden on first entry");
+      assert(home.newDisplay !== "none" && home.countDisplay !== "none", "projects segment keeps project chrome");
+      assert(/搜索工程/.test(home.searchPlaceholder), `projects search placeholder changed: ${home.searchPlaceholder}`);
+
+      await page.locator("#libSegNotes").click();
+      await page.waitForFunction(() => {
+        const view = document.querySelector("#notes-home-view");
+        return Boolean(view && !view.hidden && view.querySelector(".notes-empty"));
+      });
+      assert((await page.locator(".notes-empty").innerText()).includes("还没有笔记"), "empty notes home should explain how to start");
+      assert((await page.locator("#home-search").getAttribute("placeholder")) === "搜索笔记标题或内容…",
+        "notes search placeholder should switch");
+      assert(await page.evaluate(() => localStorage.getItem("pixweft:notes:tab")) === "notes",
+        "entering notes segment should persist the tab");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await wait(200);
+      const narrowNotes = await page.evaluate(() => {
+        const visible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          return getComputedStyle(el).display !== "none" && rect.width > 0 && rect.height > 0;
+        };
+        return {
+          newVisible: visible(document.querySelector("#projects-new")),
+          countVisible: visible(document.querySelector("#projects-count")),
+          segVisible: visible(document.querySelector("#libSeg")),
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      assert(narrowNotes.newVisible && !narrowNotes.countVisible, "narrow notes segment should show new and hide count");
+      assert(narrowNotes.segVisible, "narrow notes segment should keep the project/notes switch visible");
+      assert(narrowNotes.overflow <= 1, `notes home overflows narrow viewport by ${narrowNotes.overflow}px`);
+
+      await page.locator("#libSegProjects").click();
+      await wait(160);
+      const narrowProjects = await page.evaluate(() => ({
+        newVisible: getComputedStyle(document.querySelector("#projects-new")).display !== "none",
+        countVisible: getComputedStyle(document.querySelector("#projects-count")).display !== "none",
+      }));
+      assert(!narrowProjects.newVisible && narrowProjects.countVisible,
+        "narrow projects segment should restore its original new/count chrome");
+      await page.locator("#libSegNotes").click();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await wait(180);
+      const restored = await page.evaluate(() => ({
+        newVisible: getComputedStyle(document.querySelector("#projects-new")).display !== "none",
+        countVisible: getComputedStyle(document.querySelector("#projects-count")).display !== "none",
+      }));
+      assert(restored.newVisible && restored.countVisible, "restoring desktop viewport should restore notes chrome");
+    });
+
+    await runStep("notes: create, title/body queue, title-only save, IME composition, paste guard, undo/redo", async () => {
+      await page.locator("#projects-new").click();
+      await page.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      let db = await waitDb(page, (data) => data.notes.length === 1, "new note record");
+      const noteId = db.notes[0].id;
+      seeded.noteId = noteId;
+      assert(UUID_RE.test(noteId), `note id should be UUID: ${noteId}`);
+      let rec = db.notes[0];
+      let doc = docOf(rec);
+      assert(doc.format === "pixweft-note" && doc.schemaVersion === 1 && doc.id === noteId,
+        "new note doc should carry canonical format/id/schemaVersion");
+      assert(doc.blocks.length === 1 && doc.blocks[0].type === "text" && UUID_RE.test(doc.blocks[0].id),
+        "new note should normalize to one text block with UUID block id");
+      assert(Array.isArray(doc.refs) && doc.refs.length === 0, "new note starts with empty refs");
+
+      await page.locator(".notes-title").fill("星点设定");
+      await page.locator(".note-editor-root").click();
+      await page.keyboard.type("AB");
+      rec = await waitNote(page, noteId, (item) => item.title === "星点设定" && noteText(item) === "AB", "title + body saved");
+      doc = docOf(rec);
+      assert(doc.title === "星点设定" && rec.excerpt === "AB" && rec.fallbackTitle === "AB",
+        "record metadata should follow normalized doc after save");
+      assert(Number.isInteger(doc.revision) && doc.revision >= 2, "revision should advance per saved doc");
+      assert([...doc.refs.values?.() || []].length === 0, "sanity");
+
+      // IME composition: pausing while composing must not persist half-typed pinyin.
+      await page.locator(".note-editor-root p").first().click();
+      await page.keyboard.press("End");
+      const revBeforeIme = doc.revision;
+      await cdp.send("Input.imeSetComposition", { text: "zhongwen", selectionStart: 8, selectionEnd: 8 });
+      await wait(450);
+      let imeDb = await dbAll(page);
+      let imeRec = imeDb.notes.find((item) => item.id === noteId);
+      assert(docOf(imeRec).revision === revBeforeIme, "IME composition must not trigger an intermediate save");
+      assert(noteText(imeRec) === "AB", `IME composition leaked partial text: ${noteText(imeRec)}`);
+      await cdp.send("Input.imeSetComposition", { text: "zhongwen中文", selectionStart: 11, selectionEnd: 11 });
+      await wait(300);
+      imeDb = await dbAll(page);
+      imeRec = imeDb.notes.find((item) => item.id === noteId);
+      assert(docOf(imeRec).revision === revBeforeIme && noteText(imeRec) === "AB",
+        "longer composition still must not save partial text");
+      await cdp.send("Input.insertText", { text: "中文" });
+      rec = await waitNote(page, noteId, (item) => noteText(item) === "AB中文", "IME commit saved");
+      const revAfterIme = docOf(rec).revision;
+      assert(revAfterIme > revBeforeIme, "IME commit should advance revision");
+
+      // A pending debounce timer from normal typing must also be cancelled when composition starts.
+      await page.keyboard.type("Z");
+      await cdp.send("Input.imeSetComposition", { text: "pin", selectionStart: 3, selectionEnd: 3 });
+      await wait(360);
+      const pendingDb = await dbAll(page);
+      const pendingRec = pendingDb.notes.find((item) => item.id === noteId);
+      assert(docOf(pendingRec).revision === revAfterIme && noteText(pendingRec) === "AB中文",
+        `pending debounce should pause during composition: rev=${docOf(pendingRec).revision} text=${noteText(pendingRec)}`);
+      await cdp.send("Input.insertText", { text: "拼" });
+      rec = await waitNote(page, noteId, (item) => noteText(item) === "AB中文Z拼", "typing + IME commit saved");
+
+      // Oversize paste guard on ClipboardEvent (untrusted events still hit Lexical PASTE_COMMAND).
+      await page.locator(".note-editor-root p").last().click();
+      await page.keyboard.press("End");
+      const pasteGuard = await page.evaluate(() => {
+        const root = document.querySelector(".note-editor-root");
+        const data = new DataTransfer();
+        data.setData("text/plain", "x".repeat(300 * 1024));
+        const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+        root.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+      assert(pasteGuard, "over-limit paste should be prevented");
+      await waitToast(page, "粘贴内容过大，已取消粘贴");
+      await wait(300);
+      rec = (await dbAll(page)).notes.find((item) => item.id === noteId);
+      assert(noteText(rec) === "AB中文Z拼", "over-limit paste must leave note untouched");
+
+      await page.locator(".note-editor-root p").last().click();
+      await page.keyboard.press("End");
+      await page.evaluate(() => {
+        const root = document.querySelector(".note-editor-root");
+        const data = new DataTransfer();
+        data.setData("text/plain", " 尾巴");
+        root.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      rec = await waitNote(page, noteId, (item) => noteText(item).endsWith(" 尾巴"), "small paste saved");
+      assert(noteText(rec) === "AB中文Z拼 尾巴", `small paste text mismatch: ${noteText(rec)}`);
+
+      await page.keyboard.press("Control+b");
+      await page.keyboard.type("!");
+      rec = await waitNote(page, noteId, (item) => noteText(item) === "AB中文Z拼 尾巴!", "format shortcut + typing saved");
+      const plain = await page.evaluate(() => {
+        const root = document.querySelector(".note-editor-root");
+        return root.querySelector("b,strong,[style*='font-weight']") === null;
+      });
+      assert(plain, "bold shortcut must not introduce inline formatting in M1");
+
+      const beforeUndo = noteText(rec);
+      await page.keyboard.press("Control+z");
+      rec = await waitNote(page, noteId, (item) => noteText(item) !== beforeUndo, "undo persisted");
+      assert(noteText(rec) === "AB中文Z拼 尾巴", `undo should remove last input: ${noteText(rec)}`);
+      await page.keyboard.press("Control+Shift+z");
+      rec = await waitNote(page, noteId, (item) => noteText(item) === beforeUndo, "redo persisted");
+      assert(noteText(rec) === beforeUndo, "redo should restore the text");
+
+      // Title-only edit goes through the same save queue (updatedAt + revision advance).
+      const beforeTitle = rec;
+      const bodyBefore = noteText(rec);
+      await page.locator(".notes-title").fill("星点设定·改");
+      rec = await waitNote(page, noteId,
+        (item) => item.title === "星点设定·改" && item.updatedAt > beforeTitle.updatedAt, "title-only save");
+      assert(docOf(rec).title === "星点设定·改" && noteText(rec) === bodyBefore,
+        "title-only save keeps body and updates doc title");
+      assert(docOf(rec).revision === docOf(beforeTitle).revision + 1, "title-only save should bump revision once");
+      assert(rec.excerpt === "AB中文Z拼 尾巴!", "excerpt should remain derived from blocks");
+      seeded.title = "星点设定·改";
+    });
+
+    await runStep("notes: snapshot blocks, states, jump/return caret, keyboard card actions and command palette", async () => {
+      const rec0 = (await dbAll(page)).notes.find((item) => item.id === seeded.noteId);
+      const project = (await dbAll(page)).projects.find((item) => item.id === seeded.projectId);
+      assert(Boolean(project && project.updatedAt), "project record should expose updatedAt");
+
+      // Focus the text block; block tools should show with 44px targets.
+      await page.locator(".note-editor-root p").first().click();
+      await page.keyboard.press("End");
+      await page.waitForSelector(".notes-blocktools:not([hidden])");
+      const toolRects = await page.locator(".notes-tool-btn").evaluateAll((els) => els.map((el) => {
+        const rect = el.getBoundingClientRect();
+        return { w: rect.width, h: rect.height };
+      }));
+      assert(toolRects.length >= 2 && toolRects.every((rect) => rect.w >= 44 && rect.h >= 44),
+        `block tools should be at least 44x44: ${JSON.stringify(toolRects)}`);
+
+      await page.locator(".notes-tool-add").click();
+      await page.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="frame"]:not([disabled])');
+      await page.locator('.notes-block-menu [data-blockact="insert"][data-kind="frame"]').click();
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 1);
+      let rec = await waitNote(page, seeded.noteId, (item) => docOf(item).refs.length === 1, "frame snapshot ref saved");
+      let doc = docOf(rec);
+      const frameRef = doc.refs[0];
+      assert(frameRef.kind === "snapshot" && UUID_RE.test(frameRef.id), "snapshot ref id must be UUID");
+      assert(frameRef.projectId === seeded.projectId && frameRef.frameId === seeded.frames[seeded.frameIndex],
+        "frame snapshot ref should target captured frame");
+      assert(frameRef.layerId === null && frameRef.frameIndex === seeded.frameIndex, "frame snapshot has no layer and keeps frame index");
+      assert(frameRef.canvasW === 32 && frameRef.canvasH === 32, "frame snapshot keeps captured canvas size");
+      assert(frameRef.labelSnapshot === "星点工程", "frame snapshot keeps project label at capture time");
+      const frameCard = page.locator(`.notes-ref-card[data-ref-id="${frameRef.id}"]`);
+      assert((await frameCard.getAttribute("aria-label")) === "星点工程 · 第 2 帧 · 可用",
+        `frame snapshot aria mismatch: ${await frameCard.getAttribute("aria-label")}`);
+      await page.waitForFunction((refId) => {
+        const card = document.querySelector(`.notes-ref-card[data-ref-id="${CSS.escape(refId)}"]`);
+        const img = card && card.querySelector("img");
+        return Boolean(img && !img.hidden && (img.getAttribute("src") || "").startsWith("data:image/png"));
+      }, frameRef.id, { timeout: 8000 });
+      let db = await waitDb(page, (data) => data.snaps.some((snap) => snap.refId === frameRef.id), "frame snapshot cache");
+      let snap = db.snaps.find((item) => item.refId === frameRef.id);
+      assert(snap.noteId === seeded.noteId && snap.projectId === seeded.projectId, "snapshot cache binds noteId/projectId");
+      assert((snap.dataUrl || "").startsWith("data:image/png"), "snapshot cache stores PNG data URL");
+      assert(snap.sourceStamp.startsWith(`${seeded.projectId}|${frameRef.frameId}||32x32|`),
+        `snapshot sourceStamp mismatch: ${snap.sourceStamp}`);
+
+      // Layer snapshot after the frame snapshot.
+      await page.waitForSelector(".notes-blocktools:not([hidden])");
+      await page.locator(".notes-tool-add").click();
+      await page.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="layer"]:not([disabled])');
+      await page.locator('.notes-block-menu [data-blockact="insert"][data-kind="layer"]').click();
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2);
+      rec = await waitNote(page, seeded.noteId, (item) => docOf(item).refs.length === 2, "layer snapshot ref saved");
+      doc = docOf(rec);
+      const layerRef = doc.refs.find((ref) => ref.layerId !== null);
+      assert(Boolean(layerRef), "layer snapshot ref should carry layerId");
+      seeded.frameRefId = frameRef.id;
+      seeded.layerRefId = layerRef.id;
+      assert(layerRef.frameId === seeded.frames[seeded.frameIndex] && layerRef.frameIndex === seeded.frameIndex,
+        "layer snapshot targets current frame");
+      assert(layerRef.layerId === seeded.layerId && layerRef.canvasW === 32 && layerRef.canvasH === 32,
+        "layer snapshot keeps active layer and canvas dimensions");
+      db = await waitDb(page, (data) => data.snaps.some((item) => item.refId === layerRef.id), "layer snapshot cache");
+      assert(db.snaps.filter((item) => item.noteId === seeded.noteId).length === 2, "two snapshot caches should exist");
+
+      // Jump to project and return with caret intact.
+      const caretInfo = await page.evaluate(() => {
+        const p = [...document.querySelectorAll(".note-editor-root p")].find((el) => el.textContent.includes("尾巴!"));
+        if (!p) return null;
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        return { text: p.textContent, offset: p.textContent.length };
+      });
+      assert(Boolean(caretInfo && caretInfo.text.endsWith("尾巴!")), "expected text block to anchor caret");
+      await page.locator(`.notes-ref-card[data-ref-id="${frameRef.id}"]`).click();
+      await page.waitForSelector("#noteReturnChip:not([hidden])");
+      assert(await page.locator("#notesLayer").evaluate((el) => el.hidden), "jumping to project should hide note layer");
+      const jumped = await page.evaluate(() => ({
+        projectId: window.__pt.session().project_id(),
+        frame: window.__pt.ui.frame,
+      }));
+      assert(jumped.projectId === seeded.projectId && jumped.frame === seeded.frameIndex,
+        `jump target mismatch: ${JSON.stringify(jumped)}`);
+      await page.locator("#noteReturnChip").click();
+      await page.waitForSelector("#notesLayer:not([hidden])");
+      await page.waitForFunction(() => document.activeElement === document.querySelector(".note-editor-root"),
+        undefined, { timeout: 5000 });
+      await page.keyboard.type("X");
+      await waitNote(page, seeded.noteId, (item) => noteText(item).includes(`${caretInfo.text}X`), "caret-restored typing saved");
+      const restoredText = await page.locator(".note-editor-root p").evaluateAll((els) =>
+        els.find((el) => el.textContent.includes("X"))?.textContent || "");
+      assert(restoredText === `${caretInfo.text}X`, `caret did not restore at end: ${restoredText}`);
+
+      // Keyboard activation: Enter on frame card, Space on layer card.
+      await page.locator(`.notes-ref-card[data-ref-id="${frameRef.id}"]`).focus();
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#noteReturnChip:not([hidden])");
+      await page.locator("#noteReturnChip").click();
+      await page.waitForSelector("#notesLayer:not([hidden])");
+      await page.locator(`.notes-ref-card[data-ref-id="${layerRef.id}"]`).focus();
+      await page.keyboard.press("Space");
+      await page.waitForSelector("#noteReturnChip:not([hidden])");
+      const layerJump = await page.evaluate(() => ({
+        projectId: window.__pt.session().project_id(),
+        frame: window.__pt.ui.frame,
+        layerId: window.__pt.ui.layerId,
+      }));
+      assert(layerJump.projectId === seeded.projectId && layerJump.frame === seeded.frameIndex && layerJump.layerId === seeded.layerId,
+        `layer jump target mismatch: ${JSON.stringify(layerJump)}`);
+      await page.locator("#noteReturnChip").click();
+      await page.waitForSelector("#notesLayer:not([hidden])");
+
+      // Command palette command inserts a snapshot; Delete on the focused card removes it + cache.
+      await page.locator(".note-editor-root p").first().click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Control+Shift+P");
+      await page.waitForSelector("#command-palette:not([hidden])");
+      await page.locator("#command-input").fill("插入当前画布快照");
+      await wait(120);
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 3, undefined, { timeout: 8000 });
+      rec = await waitNote(page, seeded.noteId, (item) => docOf(item).refs.length === 3, "palette snapshot saved");
+      const newestId = docOf(rec).refs.find((ref) => ref.id !== frameRef.id && ref.id !== layerRef.id).id;
+      assert(UUID_RE.test(newestId), "palette-inserted ref should have UUID");
+      await page.waitForFunction((refId) => document.querySelectorAll(".notes-ref-card").length === 3
+        && Boolean(document.querySelector(`.notes-ref-card[data-ref-id="${CSS.escape(refId)}"]`)), newestId);
+      await page.locator(`.notes-ref-card[data-ref-id="${newestId}"]`).focus();
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2);
+      rec = await waitNote(page, seeded.noteId, (item) => !docOf(item).refs.some((ref) => ref.id === newestId), "keyboard delete saved");
+      db = await waitDb(page, (data) => !data.snaps.some((item) => item.refId === newestId), "deleted ref cache GC");
+      assert(db.snaps.filter((item) => item.noteId === seeded.noteId).length === 2,
+        "only the removed snapshot cache should be pruned");
+      assert(docOf(rec).refs.length === 2, "note keeps the two remaining refs");
+
+      const unchanged = await projectBytesHash(page, seeded.projectId);
+      assert(unchanged === seeded.hashBefore, "editing notes and snapshots must not rewrite project bytes");
+    });
+
+    await runStep("notes: reload persistence, search/sort, copy regenerates ids and cache, single/all export", async () => {
+      await closeNote(page);
+      await page.waitForSelector(".notes-card");
+      const cardNow = await page.locator(".notes-card").first().innerText();
+      assert(cardNow.includes("星点设定·改") && cardNow.includes("引用 2"), `home card metadata mismatch: ${cardNow}`);
+      await page.waitForFunction(() => {
+        const imgs = [...document.querySelectorAll(".notes-card-thumb img")];
+        return imgs.length >= 2 && imgs.slice(0, 2).every((img) => !img.hidden && (img.getAttribute("src") || "").startsWith("data:image/png"));
+      }, undefined, { timeout: 8000 });
+
+      await page.reload();
+      await waitSession(page);
+      await goHome(page);
+      await page.waitForFunction(() => {
+        const view = document.querySelector("#notes-home-view");
+        return Boolean(view && !view.hidden && view.querySelectorAll(".notes-card").length === 1);
+      }, undefined, { timeout: 10000 });
+      assert((await page.locator("#libSegNotes").getAttribute("aria-selected")) === "true",
+        "reload should remember the notes segment");
+      assert((await page.locator(".notes-card-title").innerText()).trim() === "星点设定·改",
+        "note card title should persist after reload");
+      await clickNoteByTitle(page, "星点设定·改");
+      assert((await page.locator(".notes-title").inputValue()) === "星点设定·改",
+        "title-only edit should survive reload");
+      await page.waitForFunction(() => (document.querySelector(".note-editor-root")?.innerText || "").includes("尾巴!X"),
+        undefined, { timeout: 8000 });
+      assert((await page.locator(".note-editor-root").innerText()).includes("尾巴!X"),
+        "body edit and caret-typed X should survive reload");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2
+        && [...document.querySelectorAll(".notes-ref-card")].every((el) => el.dataset.status === "ok"));
+
+      // Duplicate from open note; all ids + snapshot caches must be fresh.
+      await page.locator(".notes-more").click();
+      await page.locator('.notes-more-item[data-action="duplicate"]').click();
+      await waitToast(page, "已复制笔记");
+      const dupDb = await waitDb(page, (data) => data.notes.length === 2 && data.snaps.length === 4, "duplicated note + copied cache");
+      const original = dupDb.notes.find((item) => item.id === seeded.noteId);
+      const copy = dupDb.notes.find((item) => item.id !== seeded.noteId);
+      const origDoc = docOf(original);
+      const copyDoc = docOf(copy);
+      assert(copy.title === "星点设定·改 副本", `copy title mismatch: ${copy.title}`);
+      assert(UUID_RE.test(copy.id) && copy.id !== original.id, "copy must get a new UUID note id");
+      assert(copyDoc.blocks.length === origDoc.blocks.length, "copy should keep block count");
+      assert(copyDoc.blocks.every((block) => UUID_RE.test(block.id)
+        && !origDoc.blocks.some((orig) => orig.id === block.id)), "copy must regenerate every block id");
+      assert(copyDoc.refs.length === 2 && copyDoc.refs.every((ref) => UUID_RE.test(ref.id)
+        && !origDoc.refs.some((orig) => orig.id === ref.id)), "copy must regenerate every ref id");
+      const refMap = new Map(origDoc.refs.map((ref, index) => [ref.id, copyDoc.refs[index].id]));
+      const copyBlocks = copyDoc.blocks.filter((block) => block.type === "snapshot");
+      assert(copyBlocks.every((block) => [...refMap.values()].includes(block.ref)),
+        "copy snapshot blocks should point at copied ref ids");
+      seeded.copyId = copy.id;
+      seeded.copyTitle = copy.title;
+      for (const newRef of copyDoc.refs) {
+        const newSnap = dupDb.snaps.find((snap) => snap.refId === newRef.id);
+        const oldRefId = [...refMap.entries()].find(([, value]) => value === newRef.id)[0];
+        const oldSnap = dupDb.snaps.find((snap) => snap.refId === oldRefId);
+        assert(Boolean(newSnap && oldSnap), "copy cache should exist for every copied ref");
+        assert(newSnap.noteId === copy.id && newSnap.dataUrl === oldSnap.dataUrl,
+          "copied cache should bind the copy note and reuse the stored thumbnail");
+      }
+      assert(await projectBytesHash(page, seeded.projectId) === seeded.hashBefore,
+        "duplicating a note must not touch project bytes");
+
+      // Single note export (canonical NoteDoc only).
+      await page.locator(".notes-more").click();
+      const [singleDownload] = await Promise.all([
+        page.waitForEvent("download", { timeout: 10000 }),
+        page.locator('.notes-more-item[data-action="export"]').click(),
+      ]);
+      assert(singleDownload.suggestedFilename() === "星点设定·改.json",
+        `single export filename mismatch: ${singleDownload.suggestedFilename()}`);
+      const single = await parseDownload(singleDownload);
+      assert(single.format === "pixweft-note" && single.schemaVersion === 1 && single.id === seeded.noteId
+        && single.title === "星点设定·改" && Array.isArray(single.blocks) && single.refs.length === 2,
+        "single export should be canonical NoteDoc JSON");
+      assert(!("excerpt" in single) && !("fallbackTitle" in single), "single export must not leak record metadata");
+      await closeNote(page);
+      await showNotesHome(page);
+
+      // Search narrows notes.
+      await page.locator("#home-search").fill("副本");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-card").length === 1);
+      assert((await page.locator(".notes-card-title").innerText()).trim() === "星点设定·改 副本",
+        "search should match the copied note");
+      await page.locator("#home-search-clear").click();
+      await page.waitForFunction(() => document.querySelectorAll(".notes-card").length === 2);
+      await page.locator("#libSort").click();
+      await page.waitForSelector("#notes-menu:not([hidden])");
+      await page.locator('#notes-menu [data-sortkey="title"][data-sortdir="asc"]').click();
+      await page.waitForFunction(() => (localStorage.getItem("pixweft:notes:sort") || "").includes("title"));
+
+      // Export all from home.
+      await page.locator("#libMore").click();
+      const [allDownload] = await Promise.all([
+        page.waitForEvent("download", { timeout: 10000 }),
+        page.locator('#notes-menu [data-notesact="export-all"]').click(),
+      ]);
+      assert(/^pixweft-notes-\d{4}-\d{2}-\d{2}\.json$/.test(allDownload.suggestedFilename()),
+        `export-all filename mismatch: ${allDownload.suggestedFilename()}`);
+      const all = await parseDownload(allDownload);
+      assert(all.format === "pixweft-notes-export" && all.version === 1 && Array.isArray(all.notes) && all.notes.length === 2,
+        "export-all payload shape mismatch");
+      const ids = new Set(all.notes.map((note) => note.id));
+      assert(ids.has(seeded.noteId) && ids.has(seeded.copyId), "export-all should include both notes");
+      assert(all.notes.every((note) => note.format === "pixweft-note" && Array.isArray(note.blocks)),
+        "export-all entries should be canonical NoteDocs");
+      assert(!Number.isNaN(Date.parse(all.exportedAt)), "export-all should carry exportedAt timestamp");
+    });
+
+    await runStep("notes: renamed/stale/missing/project-missing states, refresh, cache GC, project bytes untouched", async () => {
+      // Rename project; note card shows old-name label and edited state.
+      await showProjectsHome(page);
+      const projectCard = page.locator(`.project-item[data-id="${seeded.projectId}"] .project-card`);
+      await projectCard.locator(".project-menu-btn").click();
+      await projectCard.locator(".project-action", { hasText: "改名" }).click();
+      await page.waitForSelector("#project-action-dialog:not([hidden])");
+      await page.locator("#project-action-name").fill("星点工程·新");
+      await page.locator("#project-action-ok").click();
+      await page.waitForFunction(() => document.querySelector("#project-action-dialog").hidden);
+      await wait(120);
+
+      await showNotesHome(page);
+      await clickNoteByTitle(page, "星点设定·改");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2
+        && [...document.querySelectorAll(".notes-ref-card")].every((el) => el.dataset.status === "ok"));
+      const renamedCard = page.locator(`.notes-ref-card[data-ref-id="${seeded.frameRefId}"]`);
+      assert((await renamedCard.innerText()).includes("已改名"), "snapshot card should flag renamed project");
+      assert((await renamedCard.getAttribute("aria-label")).includes("星点工程·新（原名：星点工程）"),
+        `renamed aria mismatch: ${await renamedCard.getAttribute("aria-label")}`);
+      assert(await renamedCard.locator("img").evaluate((img) => !img.hidden && (img.getAttribute("src") || "").startsWith("data:image/png")),
+        "renamed snapshot should keep its cached thumbnail");
+      await closeNote(page);
+
+      // Resize project canvas from 32x32 to 40x32 -> both snapshots become stale and re-cache with new dims.
+      await showProjectsHome(page);
+      await page.locator(`.project-item[data-id="${seeded.projectId}"] .project-card`).click();
+      await page.waitForFunction((id) => window.__pt.session().project_id() === id, seeded.projectId);
+      await openMore(page);
+      await page.locator("#btn-canvas").click();
+      await page.locator("#canvas-width").fill("40");
+      await page.locator("#canvas-resize").click();
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => window.__pt.session().canvas_width() === 40);
+      await saveNow(page);
+
+      await showNotesHome(page);
+      await clickNoteByTitle(page, "星点设定·改");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2
+        && [...document.querySelectorAll(".notes-ref-card")].every((el) => el.dataset.status === "stale"),
+      undefined, { timeout: 10000 });
+      const staleCard = page.locator(`.notes-ref-card[data-ref-id="${seeded.frameRefId}"]`);
+      const staleAria = await staleCard.getAttribute("aria-label");
+      assert(staleAria.includes("已过期·尺寸已变"), `stale aria mismatch: ${staleAria}`);
+      assert((await staleCard.locator(".notes-ref-sub").innerText()).includes("（现 40×32）"),
+        "stale card should explain current project dimensions");
+      const resizedProject = (await dbAll(page)).projects.find((item) => item.id === seeded.projectId);
+      await waitDb(page, (data) => data.snaps.some((snap) => snap.refId === seeded.frameRefId
+        && snap.sourceStamp === `${seeded.projectId}|${seeded.frames[1]}||32x32|${resizedProject.updatedAt}`),
+      "stale cache refreshed with current stamp", 8000);
+
+      // Focused card anchors block tools; block menu offers refresh on stale ref.
+      await staleCard.focus();
+      await page.waitForSelector(".notes-blocktools:not([hidden])");
+      await page.locator(".notes-tool-more").click();
+      await page.waitForSelector(".notes-block-menu:not([hidden])");
+      const refreshBtn = page.locator('.notes-block-menu [data-blockact="refresh"]');
+      assert((await refreshBtn.count()) === 1 && (await refreshBtn.innerText()).trim() === "刷新快照",
+        "stale snapshot block menu should expose 刷新快照");
+      await refreshBtn.click();
+      await waitToast(page, "快照已刷新");
+      const refreshed = await waitNote(page, seeded.noteId,
+        (item) => docOf(item).refs.find((ref) => ref.id === seeded.frameRefId)?.canvasW === 40, "refreshed ref saved");
+      assert(docOf(refreshed).refs.find((ref) => ref.id === seeded.frameRefId).labelSnapshot === "星点工程·新",
+        "refresh should snapshot the current project label");
+      await page.waitForFunction((refId) => {
+        const card = document.querySelector(`.notes-ref-card[data-ref-id="${CSS.escape(refId)}"]`);
+        return Boolean(card && card.dataset.status === "ok");
+      }, seeded.frameRefId, { timeout: 8000 });
+      const otherStillStale = await page.locator(`.notes-ref-card[data-ref-id="${seeded.layerRefId}"]`).getAttribute("data-status");
+      assert(otherStillStale === "stale", "refreshing one snapshot should not silently rewrite the other");
+      await closeNote(page);
+
+      // Delete target frame -> both snapshots report missing.
+      await showProjectsHome(page);
+      await page.locator(`.project-item[data-id="${seeded.projectId}"] .project-card`).click();
+      await page.waitForFunction((id) => window.__pt.session().project_id() === id, seeded.projectId);
+      await page.locator('.frame-block[data-index="1"]').click();
+      await page.locator("#frame-del").click();
+      await page.waitForFunction(() => JSON.parse(window.__pt.session().frames_json()).length === 1);
+      assert((await frameIds(page)).length === 1, "fixture frame should be deleted");
+      await saveNow(page);
+
+      await showNotesHome(page);
+      await clickNoteByTitle(page, "星点设定·改");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2
+        && [...document.querySelectorAll(".notes-ref-card")].every((el) => el.dataset.status === "missing"),
+      undefined, { timeout: 10000 });
+      const missingFrame = page.locator(`.notes-ref-card[data-ref-id="${seeded.frameRefId}"]`);
+      const missingAria = await missingFrame.getAttribute("aria-label");
+      assert(missingAria.includes("帧不存在") && missingAria.includes("目标缺失"),
+        `missing frame aria mismatch: ${missingAria}`);
+      const missingLayer = page.locator(`.notes-ref-card[data-ref-id="${seeded.layerRefId}"]`);
+      assert((await missingLayer.getAttribute("aria-label")).includes("层不存在"),
+        `missing layer aria mismatch: ${await missingLayer.getAttribute("aria-label")}`);
+      await missingFrame.click();
+      await waitToast(page, "目标帧或图层不存在，无法跳转");
+      assert(await page.locator("#notesLayer").evaluate((el) => !el.hidden), "failed jump should keep note open");
+      assert(await page.locator("#noteReturnChip").evaluate((el) => el.hidden), "failed jump must not show return chip");
+      await closeNote(page);
+
+      // Delete project -> note remains, refs become project-missing, noteSnapshots cache cleaned.
+      await showProjectsHome(page);
+      const delCard = page.locator(`.project-item[data-id="${seeded.projectId}"] .project-card`);
+      await delCard.locator(".project-menu-btn").click();
+      await delCard.locator(".project-action", { hasText: "删除工程" }).click();
+      await page.waitForSelector("#project-action-dialog:not([hidden])");
+      await page.locator("#project-action-ok").click();
+      await page.waitForFunction(() => document.querySelector("#project-action-dialog").hidden);
+      await page.waitForFunction((id) => !document.querySelector(`.project-item[data-id="${id}"]`), seeded.projectId);
+      await waitDb(page, (data) => !data.projects.some((item) => item.id === seeded.projectId), "project removed");
+      const afterProjectDelete = await waitDb(page,
+        (data) => data.snaps.filter((snap) => snap.projectId === seeded.projectId).length === 0,
+        "project snapshot caches GC");
+      assert(afterProjectDelete.notes.length === 2, "removing a project must keep both notes");
+
+      await showNotesHome(page);
+      await clickNoteByTitle(page, "星点设定·改");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2
+        && [...document.querySelectorAll(".notes-ref-card")].every((el) => el.dataset.status === "project-missing"),
+      undefined, { timeout: 10000 });
+      const orphan = page.locator(`.notes-ref-card[data-ref-id="${seeded.frameRefId}"]`);
+      assert((await orphan.getAttribute("aria-label")).includes("工程不在本机"),
+        `project-missing aria mismatch: ${await orphan.getAttribute("aria-label")}`);
+      await orphan.click();
+      await waitToast(page, "工程不在本机，无法跳转");
+      assert(await page.locator("#notesLayer").evaluate((el) => !el.hidden), "project-missing click stays in note");
+      const finalSnaps = (await dbAll(page)).snaps.length;
+      assert(finalSnaps === 0, "opening project-missing note must not recreate cache rows");
+    });
+
+    await runStep("notes: multi-tab conflict refuses stale write, discard confirm, delete notes writes tombstones", async () => {
+      // Conflict: both tabs hold the same base revision; page 1 saves first, page 2 must be refused.
+      const page2 = await coreContext.newPage();
+      await attachPage(page2, ctx, "tab2");
+      await page2.goto(`${ctx.base}/?debug=1`);
+      await waitSession(page2);
+      await showNotesHome(page2);
+      await clickNoteByTitle(page2, "星点设定·改");
+      await page2.waitForFunction(() => (document.querySelector(".note-editor-root")?.innerText || "").includes("尾巴!X"),
+        undefined, { timeout: 8000 });
+
+      await page.locator(".note-editor-root p").first().click();
+      await page.keyboard.press("End");
+      await page.keyboard.type("A");
+      let orig = await waitNote(page, seeded.noteId, (item) => noteText(item).includes("尾巴!XA"), "page1 edit saved");
+      await page2.locator(".note-editor-root p").first().click();
+      await page2.keyboard.press("End");
+      await page2.keyboard.type("2");
+      await page2.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "conflict",
+        undefined, { timeout: 10000 });
+      await waitToast(page2, "笔记已在其他标签页修改");
+      const conflictDb = await waitDb(page2, (data) => {
+        const rec = data.notes.find((item) => item.id === seeded.noteId);
+        return noteText(rec).includes("尾巴!XA");
+      }, "conflict leaves stored note at page1 version");
+      orig = conflictDb.notes.find((item) => item.id === seeded.noteId);
+      assert(noteText(orig).includes("尾巴!XA") && !noteText(orig).includes("2"),
+        "stale tab write must not overwrite newer record");
+
+      await page2.locator(".notes-back").click();
+      await page2.waitForSelector("#project-action-dialog:not([hidden])");
+      const confirmText = (await page2.locator("#project-action-dialog").innerText()).replace(/\s+/g, " ");
+      assert(confirmText.includes("改动尚未保存"), `unsaved confirm text mismatch: ${confirmText}`);
+      await page2.locator("#project-action-cancel").click();
+      await wait(160);
+      assert(await page2.locator("#notesLayer").evaluate((el) => !el.hidden), "cancel should keep note open");
+      await page2.locator(".notes-back").click();
+      await page2.waitForSelector("#project-action-dialog:not([hidden])");
+      await page2.locator("#project-action-ok").click();
+      await page2.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      const afterDiscard = (await dbAll(page2)).notes.find((item) => item.id === seeded.noteId);
+      assert(noteText(afterDiscard).includes("尾巴!XA") && !noteText(afterDiscard).includes("2"),
+        "discard must not save the conflicting draft");
+      await page2.close();
+
+      // Delete original from editor -> tombstone + snapshot cache cleanup.
+      await page.locator(".notes-back").click();
+      await page.waitForSelector(".notes-card");
+      await clickNoteByTitle(page, "星点设定·改");
+      await page.locator(".notes-more").click();
+      await page.locator('.notes-more-item[data-action="delete"]').click();
+      await page.waitForSelector("#project-action-dialog:not([hidden])");
+      const delDialog = (await page.locator("#project-action-dialog").innerText()).replace(/\s+/g, " ");
+      assert(delDialog.includes("删除笔记") && delDialog.includes("星点设定·改"), "delete confirm should name the note");
+      await page.locator("#project-action-ok").click();
+      await waitToast(page, "已删除笔记");
+      await page.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      let db = await waitDb(page, (data) => !data.notes.some((item) => item.id === seeded.noteId)
+        && data.tombstones.some((item) => item.noteId === seeded.noteId), "deleted note tombstone");
+      const tomb = db.tombstones.find((item) => item.noteId === seeded.noteId);
+      assert(typeof tomb.deletedAt === "number" && tomb.deletedAt > 0, "tombstone should carry deletedAt");
+      assert(db.notes.length === 1 && db.notes[0].id === seeded.copyId, "only the copied note remains");
+      assert(db.snaps.filter((snap) => snap.noteId === seeded.noteId).length === 0, "deleting note clears its snapshot cache");
+
+      // Delete copied note; empty state, tombstones for both, export-all reports empty.
+      await clickNoteByTitle(page, seeded.copyTitle);
+      await page.locator(".notes-more").click();
+      await page.locator('.notes-more-item[data-action="delete"]').click();
+      await page.waitForSelector("#project-action-dialog:not([hidden])");
+      await page.locator("#project-action-ok").click();
+      await waitToast(page, "已删除笔记");
+      await page.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      db = await waitDb(page, (data) => data.notes.length === 0 && data.tombstones.length === 2, "both tombstones");
+      const tombIds = new Set(db.tombstones.map((item) => item.noteId));
+      assert(tombIds.has(seeded.noteId) && tombIds.has(seeded.copyId), "tombstones should cover both note ids");
+      assert(db.snaps.length === 0, "noteSnapshots should be empty after all notes are deleted");
+      await showNotesHome(page);
+      assert((await page.locator(".notes-empty").innerText()).includes("还没有笔记"), "deleting all notes returns empty state");
+      await page.locator("#libMore").click();
+      await page.locator('#notes-menu [data-notesact="export-all"]').click();
+      await waitToast(page, "还没有笔记可导出");
+    });
+  } finally {
+    await coreContext.close();
+  }
+
+  // --- Seeded context: capacity, future schema, unknown blocks, missing refs ---
+  const seedContext = await makeContext(ctx);
+  const seedPage = await seedContext.newPage();
+  await attachPage(seedPage, ctx, "seeded");
+  try {
+    await runStep("notes: 500-block limit keeps dirty/not truncated, 256KiB limit, future readonly, unknown blocks, missing refs", async () => {
+      await seedPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(seedPage);
+      await goHome(seedPage);
+      await showNotesHome(seedPage);
+      const now = Date.now();
+      const ids = await seedPage.evaluate(async (now) => {
+        const blocks500 = Array.from({ length: 500 }, (_, index) => ({
+          id: crypto.randomUUID(), type: "text", text: `第${index + 1}块 ` + "内容".repeat(20),
+        }));
+        const bigId = crypto.randomUUID();
+        const bigDoc = {
+          format: "pixweft-note", schemaVersion: 1, id: bigId, title: "容量边界", revision: 1,
+          createdAt: now, updatedAt: now, blocks: blocks500, refs: [],
+        };
+        const byteId = crypto.randomUUID();
+        const byteText = "a".repeat(245000);
+        const byteDoc = {
+          format: "pixweft-note", schemaVersion: 1, id: byteId, title: "字节边界", revision: 1,
+          createdAt: now, updatedAt: now + 30, blocks: [{ id: crypto.randomUUID(), type: "text", text: byteText }], refs: [],
+        };
+        const futureId = crypto.randomUUID();
+        const futureDoc = {
+          format: "pixweft-note", schemaVersion: 2, id: futureId, title: "未来版本", revision: 1,
+          createdAt: now, updatedAt: now + 10, futureField: { a: 1 },
+          blocks: [{ id: crypto.randomUUID(), type: "text", text: "来自未来" }], refs: [],
+        };
+        const unknownId = crypto.randomUUID();
+        const unknownDoc = {
+          format: "pixweft-note", schemaVersion: 1, id: unknownId, title: "未知块", revision: 1,
+          createdAt: now, updatedAt: now + 20,
+          blocks: [
+            { id: crypto.randomUUID(), type: "text", text: "开头" },
+            { id: crypto.randomUUID(), type: "future-widget", foo: 7 },
+            { id: crypto.randomUUID(), type: "text", text: "结尾" },
+          ],
+          refs: [],
+        };
+        const missingId = crypto.randomUUID();
+        const missingRefId = crypto.randomUUID();
+        const missingDoc = {
+          format: "pixweft-note", schemaVersion: 1, id: missingId, title: "缺失引用", revision: 1,
+          createdAt: now, updatedAt: now + 40,
+          blocks: [
+            { id: crypto.randomUUID(), type: "text", text: "前文" },
+            { id: crypto.randomUUID(), type: "snapshot", ref: missingRefId },
+          ],
+          refs: [],
+        };
+        const rows = [
+          { id: bigId, title: "容量边界", excerpt: "", fallbackTitle: "第1块", createdAt: now, updatedAt: now, refs: [], doc: JSON.stringify(bigDoc) },
+          { id: byteId, title: "字节边界", excerpt: "a".repeat(200), fallbackTitle: "a".repeat(200), createdAt: now, updatedAt: now + 30, refs: [], doc: JSON.stringify(byteDoc) },
+          { id: futureId, title: "未来版本", excerpt: "来自未来", fallbackTitle: "来自未来", createdAt: now, updatedAt: now + 10, refs: [], doc: JSON.stringify(futureDoc) },
+          { id: unknownId, title: "未知块", excerpt: "开头", fallbackTitle: "开头", createdAt: now, updatedAt: now + 20, refs: [], doc: JSON.stringify(unknownDoc) },
+          { id: missingId, title: "缺失引用", excerpt: "前文", fallbackTitle: "前文", createdAt: now, updatedAt: now + 40, refs: missingDoc.refs, doc: JSON.stringify(missingDoc) },
+        ];
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open("pixeltool");
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("notes", "readwrite");
+          for (const row of rows) tx.objectStore("notes").put(row);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.abort || tx.error);
+        });
+        db.close();
+        return { bigId, byteId, futureId, unknownId, missingId, missingRefId };
+      }, now);
+      await seedPage.locator("#libSegProjects").click();
+      await wait(100);
+      await showNotesHome(seedPage);
+      await seedPage.waitForFunction(() => document.querySelectorAll(".notes-card").length === 5);
+
+      // Future schemaVersion -> readonly fallback.
+      await clickNoteByTitle(seedPage, "未来版本");
+      await seedPage.waitForSelector(".notes-readonly-view:not([hidden])");
+      assert(await seedPage.locator(".notes-title").isDisabled(), "future schema note title must be disabled");
+      assert((await seedPage.locator(".notes-readonly-tip").innerText()).includes("只读：此笔记由更新版本创建"),
+        "future schema note should explain why it is readonly");
+      assert((await seedPage.locator(".notes-save-status").innerText()).includes("只读"),
+        "future schema note status should say readonly");
+      assert((await seedPage.locator(".notes-readonly-view").innerText()).includes("来自未来"),
+        "future schema note body should render read-only text");
+      await closeNote(seedPage);
+
+      // Unknown block preserved through edit/save; missing ref normalizes to placeholder text.
+      await clickNoteByTitle(seedPage, "未知块");
+      await seedPage.waitForSelector(".note-editor-root p");
+      await seedPage.waitForSelector(".notes-unsupported-block-inner");
+      assert((await seedPage.locator(".notes-unsupported-block-inner").innerText()).includes("不支持的块（future-widget）"),
+        "unknown block should render unsupported placeholder");
+      await seedPage.locator(".note-editor-root p").first().click();
+      await seedPage.keyboard.press("End");
+      await seedPage.keyboard.type("！");
+      await seedPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "saved");
+      await wait(220);
+      let db = await dbAll(seedPage);
+      let unknownRow = db.notes.find((item) => item.id === ids.unknownId);
+      let unknownDoc = docOf(unknownRow);
+      assert(unknownDoc.blocks.some((block) => block.type === "future-widget" && block.foo === 7),
+        "saving note must preserve unknown block payload verbatim");
+      assert(unknownDoc.blocks.some((block) => block.type === "text" && block.text === "开头！"),
+        "known text block should still save alongside unknown block");
+      await closeNote(seedPage);
+
+      await clickNoteByTitle(seedPage, "缺失引用");
+      await seedPage.waitForSelector(".note-editor-root p");
+      await wait(200);
+      assert((await seedPage.locator(".note-editor-root").innerText()).includes("[快照引用缺失]"),
+        "snapshot block targeting a missing ref should degrade to placeholder text");
+      await closeNote(seedPage);
+
+      // 500 blocks allowed; adding the 501st rejects save without truncating DOM, Backspace recovers.
+      await clickNoteByTitle(seedPage, "容量边界");
+      await seedPage.waitForSelector(".note-editor-root p");
+      assert((await seedPage.locator(".note-editor-root p").count()) === 500, "seeded note should open with 500 blocks");
+      const bigBefore = (await dbAll(seedPage)).notes.find((item) => item.id === ids.bigId);
+      await seedPage.locator(".note-editor-root p").last().click();
+      await seedPage.keyboard.press("End");
+      await seedPage.keyboard.press("Enter");
+      await seedPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "validation_failed",
+        undefined, { timeout: 10000 });
+      assert((await seedPage.locator(".notes-save-status").innerText()).includes("笔记过大"),
+        "over-limit status should be explicit");
+      assert((await seedPage.locator("#toast").innerText()).includes("笔记过大，请拆分或删除部分内容"),
+        "over-limit toast text mismatch");
+      assert((await seedPage.locator(".note-editor-root p").count()) === 501,
+        "over-limit draft should stay in memory (501 blocks) instead of truncating");
+      await wait(350);
+      const bigFailed = (await dbAll(seedPage)).notes.find((item) => item.id === ids.bigId);
+      assert(bigFailed.updatedAt === bigBefore.updatedAt && docOf(bigFailed).blocks.length === 500,
+        "over-limit write must not reach IndexedDB");
+      await seedPage.keyboard.press("Backspace");
+      await seedPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "saved",
+        undefined, { timeout: 10000 });
+      await wait(180);
+      const bigFixed = (await dbAll(seedPage)).notes.find((item) => item.id === ids.bigId);
+      assert(bigFixed.updatedAt > bigBefore.updatedAt && docOf(bigFixed).blocks.length === 500,
+        "removing the extra block should let the 500-block note save again");
+      assert(docOf(bigFixed).revision > docOf(bigBefore).revision, "recovered save should advance revision");
+      await closeNote(seedPage);
+
+      // 256 KiB byte limit via long single block (245 KB seed + 25 KB insert).
+      await clickNoteByTitle(seedPage, "字节边界");
+      await seedPage.waitForSelector(".note-editor-root p");
+      const byteBefore = (await dbAll(seedPage)).notes.find((item) => item.id === ids.byteId);
+      assert(docOf(byteBefore).blocks[0].text.length === 245000, "byte fixture should load intact");
+      await seedPage.locator(".note-editor-root p").first().click();
+      await seedPage.keyboard.press("End");
+      await seedPage.keyboard.insertText("b".repeat(25000));
+      await seedPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "validation_failed",
+        undefined, { timeout: 15000 });
+      assert((await seedPage.locator("#toast").innerText()).includes("笔记过大"),
+        "byte overflow should surface the same size message");
+      const domLen = await seedPage.locator(".note-editor-root").evaluate((root) => {
+        const p = root.querySelector("p");
+        return p ? p.textContent.length : 0;
+      });
+      assert(domLen === 270000, `byte overflow draft should remain in DOM (got ${domLen})`);
+      await wait(300);
+      const byteFailed = (await dbAll(seedPage)).notes.find((item) => item.id === ids.byteId);
+      assert(byteFailed.updatedAt === byteBefore.updatedAt && docOf(byteFailed).blocks[0].text.length === 245000,
+        "byte-overflow write must not reach IndexedDB");
+      await seedPage.locator(".notes-back").click();
+      await seedPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await seedPage.locator("#project-action-ok").click();
+      await seedPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      const byteAfter = (await dbAll(seedPage)).notes.find((item) => item.id === ids.byteId);
+      assert(byteAfter.updatedAt === byteBefore.updatedAt, "abandoning over-limit draft leaves stored note unchanged");
+      await showNotesHome(seedPage);
+    });
+  } finally {
+    await seedContext.close();
+  }
+
+  // --- Service worker offline + lazy vendor runtime cache ---
+  const swContext = await makeContext(ctx, { serviceWorkers: "allow", noRoute: true });
+  const swPage = await swContext.newPage();
+  await attachPage(swPage, ctx, "sw");
+  try {
+    await runStep("notes: SW precache excludes vendor, runtime caches vendor, offline reopen works, missing vendor degrades", async () => {
+      await swPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(swPage);
+      await swPage.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+      await swPage.reload();
+      await waitSession(swPage);
+      await swPage.waitForFunction(() => Boolean(navigator.serviceWorker.controller), undefined, { timeout: 15000 });
+      const cacheList = () => swPage.evaluate(async () => {
+        const names = await caches.keys();
+        const out = [];
+        for (const name of names) {
+          const cache = await caches.open(name);
+          for (const req of await cache.keys()) out.push({ cache: name, path: new URL(req.url).pathname });
+        }
+        return out;
+      });
+      let cached = await cacheList();
+      const precacheName = cached.find((entry) => entry.path === "/notes/index.js")?.cache;
+      assert(Boolean(precacheName && /^pixweft-v\d+$/.test(precacheName)),
+        `notes shell should be in a versioned precache: ${JSON.stringify(cached.slice(0, 4))}`);
+      const paths = cached.filter((entry) => entry.cache === precacheName).map((entry) => entry.path);
+      assert(paths.includes("/notes/index.js") && paths.includes("/notes/note-editor.js") && paths.includes("/notes/notes.css"),
+        "SW precache should include notes shell assets");
+      assert(!paths.includes("/vendor/lexical.mjs"), "vendor/lexical.mjs must not be precached at install");
+
+      await showNotesHome(swPage);
+      await swPage.locator("#projects-new").click();
+      await swPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      await swPage.locator(".notes-title").fill("离线笔记");
+      await swPage.locator(".note-editor-root").click();
+      await swPage.keyboard.type("离线正文");
+      let db = await waitDb(swPage, (data) => data.notes.length === 1 && noteText(data.notes[0]) === "离线正文", "online note saved");
+      const offlineNoteId = db.notes[0].id;
+      await swPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "saved");
+      cached = await cacheList();
+      assert(cached.some((entry) => entry.path === "/vendor/lexical.mjs" && entry.cache === precacheName),
+        "opening the editor online should write vendor/lexical.mjs into runtime cache");
+      await closeNote(swPage);
+      await swPage.waitForSelector(".notes-card");
+
+      await swContext.setOffline(true);
+      await swPage.reload();
+      await waitSession(swPage);
+      await goHome(swPage);
+      await swPage.waitForSelector(".notes-card");
+      assert((await swPage.locator(".notes-card-title").innerText()).trim() === "离线笔记",
+        "offline reload should show the saved note card");
+      await clickNoteByTitle(swPage, "离线笔记");
+      await swPage.waitForSelector(".note-editor-root p");
+      assert((await swPage.locator(".notes-title").inputValue()) === "离线笔记", "offline editor should load cached note");
+      await swPage.locator(".note-editor-root p").first().click();
+      await swPage.keyboard.press("End");
+      await swPage.keyboard.type("·离线续写");
+      db = await waitDb(swPage, (data) => noteText(data.notes.find((item) => item.id === offlineNoteId) || { doc: "{}" }) === "离线正文·离线续写",
+        "offline note save", 10000);
+      assert(noteText(db.notes[0]) === "离线正文·离线续写", "offline edit should persist locally");
+      await closeNote(swPage);
+      await swPage.waitForSelector(".notes-card");
+
+      await swPage.evaluate(async () => {
+        const names = await caches.keys();
+        for (const name of names) {
+          const cache = await caches.open(name);
+          for (const req of await cache.keys()) {
+            if (req.url.includes("/vendor/lexical.mjs")) await cache.delete(req);
+          }
+        }
+      });
+      await swPage.reload();
+      await waitSession(swPage);
+      await goHome(swPage);
+      await swPage.waitForSelector(".notes-card");
+      await swPage.locator(".notes-card").first().click();
+      await waitToast(swPage, "编辑器加载失败", 12000);
+      assert(await swPage.locator("#notesLayer").evaluate((el) => el.hidden),
+        "missing vendor offline should fail closed and keep notes home visible");
+      await swContext.setOffline(false).catch(() => {});
+    });
+  } finally {
+    await swContext.close();
+  }
+
+  // --- IndexedDB v6 -> v7 blocked upgrade and auto close on versionchange ---
+  const dbContext = await makeContext(ctx);
+  const oldPage = await dbContext.newPage();
+  const newPage = await dbContext.newPage();
+  await attachPage(oldPage, ctx, "db-old");
+  await attachPage(newPage, ctx, "db-new");
+  try {
+    await runStep("notes: IndexedDB v6 blocks v7 with clear error, closes on versionchange for v8", async () => {
+      await oldPage.goto(`${ctx.base}/manifest.webmanifest`);
+      const opened = await oldPage.evaluate(() => new Promise((resolve) => {
+        const req = indexedDB.open("pixeltool", 6);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          for (const name of ["projects", "projectMeta", "snapshots", "themes", "themeAssets"]) {
+            if (!db.objectStoreNames.contains(name)) {
+              db.createObjectStore(name, { keyPath: name === "snapshots" ? "slot" : "id" });
+            }
+          }
+        };
+        req.onsuccess = () => { window.__oldDb = req.result; resolve("opened"); };
+        req.onerror = () => resolve(`error ${req.error}`);
+        req.onblocked = () => resolve("blocked");
+      }));
+      assert(opened === "opened", `v6 fixture failed to open: ${opened}`);
+      await newPage.goto(`${ctx.base}/manifest.webmanifest`);
+      const blocked = await newPage.evaluate(async () => {
+        const mod = await import("/storage.js");
+        try { await mod.listNotes(); return "unexpected ok"; } catch (error) { return `error:${error.message}`; }
+      });
+      assert(blocked.startsWith("error:"), `v7 upgrade should be blocked while v6 is open: ${blocked}`);
+      assert(blocked.includes("阻塞") || blocked.includes("标签页"),
+        `blocked message should explain another tab is open: ${blocked}`);
+      await oldPage.evaluate(() => { window.__oldDb.close(); });
+      await wait(120);
+      const retry = await newPage.evaluate(async () => {
+        const mod = await import("/storage.js");
+        const list = await mod.listNotes();
+        const stores = await new Promise((resolve, reject) => {
+          const req = indexedDB.open("pixeltool");
+          req.onsuccess = () => { const names = [...req.result.objectStoreNames]; req.result.close(); resolve(names); };
+          req.onerror = () => reject(req.error);
+        });
+        return { list: list.length, stores };
+      });
+      assert(retry.list === 0, "retry listNotes should start empty");
+      for (const name of ["notes", "noteSnapshots", "noteTombstones"]) {
+        assert(retry.stores.includes(name), `v7 upgrade missing store ${name}`);
+      }
+      assert(retry.stores.length === 8, `v7 should have 8 stores: ${retry.stores.join(",")}`);
+
+      const takeover = await oldPage.evaluate(() => new Promise((resolve) => {
+        const req = indexedDB.open("pixeltool", 8);
+        let settled = false;
+        const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+        req.onsuccess = () => { req.result.close(); finish("opened"); };
+        req.onblocked = () => finish("blocked");
+        setTimeout(() => finish("timeout"), 2500);
+      }));
+      assert(takeover === "opened", `v7 connection should auto-close on versionchange: ${takeover}`);
+    });
+  } finally {
+    await dbContext.close();
+  }
+
+  // --- Performance budgets ---
+  const perfContext = await makeContext(ctx);
+  const perfPage = await perfContext.newPage();
+  await attachPage(perfPage, ctx, "perf");
+  try {
+    await runStep("notes: performance budgets for 500 notes and 500-block normalize", async () => {
+      await perfPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(perfPage);
+      await goHome(perfPage);
+      const now = Date.now();
+      await perfPage.evaluate(async (now) => {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open("pixeltool");
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("notes", "readwrite");
+          const store = tx.objectStore("notes");
+          for (let i = 0; i < 500; i += 1) {
+            const id = crypto.randomUUID();
+            const title = `批量笔记 ${String(i).padStart(3, "0")}`;
+            const doc = {
+              format: "pixweft-note", schemaVersion: 1, id, title, revision: 1,
+              createdAt: now, updatedAt: now + i,
+              blocks: [{ id: crypto.randomUUID(), type: "text", text: `正文内容 ${i}` }], refs: [],
+            };
+            store.put({ id, title, excerpt: `正文内容 ${i}`, fallbackTitle: `正文内容 ${i}`,
+              createdAt: now, updatedAt: now + i, refs: [], doc: JSON.stringify(doc) });
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      }, now);
+
+      const listTimes = await perfPage.evaluate(async () => {
+        const mod = await import("/storage.js");
+        await mod.listNotes();
+        const times = [];
+        for (let i = 0; i < 5; i += 1) {
+          const started = performance.now();
+          const rows = await mod.listNotes();
+          times.push(performance.now() - started);
+          if (rows.length !== 500) throw new Error(`listNotes count ${rows.length}`);
+        }
+        return times;
+      });
+      const sortedList = [...listTimes].sort((a, b) => a - b);
+      const listMedian = sortedList[2];
+      assert(listMedian < 100, `listNotes(500) median ${listMedian.toFixed(1)}ms exceeds 100ms`);
+
+      const uiPaint = await perfPage.evaluate(() => new Promise((resolve) => {
+        const button = document.querySelector("#libSegNotes");
+        const started = performance.now();
+        button.click();
+        const check = () => {
+          if (document.querySelectorAll(".notes-card").length === 500) resolve(performance.now() - started);
+          else if (performance.now() - started > 5000) resolve(-1);
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }));
+      assert(uiPaint > 0 && uiPaint < 150, `500-note first paint ${uiPaint.toFixed(1)}ms exceeds 150ms`);
+
+      const norm = await perfPage.evaluate(async () => {
+        const wasm = await import("/pkg/pixel_wasm.js");
+        await wasm.default();
+        const blocks = Array.from({ length: 500 }, (_, index) => ({
+          id: crypto.randomUUID(), type: "text", text: `块${index}` + "字".repeat(120),
+        }));
+        const doc = {
+          format: "pixweft-note", schemaVersion: 1, id: crypto.randomUUID(), title: "norm", revision: 1,
+          createdAt: 1, updatedAt: 1, blocks, refs: [],
+        };
+        const json = JSON.stringify(doc);
+        const out = wasm.note_normalize_json(json);
+        const times = [];
+        for (let i = 0; i < 20; i += 1) {
+          const started = performance.now();
+          wasm.note_normalize_json(json);
+          times.push(performance.now() - started);
+        }
+        times.sort((a, b) => a - b);
+        return { bytes: new TextEncoder().encode(json).length, median: times[10], outBytes: new TextEncoder().encode(out).length };
+      });
+      assert(norm.bytes <= 256 * 1024 && norm.outBytes <= 256 * 1024,
+        `normalize fixture should stay within 256KiB (${norm.bytes} -> ${norm.outBytes})`);
+      assert(norm.median < 50, `note_normalize_json 500 blocks median ${norm.median.toFixed(1)}ms exceeds 50ms`);
+    });
+  } finally {
+    await perfContext.close();
+  }
+}

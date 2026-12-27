@@ -4,7 +4,7 @@
 // chrome in chrome.js, file flows in persistence.js and input in input.js;
 // this file only connects DOM events and boots the session.
 
-import init from './pkg/pixel_wasm.js';
+import init, { Session, note_normalize_meta_json } from './pkg/pixel_wasm.js';
 import { initModalFocus } from './modal.js';
 import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl, appendDiagnosticLog, clearDiagnosticLogs, diagnosticLogInfo, readDiagnosticLogs } from './desktop.js';
 import {
@@ -193,7 +193,10 @@ import {
   closeOtherTabs,
   holdNextSaveForTest,
   duplicateDocument,
+  openStoredProject,
+  confirmAction,
 } from './persistence.js';
+import { initNotes, notesCommands } from './notes/index.js';
 import { activeDoc, mirrorDoc } from './docs.js';
 import {
   SIGNATURE_MAX_BYTES,
@@ -4719,6 +4722,7 @@ function wire() {
     { id: 'app.help', title: '帮助与反馈', group: '应用', run: () => openSettings('help', { detail: true }) },
     { id: 'app.about', title: '关于 Pixweft', group: '应用', run: () => openSettings('about', { detail: true }) },
   ];
+  commands.push(...notesCommands());
   commands.forEach(register);
 
   initDiagnosticsUi();
@@ -5373,6 +5377,247 @@ if (DEBUG) {
 
 let bootSessionGate = Promise.resolve();
 
+// ── Notes HostPort ────────────────────────────────────────────────────────
+// The notes module only sees this port; every project/IO concern stays here.
+let notesBooted = false;
+let activeNoteOverlay = null;
+
+function notesParseFrames(session) {
+  try {
+    const list = JSON.parse(session?.frames_json?.() || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function notesParseLayers(session) {
+  try {
+    const list = JSON.parse(session?.layers_json?.() || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function notesResolveFrameIndex(frames, ref) {
+  if (ref && typeof ref.frameId === 'string' && ref.frameId) {
+    const hit = frames.findIndex((f) => f && f.id === ref.frameId);
+    if (hit >= 0) return hit;
+  }
+  if (ref && Number.isInteger(ref.frameIndex) && ref.frameIndex >= 0 && ref.frameIndex < frames.length) {
+    return ref.frameIndex;
+  }
+  return -1;
+}
+
+function notesSessionForProject(projectId) {
+  const doc = activeDoc();
+  if (doc && doc.projectId === projectId && state.session) return { session: state.session, temp: null };
+  return null;
+}
+
+function notesNormalizePort(input) {
+  const text = typeof input === 'string' ? input : JSON.stringify(input);
+  try {
+    const meta = JSON.parse(note_normalize_meta_json(text));
+    return { json: meta.json, readOnly: Boolean(meta.readOnly) };
+  } catch (err) {
+    const raw = String(err && err.message ? err.message : err);
+    let payload = null;
+    const first = raw.indexOf('{');
+    const last = raw.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      try { payload = JSON.parse(raw.slice(first, last + 1)); } catch { /* plain error */ }
+    }
+    const e = new Error((payload && payload.message) || raw || '笔记校验失败');
+    e.code = (payload && payload.code) || 'invalid_schema';
+    throw e;
+  }
+}
+
+async function notesResolveRef(ref, { withThumbnail = false } = {}) {
+  const missing = { status: 'missing', currentName: null, canvasW: null, canvasH: null, frameIndex: null, updatedAt: null };
+  if (!ref || ref.kind !== 'snapshot' || !ref.projectId) return missing;
+  let rec = null;
+  try { rec = await store.loadProject(ref.projectId); } catch { rec = null; }
+  if (!rec) {
+    return { status: 'project-missing', currentName: null, canvasW: null, canvasH: null, frameIndex: null, updatedAt: null };
+  }
+  let session = notesSessionForProject(ref.projectId)?.session || null;
+  let temp = null;
+  if (!session) {
+    if (!rec.bytes) return { ...missing, currentName: rec.name || null };
+    try {
+      temp = Session.from_bytes(rec.bytes);
+      session = temp;
+    } catch {
+      return { ...missing, currentName: rec.name || null };
+    }
+  }
+  try {
+    const frames = notesParseFrames(session);
+    const layers = notesParseLayers(session);
+    const frameIndex = notesResolveFrameIndex(frames, ref);
+    let layerMissing = false;
+    let layerIndex = -1;
+    if (typeof ref.layerId === 'string' && ref.layerId) {
+      layerIndex = layers.findIndex((l) => l && l.id === ref.layerId);
+      layerMissing = layerIndex < 0;
+    }
+    const w = Number(session.canvas_width());
+    const h = Number(session.canvas_height());
+    const updatedAt = Number(rec.updatedAt) || null;
+    if (frameIndex < 0 || layerMissing) {
+      return {
+        status: 'missing',
+        currentName: rec.name || null,
+        canvasW: w,
+        canvasH: h,
+        frameIndex: frameIndex >= 0 ? frameIndex : null,
+        updatedAt,
+      };
+    }
+    let dataUrl = null;
+    if (withThumbnail) {
+      try {
+        const size = 96;
+        const rgba = layerIndex >= 0
+          ? session.layer_thumbnail(layerIndex, frameIndex, size)
+          : session.frame_thumbnail(frameIndex, size);
+        if (rgba && rgba.length) {
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const image = ctx.createImageData(size, size);
+          image.data.set(rgba);
+          ctx.putImageData(image, 0, 0);
+          dataUrl = canvas.toDataURL('image/png');
+        }
+      } catch { dataUrl = null; }
+    }
+    const stale = Number(ref.canvasW) !== w || Number(ref.canvasH) !== h;
+    return {
+      status: stale ? 'stale' : 'ok',
+      currentName: rec.name || null,
+      canvasW: w,
+      canvasH: h,
+      frameIndex,
+      updatedAt,
+      dataUrl,
+    };
+  } finally {
+    if (temp) {
+      try { temp.free(); } catch { /* ignore */ }
+    }
+  }
+}
+
+function notesCaptureSnapshot(kind = 'frame') {
+  const session = state.session;
+  const doc = activeDoc();
+  const projectId = doc && doc.projectId;
+  if (!session || !projectId) return null;
+  const frames = notesParseFrames(session);
+  if (!frames.length) return null;
+  const rawIdx = Number.isInteger(ui.frame) ? ui.frame : 0;
+  const frameIndex = Math.max(0, Math.min(frames.length - 1, rawIdx));
+  const frame = frames[frameIndex];
+  if (!frame || !frame.id) return null;
+  let layerId = null;
+  if (kind === 'layer') {
+    layerId = ui.layerId || null;
+    if (!layerId) return null;
+    if (!notesParseLayers(session).some((l) => l && l.id === layerId)) return null;
+  }
+  const canvasW = Number(session.canvas_width());
+  const canvasH = Number(session.canvas_height());
+  if (!(canvasW > 0 && canvasH > 0)) return null;
+  return {
+    projectId,
+    frameId: frame.id,
+    layerId,
+    frameIndex,
+    canvasW,
+    canvasH,
+    labelSnapshot: currentName() || '未命名工程',
+  };
+}
+
+async function notesOpenProject(projectId, target = {}) {
+  if (!projectId) return false;
+  let rec = null;
+  try { rec = await store.loadProject(projectId); } catch { rec = null; }
+  if (!rec) return false;
+  const nowDoc = activeDoc();
+  if (!(nowDoc && nowDoc.projectId === projectId && state.session)) {
+    try { await openStoredProject(projectId); } catch { return false; }
+    const after = activeDoc();
+    if (!(after && after.projectId === projectId && state.session)) return false;
+  }
+  const dialog = $('#projects-dialog');
+  if (dialog) dialog.hidden = true;
+  playPageEnter();
+  const session = state.session;
+  const frames = notesParseFrames(session);
+  const layers = notesParseLayers(session);
+  let frameIndex = Number.isInteger(ui.frame) ? ui.frame : 0;
+  if (target && typeof target.frameId === 'string' && target.frameId) {
+    const hit = frames.findIndex((f) => f && f.id === target.frameId);
+    if (hit >= 0) frameIndex = hit;
+    else if (Number.isInteger(target.frameIndex)) frameIndex = target.frameIndex;
+  } else if (target && Number.isInteger(target.frameIndex)) {
+    frameIndex = target.frameIndex;
+  }
+  if (frames.length) frameIndex = Math.max(0, Math.min(frames.length - 1, frameIndex));
+  else frameIndex = 0;
+  try { selectFrame(frameIndex); } catch { /* best-effort */ }
+  if (target && typeof target.layerId === 'string' && target.layerId) {
+    if (layers.some((l) => l && l.id === target.layerId)) ui.layerId = target.layerId;
+  }
+  try { refreshLayers(); } catch { /* best-effort */ }
+  try { refreshTimeline(); } catch { /* best-effort */ }
+  return true;
+}
+
+function notesHostPort() {
+  return {
+    resolveRef: (ref) => notesResolveRef(ref),
+    captureSnapshot: (kind) => notesCaptureSnapshot(kind),
+    renderThumbnail: async (ref) => {
+      try {
+        const info = await notesResolveRef(ref, { withThumbnail: true });
+        return info && info.status !== 'missing' && info.status !== 'project-missing' ? info.dataUrl || null : null;
+      } catch {
+        return null;
+      }
+    },
+    openProject: (projectId, target) => notesOpenProject(projectId, target || {}),
+    registerOverlay: (handle) => {
+      activeNoteOverlay = handle;
+      return () => {
+        if (activeNoteOverlay === handle) activeNoteOverlay = null;
+      };
+    },
+    toast: (message) => toast(String(message)),
+    confirm: (opts) => confirmAction(opts || {}),
+    saveBytes: (bytes, filename, mime) => saveBytes(bytes, filename, mime),
+  };
+}
+
+async function initNotesHost() {
+  if (notesBooted) return;
+  notesBooted = true;
+  const layer = $('#notesLayer');
+  if (layer) {
+    layer.addEventListener('pixweft-notes-close', () => {
+      void activeNoteOverlay?.close?.();
+    });
+  }
+  await initNotes({ store, normalize: notesNormalizePort, host: notesHostPort() });
+}
+
 async function boot() {
   const bootStarted = performance.now();
   initDiagnostics({
@@ -5435,6 +5680,12 @@ async function boot() {
     } catch (e) {
       diagError('app.session_init_failed', e);
       throw e;
+    }
+    try {
+      await initNotesHost();
+    } catch (e) {
+      diagError('app.notes_init_failed', e);
+      console.error(e);
     }
     let loaded = false;
     try {

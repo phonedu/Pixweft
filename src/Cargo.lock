@@ -2536,6 +2536,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pixel-notes"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pixel-ops"
 version = "0.1.0"
 dependencies = [
@@ -2577,6 +2585,7 @@ version = "0.1.0"
 dependencies = [
  "pixel-core",
  "pixel-io",
+ "pixel-notes",
  "pixel-render",
  "pixel-tools",
  "serde",

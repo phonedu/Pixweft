@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="./base.css">
 <link rel="stylesheet" href="./components.css">
 <link rel="stylesheet" href="./screens.css">
+<link rel="stylesheet" href="./notes/notes.css">
 <!-- Icons: Lucide (https://lucide.dev), ISC License. Paths are inlined. -->
 <title>Pixweft</title>
 </head>
@@ -966,7 +967,11 @@
     <section id="home-lib" class="lib" data-sel="0">
       <div class="lib-head">
         <div class="lib-title-wrap">
-          <h2 id="libTitle">全部工程</h2><span id="projects-count" class="home-count"></span>
+          <div id="libSeg" class="notes-seg" role="tablist" aria-label="切换库">
+            <button id="libSegProjects" class="notes-seg-btn" type="button" role="tab" aria-selected="true">工程</button>
+            <button id="libSegNotes" class="notes-seg-btn" type="button" role="tab" aria-selected="false">笔记</button>
+          </div>
+          <h2 id="libTitle" hidden>全部工程</h2><span id="projects-count" class="home-count"></span>
           <button id="selAll" class="lib-selall" type="button" hidden>全选</button>
         </div>
         <div class="lib-tools">
@@ -979,6 +984,7 @@
         <div id="libChips" class="lib-chips" role="group" aria-label="分类标签"></div>
         <button id="chipAdd" class="lib-chip-add" type="button" aria-label="新建分类标签" title="新建分类标签"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="lib-chip-add-txt">分类标签</span></button>
       </div>
+      <div id="notes-home-view" class="notes-home" hidden></div>
       <ul id="projects-list" class="gallery-grid home-grid"></ul>
       <div class="home-more"><button id="projects-more" type="button" hidden>展开全部工程</button></div>
       <div id="selBar" class="selbar" role="toolbar" aria-label="多选操作">
@@ -997,6 +1003,9 @@
     <div class="dialog-actions home-close-row" hidden><button id="projects-cancel">关闭</button></div>
   </div>
 </div>
+
+<div id="notesLayer" class="notes-layer" hidden></div>
+<button id="noteReturnChip" class="notes-return-chip" type="button" hidden>‹ 返回笔记</button>
 
 <div id="library-menu" class="library-menu" role="menu" hidden></div>
 

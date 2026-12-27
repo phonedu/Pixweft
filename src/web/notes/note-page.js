@@ -1,0 +1,949 @@
+// Interaction layer: note editor page overlay, block tools, ref jumps, copy,
+// export and delete. Never imports Lexical directly — the edit layer arrives
+// via the `loadEditor` callback provided by the public facade.
+
+import {
+  createNoteStore,
+  deriveExcerpt,
+  deriveFallbackTitle,
+} from './note-store.js';
+import {
+  createSnapshotManager,
+  assembleRef,
+  copySnapshotCache,
+} from './snapshot.js';
+
+function el(tag, className = '', text = '') {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function safeFileName(title) {
+  const base = (title || '未命名笔记').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim() || '未命名笔记';
+  return `${base.slice(0, 60)}.json`;
+}
+
+function toastHost(host) {
+  return (message, options) => {
+    if (host && typeof host.toast === 'function') host.toast(message, options);
+  };
+}
+
+/**
+ * @param {object} deps
+ * @param {object} deps.store      storage port
+ * @param {Function} deps.normalize normalize port
+ * @param {object} deps.host       HostPort
+ * @param {() => Promise<{createNoteEditor: Function}>} deps.loadEditor
+ * @param {() => void} [deps.onLibraryChanged]
+ * @param {() => void} [deps.onClosed]
+ */
+export function createNotePage({ store, normalize, host, loadEditor, onLibraryChanged, onClosed }) {
+  const layer = document.getElementById('notesLayer');
+  const chip = document.getElementById('noteReturnChip');
+  const toast = toastHost(host);
+
+  let seq = 0;
+  let state = null;
+  let closing = null;
+
+  // Shared page DOM, built lazily on first open.
+  let dom = null;
+  let overlayUnregister = null;
+
+  function buildDom() {
+    if (dom) return dom;
+    layer.replaceChildren();
+
+    const page = el('section', 'notes-page');
+    page.setAttribute('role', 'dialog');
+    page.setAttribute('aria-modal', 'true');
+    page.setAttribute('aria-label', '笔记编辑');
+
+    const head = el('header', 'notes-head');
+    const back = el('button', 'notes-icon-btn notes-back', '‹');
+    back.type = 'button';
+    back.setAttribute('aria-label', '返回笔记列表');
+    back.title = '返回笔记列表';
+    const title = el('input', 'notes-title');
+    title.type = 'text';
+    title.placeholder = '未命名笔记';
+    title.setAttribute('aria-label', '笔记标题');
+    title.maxLength = 200;
+    title.autocomplete = 'off';
+    title.spellcheck = false;
+    const more = el('button', 'notes-icon-btn notes-more', '⋯');
+    more.type = 'button';
+    more.setAttribute('aria-label', '笔记操作');
+    more.setAttribute('aria-haspopup', 'menu');
+    more.title = '笔记操作';
+    head.append(back, title, more);
+
+    const statusBar = el('div', 'notes-savebar');
+    const status = el('span', 'notes-save-status', '已保存');
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    status.dataset.state = 'saved';
+    const readonlyTip = el('span', 'notes-readonly-tip', '只读：此笔记由更新版本创建');
+    readonlyTip.hidden = true;
+    statusBar.append(status, readonlyTip);
+
+    const moreMenu = el('div', 'notes-more-menu');
+    moreMenu.setAttribute('role', 'menu');
+    moreMenu.hidden = true;
+    const moreItems = [
+      ['rename', '重命名'],
+      ['duplicate', '复制笔记'],
+      ['export', '导出 JSON'],
+      ['delete', '删除笔记'],
+    ];
+    const moreButtons = {};
+    for (const [action, label] of moreItems) {
+      const btn = el('button', `notes-more-item${action === 'delete' ? ' is-danger' : ''}`, label);
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.action = action;
+      moreButtons[action] = btn;
+      moreMenu.appendChild(btn);
+    }
+
+    const editorWrap = el('div', 'notes-editor-wrap');
+    const editorScroll = el('div', 'notes-editor-scroll');
+    const editorRoot = el('div', 'note-editor-root');
+    editorRoot.contentEditable = 'true';
+    editorRoot.spellcheck = false;
+    editorScroll.appendChild(editorRoot);
+    editorWrap.appendChild(editorScroll);
+
+    // Read-only fallback (future schemaVersion note).
+    const readonlyView = el('div', 'notes-readonly-view');
+    readonlyView.hidden = true;
+    editorWrap.appendChild(readonlyView);
+
+    const tools = el('div', 'notes-blocktools');
+    tools.hidden = true;
+    tools.dataset.noteKeepActive = '1';
+    const addBtn = el('button', 'notes-tool-btn notes-tool-add', '＋');
+    addBtn.type = 'button';
+    addBtn.setAttribute('aria-label', '在下方插入');
+    addBtn.setAttribute('aria-haspopup', 'menu');
+    addBtn.title = '插入（当前画布快照）';
+    const moreBlockBtn = el('button', 'notes-tool-btn notes-tool-more', '⋯');
+    moreBlockBtn.type = 'button';
+    moreBlockBtn.setAttribute('aria-label', '块操作');
+    moreBlockBtn.setAttribute('aria-haspopup', 'menu');
+    moreBlockBtn.title = '块操作';
+    tools.append(addBtn, moreBlockBtn);
+
+    const blockMenu = el('div', 'notes-block-menu');
+    blockMenu.setAttribute('role', 'menu');
+    blockMenu.hidden = true;
+    blockMenu.dataset.noteKeepActive = '1';
+
+    page.append(head, statusBar, moreMenu, editorWrap, tools, blockMenu);
+    layer.appendChild(page);
+
+    dom = {
+      page, back, title, more, status, readonlyTip, moreMenu, moreButtons,
+      editorWrap, editorScroll, editorRoot, readonlyView,
+      tools, addBtn, moreBlockBtn, blockMenu,
+    };
+    wireStaticDom();
+    return dom;
+  }
+
+  function wireStaticDom() {
+    if (!dom) return;
+    dom.back.addEventListener('click', () => { void close(); });
+    dom.title.addEventListener('input', () => {
+      if (!state || !state.noteStore || state.readOnly) return;
+      state.noteStore.setTitle(dom.title.value);
+    });
+    dom.title.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (state && state.adapter) state.adapter.focusBlock(null, 'end');
+      }
+    });
+    dom.more.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!state || state.readOnly) return;
+      const open = dom.moreMenu.hidden;
+      closeBlockMenu();
+      dom.moreMenu.hidden = !open;
+      dom.more.setAttribute('aria-expanded', String(open));
+      if (open) dom.moreButtons.rename.focus();
+    });
+    dom.moreMenu.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-action]');
+      if (!btn || !state) return;
+      const action = btn.dataset.action;
+      closeMoreMenu();
+      if (action === 'rename') {
+        dom.title.focus();
+        dom.title.select();
+      } else if (action === 'duplicate') {
+        void duplicateCurrentNote();
+      } else if (action === 'export') {
+        void exportCurrentNote();
+      } else if (action === 'delete') {
+        void deleteCurrentNote();
+      }
+    });
+    dom.addBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!state || state.readOnly || !state.adapter || !state.activeBlockId) return;
+      closeMoreMenu();
+      openInsertMenu();
+    });
+    dom.moreBlockBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!state || state.readOnly || !state.adapter || !state.activeBlockId) return;
+      closeMoreMenu();
+      openBlockMenu();
+    });
+    dom.blockMenu.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-blockact]');
+      if (!btn || !state) return;
+      const action = btn.dataset.blockact;
+      const kind = btn.dataset.kind || '';
+      closeBlockMenu();
+      if (action === 'insert') {
+        void insertSnapshotKind(kind);
+      } else if (action === 'delete') {
+        deleteActiveBlock();
+      } else if (action === 'refresh') {
+        void refreshStaleRef(btn.dataset.refId || '');
+      }
+    });
+    dom.editorScroll.addEventListener('scroll', () => {
+      if (state && state.adapter) state.adapter.reportActiveBlock();
+    });
+    dom.editorWrap.addEventListener('scroll', () => {
+      if (state && state.adapter) state.adapter.reportActiveBlock();
+    }, true);
+  }
+
+  if (chip) {
+    chip.addEventListener('click', (event) => {
+      event.preventDefault();
+      returnToNote();
+    });
+    chip.addEventListener('pixweft-notes-return', (event) => {
+      event.preventDefault();
+      returnToNote();
+    });
+  }
+
+  // --- Menus / global listeners ---
+  function closeMoreMenu() {
+    if (!dom) return;
+    dom.moreMenu.hidden = true;
+    dom.more.setAttribute('aria-expanded', 'false');
+  }
+
+  function closeBlockMenu() {
+    if (!dom) return;
+    dom.blockMenu.hidden = true;
+    dom.blockMenu.replaceChildren();
+  }
+
+  function onDocPointerDown(event) {
+    if (!dom) return;
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+    if (!dom.moreMenu.hidden && !target.closest('.notes-more-menu') && !target.closest('.notes-more')) {
+      closeMoreMenu();
+    }
+    if (!dom.blockMenu.hidden && !target.closest('.notes-block-menu') && !target.closest('.notes-blocktools')) {
+      closeBlockMenu();
+    }
+  }
+
+  function onDocKeyDown(event) {
+    if (!state) return;
+    if (event.key !== 'Escape') return;
+    if (dom && !dom.blockMenu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeBlockMenu();
+      dom.addBtn.focus();
+    } else if (dom && !dom.moreMenu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMoreMenu();
+      dom.more.focus();
+    }
+  }
+
+  document.addEventListener('pointerdown', onDocPointerDown, true);
+  document.addEventListener('keydown', onDocKeyDown, true);
+
+  // Flush on page hide / background (shared page + title queue).
+  const flushNow = () => {
+    if (!state) return;
+    if (state.noteStore) void state.noteStore.flush();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') flushNow();
+  };
+  window.addEventListener('pagehide', flushNow);
+  window.addEventListener('beforeunload', flushNow);
+  document.addEventListener('visibilitychange', onVisibility);
+
+  const vv = window.visualViewport || null;
+  function syncViewportInset() {
+    if (!state || !dom) return;
+    const inset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    dom.editorScroll.style.paddingBottom = `${Math.max(96, inset + 72)}px`;
+  }
+  if (vv) {
+    vv.addEventListener('resize', syncViewportInset);
+    vv.addEventListener('scroll', syncViewportInset);
+  }
+
+  // --- Status & saved handling ---
+  function paintStatus(statusInfo) {
+    if (!dom) return;
+    const { status, error } = statusInfo;
+    dom.status.dataset.state = status === 'error' ? (error && error.kind ? error.kind : 'error') : status;
+    if (status === 'saved') dom.status.textContent = '已保存';
+    else if (status === 'dirty') dom.status.textContent = '正在编辑…';
+    else if (status === 'saving') dom.status.textContent = '保存中…';
+    else dom.status.textContent = (error && error.message) || '保存失败';
+  }
+
+  function handleSaved(doc) {
+    if (!state) return;
+    const beforeIds = state.manager.getRefs().map((r) => r.id).join('|');
+    state.manager.setRefs(doc.refs || []);
+    const afterIds = state.manager.getRefs().map((r) => r.id).join('|');
+    if (beforeIds !== afterIds && state.adapter) state.adapter.refreshRefs();
+    if (typeof onLibraryChanged === 'function') onLibraryChanged();
+  }
+
+  // --- Active block & tools ---
+  function hideTools() {
+    if (!dom) return;
+    dom.tools.hidden = true;
+    closeBlockMenu();
+  }
+
+  function handleActiveBlock(blockId, rect) {
+    if (!dom || !state) return;
+    state.activeBlockId = blockId || null;
+    if (!blockId || !rect || state.readOnly || layer.hidden) {
+      hideTools();
+      return;
+    }
+    dom.tools.hidden = false;
+    const width = dom.tools.offsetWidth || 44;
+    const height = dom.tools.offsetHeight || 92;
+    let left = rect.left - width - 10;
+    if (left < 1) left = 4;
+    let top = rect.top;
+    top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
+    dom.tools.style.left = `${Math.round(left)}px`;
+    dom.tools.style.top = `${Math.round(top)}px`;
+    // Keep the open menu anchored when scrolling/repositioning.
+    if (!dom.blockMenu.hidden) positionBlockMenu();
+  }
+
+  function anchorMenu(menu, anchor, preferRight = true) {
+    const rect = anchor.getBoundingClientRect();
+    menu.style.left = '';
+    menu.style.top = '';
+    menu.hidden = false;
+    const w = menu.offsetWidth || 220;
+    const h = menu.offsetHeight || 100;
+    let left = preferRight ? rect.right + 8 : rect.left;
+    if (left + w > window.innerWidth - 8) left = Math.max(8, rect.left - w - 8);
+    let top = rect.top;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+    menu.style.left = `${Math.round(Math.max(8, left))}px`;
+    menu.style.top = `${Math.round(Math.max(8, top))}px`;
+  }
+
+  function positionBlockMenu() {
+    if (!dom || dom.blockMenu.hidden) return;
+    anchorMenu(dom.blockMenu, dom.addBtn.classList.contains('is-active') ? dom.addBtn : dom.moreBlockBtn, true);
+  }
+
+  function canCapture(kind) {
+    if (!host || typeof host.captureSnapshot !== 'function') return null;
+    try {
+      return host.captureSnapshot(kind);
+    } catch {
+      return null;
+    }
+  }
+
+  function openInsertMenu() {
+    if (!dom) return;
+    closeBlockMenu();
+    const menu = dom.blockMenu;
+    menu.dataset.mode = 'insert';
+    const frameTarget = canCapture('frame');
+    const layerTarget = canCapture('layer');
+    const items = [
+      ['insert', 'frame', '当前画布快照', !frameTarget],
+      ['insert', 'layer', '当前图层快照', !layerTarget],
+    ];
+    for (const [action, kind, label, disabled] of items) {
+      const btn = el('button', 'notes-menu-item', label);
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.blockact = action;
+      btn.dataset.kind = kind;
+      btn.disabled = Boolean(disabled);
+      if (disabled) btn.title = '当前没有可用的画布';
+      menu.appendChild(btn);
+    }
+    dom.addBtn.classList.add('is-active');
+    dom.moreBlockBtn.classList.remove('is-active');
+    anchorMenu(menu, dom.addBtn, true);
+    const firstEnabled = menu.querySelector('button:not(:disabled)');
+    if (firstEnabled) firstEnabled.focus();
+  }
+
+  function openBlockMenu() {
+    if (!dom || !state || !state.adapter || !state.activeBlockId) return;
+    closeBlockMenu();
+    const menu = dom.blockMenu;
+    menu.dataset.mode = 'block';
+    const info = state.adapter.getBlockInfo(state.activeBlockId);
+    if (info && info.type === 'snapshot') {
+      const view = state.manager.getView(info.refId);
+      if (view && view.status === 'stale') {
+        const refresh = el('button', 'notes-menu-item', '刷新快照');
+        refresh.type = 'button';
+        refresh.setAttribute('role', 'menuitem');
+        refresh.dataset.blockact = 'refresh';
+        refresh.dataset.refId = info.refId;
+        menu.appendChild(refresh);
+      }
+    }
+    const del = el('button', 'notes-menu-item is-danger', '删除块');
+    del.type = 'button';
+    del.setAttribute('role', 'menuitem');
+    del.dataset.blockact = 'delete';
+    menu.appendChild(del);
+    dom.moreBlockBtn.classList.add('is-active');
+    dom.addBtn.classList.remove('is-active');
+    anchorMenu(menu, dom.moreBlockBtn, true);
+    menu.querySelector('button:not(:disabled)')?.focus();
+  }
+
+  function pruneOrphanRefs() {
+    if (!state || !state.adapter) return;
+    const doc = state.adapter.getDoc();
+    const used = new Set();
+    for (const block of doc.blocks || []) {
+      if (block && typeof block.ref === 'string' && block.ref) used.add(block.ref);
+    }
+    for (const ref of state.manager.getRefs()) {
+      if (!used.has(ref.id)) state.manager.removeRef(ref.id);
+    }
+  }
+
+  function deleteActiveBlock() {
+    if (!state || !state.adapter || !state.activeBlockId) return;
+    closeBlockMenu();
+    state.adapter.removeBlock(state.activeBlockId);
+    pruneOrphanRefs();
+    if (state.adapter) state.adapter.refreshRefs();
+    if (state.noteStore) state.noteStore.markDirty();
+    if (state.adapter) state.adapter.reportActiveBlock();
+  }
+
+  // --- Snapshot insertion & refresh ---
+  async function insertSnapshotKind(kind) {
+    if (!state || state.readOnly || !state.adapter || !state.noteStore) return false;
+    const token = seq;
+    const target = canCapture(kind === 'layer' ? 'layer' : 'frame');
+    if (!target) {
+      toast('当前没有可用的画布，请先打开一个工程', { kind: 'info' });
+      return false;
+    }
+    const ref = assembleRef(target);
+    state.manager.addRef(ref);
+    await state.manager.resolveOne(ref);
+    if (token !== seq || !state || !state.adapter) return false;
+    const after = state.activeBlockId || state.adapter.getLastBlockId();
+    state.adapter.insertSnapshotAfter(after, ref.id);
+    state.adapter.refreshRefs();
+    state.noteStore.markDirty();
+    return true;
+  }
+
+  async function refreshStaleRef(refId) {
+    if (!state || !state.adapter || !state.noteStore) return;
+    const ref = state.manager.getRefs().find((item) => item.id === refId);
+    if (!ref) return;
+    const token = seq;
+    let info = null;
+    try {
+      info = await host.resolveRef(ref);
+    } catch {
+      info = null;
+    }
+    if (token !== seq || !state || !state.adapter) return;
+    if (!info || (info.status !== 'ok' && info.status !== 'stale')) {
+      await state.manager.refreshOne(refId);
+      toast('目标已不存在，无法刷新快照', { kind: 'error' });
+      state.adapter.refreshRefs();
+      return;
+    }
+    const nextRef = {
+      ...ref,
+      canvasW: Number.isFinite(Number(info.canvasW)) ? Number(info.canvasW) : ref.canvasW,
+      canvasH: Number.isFinite(Number(info.canvasH)) ? Number(info.canvasH) : ref.canvasH,
+      frameIndex: Number.isInteger(info.frameIndex) ? info.frameIndex : ref.frameIndex,
+      labelSnapshot: typeof info.currentName === 'string' && info.currentName ? info.currentName : ref.labelSnapshot,
+    };
+    state.manager.replaceRef(nextRef);
+    state.manager.dropThumbnailsFor([refId]);
+    await state.manager.resolveOne(nextRef);
+    if (token !== seq || !state || !state.adapter) return;
+    state.adapter.refreshRefs();
+    state.noteStore.markDirty();
+    toast('快照已刷新', { kind: 'info' });
+  }
+
+  // --- Ref jump & return chip ---
+  async function handleOpenRef(refId) {
+    if (!state || !state.adapter) return;
+    const ref = state.manager.getRefs().find((item) => item.id === refId);
+    const view = state.manager.getView(refId);
+    if (!ref || !view) {
+      toast('快照引用缺失', { kind: 'error' });
+      return;
+    }
+    if (view.status === 'missing') {
+      toast('目标帧或图层不存在，无法跳转', { kind: 'error' });
+      return;
+    }
+    if (view.status === 'project-missing') {
+      toast('工程不在本机，无法跳转', { kind: 'error' });
+      return;
+    }
+    if (view.status === 'unsupported') {
+      toast('不支持的引用类型', { kind: 'info' });
+      return;
+    }
+    if (view.status === 'pending') {
+      toast('快照仍在检查中，请稍候', { kind: 'info' });
+      return;
+    }
+    state.adapter.rememberSelection();
+    const saved = await state.noteStore.flush();
+    if (!saved) return; // keep editing until validation/conflict is resolved
+    if (!state) return;
+    const target = {
+      frameId: ref.frameId,
+      layerId: ref.layerId,
+      frameIndex: view.frameIndex != null ? view.frameIndex : ref.frameIndex,
+    };
+    let opened = false;
+    try {
+      opened = await host.openProject(ref.projectId, target);
+    } catch {
+      opened = false;
+    }
+    if (!opened) {
+      toast('打开工程失败', { kind: 'error' });
+      return;
+    }
+    state.returnedToProject = true;
+    layer.hidden = true;
+    hideTools();
+    closeMoreMenu();
+    if (chip) {
+      chip.hidden = false;
+      chip.textContent = '‹ 返回笔记';
+      chip.setAttribute('aria-label', '返回笔记');
+      requestAnimationFrame(() => { if (chip.isConnected && !chip.hidden) chip.focus(); });
+    }
+  }
+
+  function returnToNote() {
+    if (!state) return;
+    state.returnedToProject = false;
+    if (chip) chip.hidden = true;
+    layer.hidden = false;
+    syncViewportInset();
+    if (state.adapter) {
+      state.adapter.refocus();
+      state.adapter.reportActiveBlock();
+    } else if (dom && dom.title) {
+      dom.title.focus();
+    }
+  }
+
+  // --- Duplicate / export / delete ---
+  async function duplicateCurrentNote() {
+    if (!state || state.readOnly || !state.noteStore) return;
+    const token = seq;
+    const saved = await state.noteStore.flush();
+    if (!saved || token !== seq || !state) return;
+    const rec = await store.loadNote(state.noteId);
+    if (!rec) return;
+    let doc;
+    try {
+      doc = JSON.parse(rec.doc);
+    } catch {
+      toast('笔记数据无法解析，复制失败', { kind: 'error' });
+      return;
+    }
+    const now = Date.now();
+    const refMap = new Map();
+    const newRefs = (doc.refs || []).map((ref) => {
+      const id = crypto.randomUUID();
+      refMap.set(ref.id, id);
+      return { ...ref, id };
+    });
+    const newBlocks = (doc.blocks || []).map((block) => {
+      const copy = { ...block, id: crypto.randomUUID() };
+      if (block && typeof block.ref === 'string' && refMap.has(block.ref)) {
+        copy.ref = refMap.get(block.ref);
+      }
+      return copy;
+    });
+    const baseTitle = (doc.title || '').trim();
+    const nextDoc = {
+      ...doc,
+      id: crypto.randomUUID(),
+      title: baseTitle ? `${baseTitle} 副本` : '未命名笔记 副本',
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+      blocks: newBlocks.length ? newBlocks : [{ id: crypto.randomUUID(), type: 'text', text: '' }],
+      refs: newRefs,
+    };
+    let normalized;
+    try {
+      normalized = normalize(JSON.stringify(nextDoc));
+    } catch (error) {
+      toast((error && error.message) || '复制失败', { kind: 'error' });
+      return;
+    }
+    const outDoc = JSON.parse(normalized.json);
+    const record = {
+      id: outDoc.id,
+      title: outDoc.title,
+      excerpt: deriveExcerpt(outDoc),
+      fallbackTitle: deriveFallbackTitle(outDoc),
+      createdAt: outDoc.createdAt,
+      updatedAt: outDoc.updatedAt,
+      refs: outDoc.refs,
+      doc: normalized.json,
+    };
+    try {
+      await store.saveNote(record, null);
+    } catch (error) {
+      toast((error && error.message) || '复制失败', { kind: 'error' });
+      return;
+    }
+    const pairs = [];
+    for (const newRef of outDoc.refs || []) {
+      const oldId = [...refMap.entries()].find(([, nid]) => nid === newRef.id)?.[0];
+      if (oldId) pairs.push({ fromRefId: oldId, toRefId: newRef.id, toRef: newRef });
+    }
+    await copySnapshotCache(store, outDoc.id, pairs);
+    toast('已复制笔记', { kind: 'info' });
+    if (typeof onLibraryChanged === 'function') onLibraryChanged();
+  }
+
+  async function exportCurrentNote() {
+    if (!state || !state.noteStore) return;
+    const saved = await state.noteStore.flush();
+    if (!saved) return;
+    const rec = await store.loadNote(state.noteId);
+    if (!rec) return;
+    let doc;
+    try {
+      doc = JSON.parse(rec.doc);
+    } catch {
+      toast('笔记数据无法解析，导出失败', { kind: 'error' });
+      return;
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(doc, null, 2));
+    let ok = false;
+    try {
+      ok = await host.saveBytes(bytes, safeFileName(rec.title), 'application/json');
+    } catch {
+      ok = false;
+    }
+    if (ok) toast('已导出本笔记 JSON', { kind: 'info' });
+    else toast('导出失败或已取消', { kind: 'error' });
+  }
+
+  async function deleteCurrentNote() {
+    if (!state || state.readOnly) return;
+    const titleText = (state.noteStore.getMeta().title || '').trim() || '未命名笔记';
+    const ok = await host.confirm({
+      title: '删除笔记',
+      message: `删除「${titleText}」？本机的笔记记录与快照缓存会一起移除。`,
+      confirmLabel: '删除',
+      danger: true,
+    });
+    if (!ok || !state) return;
+    const noteId = state.noteId;
+    try {
+      await store.removeNote(noteId);
+    } catch (error) {
+      toast(`删除失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return;
+    }
+    await finishClose({ skipFlush: true, revealList: true, toastMessage: '已删除笔记' });
+  }
+
+  // --- Read-only fallback ---
+  function renderReadonly(doc, record) {
+    dom.title.value = doc.title || '';
+    dom.title.disabled = true;
+    dom.readonlyTip.hidden = false;
+    dom.more.disabled = true;
+    dom.editorWrap.hidden = false;
+    dom.editorScroll.hidden = true;
+    dom.readonlyView.hidden = false;
+    dom.readonlyView.replaceChildren();
+    for (const block of doc.blocks || []) {
+      if (!block) continue;
+      if (block.type === 'text') {
+        const p = el('p', 'notes-readonly-p', block.text || '');
+        dom.readonlyView.appendChild(p);
+      } else if (block.type === 'snapshot') {
+        const p = el('p', 'notes-readonly-ref', '[快照引用]');
+        dom.readonlyView.appendChild(p);
+      } else {
+        const p = el('p', 'notes-readonly-ref', `[不支持的块：${block.type || '未知'}]`);
+        dom.readonlyView.appendChild(p);
+      }
+    }
+    paintStatus({ status: 'saved', error: null, meta: state ? state.noteStore?.getMeta() : null });
+    dom.status.textContent = '只读';
+    dom.status.dataset.state = 'readonly';
+  }
+
+  // --- Open / close ---
+  async function open(noteId) {
+    if (!noteId) return false;
+    if (state) {
+      const closed = await close();
+      if (!closed) return false;
+    }
+    if (!layer) {
+      toast('笔记页面容器缺失', { kind: 'error' });
+      return false;
+    }
+    const mySeq = ++seq;
+    let record;
+    try {
+      record = await store.loadNote(noteId);
+    } catch (error) {
+      toast((error && error.message) || '无法读取笔记', { kind: 'error' });
+      return false;
+    }
+    if (!record || !record.doc) {
+      toast('笔记不存在或已删除', { kind: 'error' });
+      return false;
+    }
+    let normalized;
+    try {
+      normalized = normalize(record.doc);
+    } catch (error) {
+      toast((error && error.message) || '笔记数据损坏，无法打开', { kind: 'error' });
+      return false;
+    }
+    if (mySeq !== seq) return false;
+    let doc;
+    try {
+      doc = JSON.parse(normalized.json);
+    } catch {
+      toast('笔记数据损坏，无法打开', { kind: 'error' });
+      return false;
+    }
+
+    buildDom();
+    layer.hidden = false;
+    if (chip) chip.hidden = true;
+    dom.moreMenu.hidden = true;
+    dom.more.setAttribute('aria-expanded', 'false');
+    closeBlockMenu();
+    hideTools();
+    dom.title.disabled = false;
+    dom.more.disabled = false;
+    dom.readonlyTip.hidden = true;
+    dom.readonlyView.hidden = true;
+    dom.readonlyView.replaceChildren();
+    dom.editorScroll.hidden = false;
+    dom.title.value = doc.title || '';
+
+    state = {
+      open: true,
+      noteId: doc.id,
+      record,
+      doc,
+      readOnly: Boolean(normalized.readOnly),
+      manager: null,
+      noteStore: null,
+      adapter: null,
+      activeBlockId: null,
+      returnedToProject: false,
+      overlayUnregister: null,
+    };
+
+    if (state.readOnly) {
+      renderReadonly(doc, record);
+      state.overlayUnregister = host.registerOverlay ? host.registerOverlay({ close: () => close() }) : null;
+      syncViewportInset();
+      return true;
+    }
+
+    const manager = createSnapshotManager({
+      store,
+      host,
+      noteId: doc.id,
+      renderThumbnail: (ref) => host.renderThumbnail(ref),
+    });
+    state.manager = manager;
+    manager.setRefs(doc.refs || []);
+    await manager.resolveAll();
+    if (mySeq !== seq || !state) return false;
+
+    const runtimeHost = {
+      getRefs: () => manager.getRefs(),
+      getRefView: (refId) => manager.getView(refId),
+      loadThumbnail: (refId, cb) => manager.ensureThumbnail(refId, cb),
+      onChange: () => {
+        if (state && state.noteStore) state.noteStore.markDirty();
+      },
+      onCompositionChange: (active) => {
+        if (state && state.noteStore) state.noteStore.setComposing(active);
+      },
+      onOpenRef: (refId) => { void handleOpenRef(refId); },
+      onActiveBlockChange: (blockId, rect) => handleActiveBlock(blockId, rect),
+      getMeta: () => (state && state.noteStore ? state.noteStore.getMeta() : { id: doc.id, title: doc.title, revision: doc.revision, createdAt: doc.createdAt, updatedAt: record.updatedAt || doc.updatedAt }),
+      onPasteTooLarge: () => toast('粘贴内容过大，已取消粘贴', { kind: 'error' }),
+      toast: (message, options) => toast(message, options),
+    };
+
+    state.noteStore = createNoteStore({
+      store,
+      normalize,
+      host,
+      buildDoc: () => (state && state.adapter ? state.adapter.getDoc() : doc),
+      initialRecord: record,
+      initialDoc: doc,
+      readOnly: false,
+      onSaved: handleSaved,
+      onStatus: (info) => paintStatus(info),
+    });
+    paintStatus(state.noteStore.getStatus());
+
+    let editorModule;
+    try {
+      editorModule = await loadEditor();
+    } catch (error) {
+      toast('编辑器加载失败', { kind: 'error' });
+      await finishClose({ skipFlush: true, revealList: false });
+      return false;
+    }
+    if (mySeq !== seq || !state) return false;
+
+    try {
+      state.adapter = await editorModule.createNoteEditor(dom.editorRoot, doc, runtimeHost);
+    } catch (error) {
+      toast('编辑器初始化失败', { kind: 'error' });
+      await finishClose({ skipFlush: true, revealList: false });
+      return false;
+    }
+    if (mySeq !== seq || !state) {
+      try { state?.adapter?.destroy?.(); } catch { /* ignore */ }
+      return false;
+    }
+    state.overlayUnregister = host.registerOverlay
+      ? host.registerOverlay({ close: () => close() })
+      : null;
+    syncViewportInset();
+    if (vv) syncViewportInset();
+    return true;
+  }
+
+  function flush() {
+    if (!state || !state.noteStore) return Promise.resolve(true);
+    return state.noteStore.flush();
+  }
+
+  async function finishClose({ skipFlush = false, revealList = false, toastMessage = '' } = {}) {
+    const current = state;
+    if (!current) return true;
+    if (!skipFlush && current.noteStore) {
+      const ok = await current.noteStore.flush();
+      if (!ok) {
+        const abandon = await host.confirm({
+          title: '改动尚未保存',
+          message: '当前笔记还没有保存成功，关闭将丢失本次未保存的修改。',
+          confirmLabel: '放弃修改并关闭',
+          danger: true,
+        });
+        if (!abandon) return false;
+      }
+    }
+    // State may have changed while waiting for flush/confirm.
+    if (state !== current) return false;
+    state = null;
+    seq += 1;
+    try { current.adapter?.destroy?.(); } catch { /* ignore */ }
+    try { current.noteStore?.dispose?.(); } catch { /* ignore */ }
+    try { current.manager?.dispose?.(); } catch { /* ignore */ }
+    try { current.overlayUnregister?.(); } catch { /* ignore */ }
+    if (chip) chip.hidden = true;
+    if (dom) {
+      hideTools();
+      closeMoreMenu();
+      closeBlockMenu();
+      dom.editorRoot.replaceChildren();
+      dom.title.value = '';
+      dom.title.disabled = false;
+      dom.more.disabled = false;
+      dom.readonlyTip.hidden = true;
+      dom.readonlyView.replaceChildren();
+      dom.readonlyView.hidden = true;
+      dom.editorScroll.hidden = false;
+      dom.editorWrap.hidden = false;
+      dom.status.textContent = '已保存';
+      dom.status.dataset.state = 'saved';
+    }
+    layer.hidden = true;
+    if (toastMessage) toast(toastMessage, { kind: 'info' });
+    if (typeof onLibraryChanged === 'function') onLibraryChanged();
+    if (revealList && typeof onClosed === 'function') onClosed();
+    return true;
+  }
+
+  function close() {
+    if (closing) return closing;
+    closing = (async () => {
+      try {
+        return await finishClose({ skipFlush: false, revealList: true });
+      } finally {
+        closing = null;
+      }
+    })();
+    return closing;
+  }
+
+  return {
+    open,
+    close,
+    flush,
+    isOpen: () => Boolean(state && state.open),
+    getNoteId: () => (state ? state.noteId : null),
+    insertCanvasSnapshot: (kind = 'frame') => insertSnapshotKind(kind),
+    refocus: () => { if (state && state.adapter) state.adapter.refocus(); },
+  };
+}

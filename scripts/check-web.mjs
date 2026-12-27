@@ -29,7 +29,7 @@ function walk(dir) {
     if (name === "pkg" || name === "node_modules") continue;
     const full = path.join(dir, name);
     if (statSync(full).isDirectory()) out.push(...walk(full));
-    else if (name.endsWith(".js") || name.endsWith(".css")) out.push(full);
+    else if (name.endsWith(".js") || name.endsWith(".mjs") || name.endsWith(".css")) out.push(full);
   }
   return out;
 }
@@ -37,7 +37,7 @@ function walk(dir) {
 const shellFiles = walk(WEB)
   .map((file) => path.relative(WEB, file).split(path.sep).join("/"))
   .filter((name) => name !== "sw.js");
-for (const name of shellFiles.filter((file) => file.endsWith(".js"))) {
+for (const name of shellFiles.filter((file) => file.endsWith(".js") || file.endsWith(".mjs"))) {
   const result = spawnSync(process.execPath, ["--check", path.join(WEB, name)], {
     encoding: "utf8",
   });
@@ -117,8 +117,17 @@ if (!assetsBlock) {
   }
   // Every shell module must be cached, or a cold offline load breaks. This is
   // also what stops a future split (or the optional sync/ module) from
-  // shipping uncached files.
+  // shipping uncached files. vendor/ is the one deliberate exception: Lexical
+  // is dynamic-imported only when a note opens, so pre-caching it in install
+  // would defeat lazy loading. It is cached on demand by the fetch handler,
+  // and tests/e2e cover the offline reopen path.
   for (const file of shellFiles) {
+    if (file.startsWith("vendor/")) {
+      if (assets.includes(`./${file}`)) {
+        fail(`sw.js: ${file} must not be pre-cached in ASSETS (lazy vendor)`);
+      }
+      continue;
+    }
     if (!assets.includes(`./${file}`)) {
       fail(`sw.js: ${file} is not in ASSETS (offline load would fail)`);
     }

@@ -1277,10 +1277,43 @@ function bindProjectMenuDismiss() {
 }
 
 let projectActionHandler = null;
+let pendingActionConfirm = null;
+
+function settleActionConfirm(result) {
+  const resolve = pendingActionConfirm;
+  pendingActionConfirm = null;
+  if (resolve) resolve(result);
+}
 
 function closeProjectActionDialog() {
   $('#project-action-dialog').hidden = true;
   projectActionHandler = null;
+  settleActionConfirm(false);
+}
+
+/** Promise-based confirm using the shared project action dialog (HostPort.confirm). */
+export function confirmAction({ title, message = '', confirmLabel = '确定', danger = false }) {
+  return new Promise((resolve) => {
+    if (pendingActionConfirm) {
+      const prev = pendingActionConfirm;
+      pendingActionConfirm = null;
+      prev(false);
+    }
+    pendingActionConfirm = resolve;
+    openProjectActionDialog({
+      title,
+      message,
+      name: null,
+      confirmLabel,
+      danger,
+      onConfirm: async () => {
+        if (pendingActionConfirm === resolve) {
+          pendingActionConfirm = null;
+          resolve(true);
+        }
+      },
+    });
+  });
 }
 
 function openProjectActionDialog({
@@ -1672,7 +1705,13 @@ function updateLibraryToolbar(count) {
   const sortBtn = $('#libSort');
   if (sortBtn) sortBtn.title = `排序：${sortLabel}`;
   const title = $('#libTitle');
-  if (title) title.textContent = libraryTitle();
+  if (title) {
+    title.textContent = libraryTitle();
+    // Projects/Notes segment is the header title; multi-select swaps in "已选 N".
+    title.hidden = !projectsPickOn;
+  }
+  const seg = $('#libSeg');
+  if (seg) seg.hidden = Boolean(projectsPickOn);
   const countEl = $('#projects-count');
   if (countEl) countEl.textContent = String(count);
   const lib = $('#home-lib');
