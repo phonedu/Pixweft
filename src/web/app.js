@@ -2778,6 +2778,7 @@ async function copyDiagnosticMarkdown() {
           target.select();
           target.setSelectionRange(0, target.value.length);
           copied = Boolean(document.execCommand('copy'));
+          if (copied) target.blur();
         }
       } catch { copied = false; }
     }
