@@ -28,7 +28,7 @@
     background: transparent;
     border: 1px solid var(--line-hairline);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--font-12);
   }
   .brush-cycle:hover { background: var(--state-hover); color: var(--text-primary); border-color: var(--line-strong); }
   /* The dock is two 40px columns here, wider than the single-column default;
@@ -108,7 +108,7 @@
     border: 1px solid var(--line-hairline);
     box-shadow: none;
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--font-11);
   }
   .brush-cycle:hover { background: var(--state-hover); color: var(--text-primary); border-color: var(--line-strong); }
 
@@ -166,7 +166,7 @@
   #timeline:not(.open) #tag-strip { display: none; }
   #frame-strip { flex: 1 1 100%; order: 1; }
   .timeline-actions { flex: 1 1 100%; order: 2; justify-content: space-between; }
-  .tctl { font-size: 11px; gap: 1px; }
+  .tctl { font-size: var(--font-11); gap: 1px; }
   #fps-input { width: var(--control-32); }
   #frame-duration { width: 48px; }
   .frame-block { width: 56px; height: 56px; }
@@ -242,7 +242,7 @@
     backdrop-filter: var(--material-blur);
     border: .5px solid var(--line-hairline);
     border-radius: var(--radius-pill);
-    font-size: 13px;
+    font-size: var(--font-13);
   }
 
   #save-notice { top: calc(var(--topbar-h-mobile) + env(safe-area-inset-top) + 8px); }

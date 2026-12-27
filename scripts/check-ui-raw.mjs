@@ -65,6 +65,34 @@ for (const file of FILES) {
     if (hex) errors.push(`${where}: raw colour (${hex[0]})`);
     const rgb = /\brgba?\(/.exec(line);
     if (rgb) errors.push(`${where}: raw colour (${rgb[0]})`);
+    const fontSize = /font-size:\s*([^;]+)/.exec(line);
+    if (fontSize) {
+      const value = fontSize[1].trim().replace(/\s*!important$/, "");
+      if (!/^var\(--font-[\w-]+\)$/.test(value)) {
+        errors.push(`${where}: raw font-size (${value})`);
+      }
+    }
+    const fontWeight = /font-weight:\s*([^;]+)/.exec(line);
+    if (fontWeight) {
+      const value = fontWeight[1].trim().replace(/\s*!important$/, "");
+      if (value !== "inherit" && !/^var\(--weight-[\w-]+\)$/.test(value)) {
+        errors.push(`${where}: raw font-weight (${value})`);
+      }
+    }
+    const lineHeight = /line-height:\s*([^;]+)/.exec(line);
+    if (lineHeight) {
+      const value = lineHeight[1].trim().replace(/\s*!important$/, "");
+      if (!/^var\(--leading-[\w-]+\)$/.test(value)) {
+        errors.push(`${where}: raw line-height (${value})`);
+      }
+    }
+    const letterSpacing = /letter-spacing:\s*([^;]+)/.exec(line);
+    if (letterSpacing) {
+      const value = letterSpacing[1].trim().replace(/\s*!important$/, "");
+      if (value !== "0" && !/^var\(--tracking-[\w-]+\)$/.test(value)) {
+        errors.push(`${where}: raw letter-spacing (${value})`);
+      }
+    }
   });
 }
 
@@ -72,4 +100,4 @@ if (errors.length) {
   for (const error of errors) console.error(`ui-raw: ${error}`);
   process.exit(1);
 }
-console.log('ui-raw ok (radii/colours from tokens.css; motion uses tokens on transform/opacity/colour)');
+console.log('ui-raw ok (radii/colours/type from tokens.css; motion uses tokens on transform/opacity/colour)');

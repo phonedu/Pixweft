@@ -45,6 +45,7 @@ export async function run(ctx) {
           layout: shell.dataset.layout,
           title: title.textContent.trim(),
           titleSize: parseFloat(titleCs.fontSize),
+          titleWeight: Number(titleCs.fontWeight),
           titleAlign: titleCs.textAlign,
           headHeight: head.height,
           close: getComputedStyle(document.querySelector("#settings-close")).display,
@@ -64,7 +65,7 @@ export async function run(ctx) {
       });
       assert(list.detail === "0" && list.layout === "narrow" && list.title === "设置",
         `mobile settings list state wrong: ${JSON.stringify(list)}`);
-      assert(list.titleSize === 22 && list.titleAlign === "start" && Math.abs(list.headHeight - 60) <= 1,
+      assert(list.titleSize === 17 && list.titleWeight === 600 && list.titleAlign === "start" && Math.abs(list.headHeight - 60) <= 1,
         `mobile list title/head mismatch: ${JSON.stringify(list)}`);
       assert(list.close === "none" && list.back === "none", `mobile list still shows close/back: ${JSON.stringify(list)}`);
       assert(list.navPad >= 104 && list.contentInert === true && list.navInert === false,

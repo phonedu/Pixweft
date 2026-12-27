@@ -882,10 +882,10 @@ export async function run(ctx) {
         assert(offChip.bg === "rgba(0, 0, 0, 0)" && onChips[0].bg !== offChip.bg && onChips[0].color !== offChip.color,
           `only the active direction chip should be filled: ${JSON.stringify({ off: offChip, on: onChips[0] })}`);
         assert(sortMenu.labelLeading <= 16 && sortMenu.firstRowTextLeft > sortMenu.labelLeading + 12
-          && sortMenu.labelFont <= 11 && sortMenu.labelWeight >= 600 && sortMenu.labelColor !== onChips[0].color,
-          `sort menu label should lead from the menu edge, not float over the items: ${JSON.stringify(sortMenu)}`);
-        assert(sortMenu.noteFont <= 10 && sortMenu.noteOpacity < 1,
-          `sort menu footer note should stay quiet: ${sortMenu.noteFont}/${sortMenu.noteOpacity}`);
+          && Math.abs(sortMenu.labelFont - 12) <= 0.1 && sortMenu.labelWeight >= 600 && sortMenu.labelColor !== onChips[0].color,
+          `sort menu label should lead from the menu edge at 12px/600, not float over the items: ${JSON.stringify(sortMenu)}`);
+        assert(Math.abs(sortMenu.noteFont - 12) <= 0.1 && sortMenu.noteOpacity === 1,
+          `sort menu footer note should use readable 12px tertiary copy: ${sortMenu.noteFont}/${sortMenu.noteOpacity}`);
         await p.locator('#library-menu [data-libact="lsort:name:asc"]').click();
         await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta,Gamma");
         assert(await p.evaluate(() => localStorage.getItem("pixeltool:library:view")) === null
@@ -1147,8 +1147,8 @@ export async function run(ctx) {
           `narrow sort menu should stay inside the viewport: ${JSON.stringify(narrowSortMenu)}`);
         assert(narrowSortMenu.dirs.join("|") === "A→Z|Z→A|新→旧|旧→新|新→旧|旧→新"
           && narrowSortMenu.dirsInside && narrowSortMenu.activeDirs === "lsort:edit:desc"
-          && narrowSortMenu.noteFont <= 10 && narrowSortMenu.noteOpacity < 1,
-          `narrow sort menu needs direction rows: ${JSON.stringify(narrowSortMenu)}`);
+          && Math.abs(narrowSortMenu.noteFont - 12) <= 0.1 && narrowSortMenu.noteOpacity === 1,
+          `narrow sort menu needs direction rows and 12px note: ${JSON.stringify(narrowSortMenu)}`);
         await p.locator('#library-menu [data-libact="lsort:name:asc"]').click();
         await p.waitForFunction(() => localStorage.getItem("pixeltool:library:sort") === "name:asc"
           && document.querySelector("#library-menu").hidden
