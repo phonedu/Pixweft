@@ -3153,17 +3153,18 @@ html[data-hand="left"] #panels.collapsed {
     right: auto;
     bottom: calc(82px + env(safe-area-inset-bottom, 0px));
     margin: 0;
-    padding: 6px 8px;
-    gap: 4px;
-    flex-wrap: wrap;
+    padding: 4px 6px;
+    gap: 2px;
+    flex-wrap: nowrap;
     justify-content: center;
-    max-width: calc(100vw - 20px);
+    max-width: calc(100vw - 16px);
   }
-  .selbar-cnt { padding-inline: 4px 6px; }
-  .selbar-acts { gap: 4px; justify-content: center; }
-  .selbar button { padding: 0 8px; font-size: var(--font-11); }
+  .selbar-cnt { padding-inline: 2px; font-size: var(--font-11); }
+  .selbar-acts { gap: 2px; justify-content: center; }
+  .selbar button { padding: 0 6px; font-size: var(--font-11); }
   .selbar-zip { display: none; }
-  #selDone.selbar-done { padding: 0 10px; }
+  .selbar-sep { margin: 0 1px; }
+  #selDone.selbar-done { padding: 0 8px; }
   .project-menu { min-width: 164px; }
 }
 
