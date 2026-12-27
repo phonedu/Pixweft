@@ -94,6 +94,8 @@ export async function run(ctx) {
       for (const heading of ["快速上手", "故障排查", "反馈与支持", "提交问题或建议", "安全漏洞（私密报告）"]) {
         assert(info.text.includes(heading), `help content missing: ${heading}`);
       }
+      assert(info.text.includes("Issue 模板") && info.text.includes("构建号（BUILD）"),
+        "help feedback copy missing issue template / build guidance");
       assert(info.links.length >= ALLOWED_LINKS.length, `help external links missing: ${info.links.length}`);
       const hrefs = new Set(info.links.map((link) => link.href));
       for (const expected of ALLOWED_LINKS) assert(hrefs.has(expected), `help link missing: ${expected}`);
@@ -354,7 +356,7 @@ export async function run(ctx) {
       assert([...files.keys()].join(",") === "report.md,diagnostics-recent.json,manifest.json",
         `diagnostics zip entries wrong: ${JSON.stringify([...files.keys()])}`);
       assert(files.get("report.md").includes('用户补充：复现步骤见上。'), "bundle report lost user edits");
-      assert(files.get("report.md").includes('版本构建：20261227.05') || files.get("report.md").includes('版本构建：'),
+      assert(files.get("report.md").includes('版本构建：'),
         "bundle report missing build info");
       assert(files.get("report.md").includes('save.failed') && files.get("report.md").includes('error=quota'),
         "bundle report missing sanitized diagnostic event");
@@ -369,7 +371,8 @@ export async function run(ctx) {
         && !files.get("diagnostics-recent.json").includes('token=abc'),
         "bundle recent json leaked raw error text");
       const manifest = JSON.parse(files.get("manifest.json"));
-      assert(manifest.app === "Pixweft" && manifest.build === "20261227.05"
+      assert(manifest.app === "Pixweft" && /^2026\d{4}\.\d{2}$/.test(manifest.build)
+        && files.get("report.md").includes(`版本构建：${manifest.build}`)
         && manifest.includeEntries === true && manifest.includeShellLogs === false
         && manifest.files.map((file) => file.name).join(",") === "report.md,diagnostics-recent.json",
         `bundle manifest wrong: ${JSON.stringify(manifest)}`);

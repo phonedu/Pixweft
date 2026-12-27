@@ -79,6 +79,9 @@ cargo fmt --all -- --check
 
 ## 安全与问题报告
 
-- 安全问题请按 [SECURITY.md](SECURITY.md) 私密报告，不要开公开 Issue。
-- Bug/功能建议走 GitHub Issues；功能建议先读 [ROADMAP.md](ROADMAP.md) 的「不做」清单。
+- 安全问题请按 [SECURITY.md](SECURITY.md) 通过 GitHub Security Advisories 私密报告，不要开公开 Issue，也不要在 Issue 中粘贴利用细节、真实作品或令牌。
+- Bug/功能建议/使用问题走 GitHub Issues，并使用 `.github/ISSUE_TEMPLATE/` 中的对应表单（Bug 报告 / 功能建议 / 使用问题）；功能建议先读 [ROADMAP.md](ROADMAP.md) 的「不做」清单。
+- Bug 报告请填版本、构建号（BUILD）、运行平台与复现步骤；有需要可从「设置 → 帮助与反馈」复制 Markdown 或导出诊断包，粘贴前先检查并删去令牌、密码、私有仓库地址、真实作品等不愿公开的内容。
+- 维护者标签分流：`bug` / `enhancement` / `question` 对应模板；`platform:windows`、`platform:linux`、`platform:macos`、`platform:android`、`platform:web` 标平台；`area:editor`、`area:home`、`area:sync`、`area:export`、`area:settings`、`area:build` 标功能区域；信息不足加 `needs-info`，重复问题标 `duplicate` 并链接原 Issue。
+- 反馈由个人维护者尽力响应，不承诺 SLA；不设反馈后端、账号或自动上传。非 GitHub 用户的备用渠道将在正式发布前确定并在 README/帮助页补充。
 - 语言：中文优先，英文也可。

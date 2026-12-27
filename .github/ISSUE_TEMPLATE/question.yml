@@ -1,0 +1,53 @@
+name: 使用问题
+description: 询问用法、排查配置或确认某个行为是否符合预期
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 先看看 [上手指南](https://github.com/phonedu/Pixweft/blob/main/docs/USER-GUIDE.md)、[FAQ](https://github.com/phonedu/Pixweft/blob/main/docs/FAQ.md) 与 [已知限制](https://github.com/phonedu/Pixweft/blob/main/docs/LIMITS.md)，可能已有现成答案。
+        > 安全漏洞请使用「安全漏洞（私密报告）」入口；不要粘贴令牌、密码、私有仓库地址、真实作品或未公开工程。
+  - type: textarea
+    id: question
+    attributes:
+      label: 问题描述
+      description: 你正在做什么、卡在哪里、希望得到什么结果？
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已尝试的步骤（可选）
+      description: 例如已查看的文档、已重试的操作或排除的配置
+    validations:
+      required: false
+  - type: input
+    id: app-version
+    attributes:
+      label: 版本（可选）
+      description: 「设置 → 关于」里显示的版本与构建号
+      placeholder: 0.1.13 / 20261227.06
+    validations:
+      required: false
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - 不适用 / 仅文档或流程问题
+        - Windows
+        - Linux
+        - macOS
+        - Android
+        - 官网测试入口（Web）
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏诊断信息（可选）
+      description: 可从「设置 → 帮助与反馈 → 本机诊断记录」复制 Markdown 或导出诊断包；粘贴前请检查并按需删减。
+      render: markdown
+    validations:
+      required: false

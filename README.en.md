@@ -167,6 +167,8 @@ npm run build:android    # Android arm64 self-signed APK (needs signing env + SD
 
 No backend or database is required; any HTTPS static host can serve the website test entry/dev Web shell; official products are desktop/Android installers, see [RELEASING.md](docs/RELEASING.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
+- Use the [issue templates](https://github.com/phonedu/Pixweft/issues/new/choose) for bug reports, feature requests, and usage questions; maintainers triage with `platform:*`, `area:*`, and `needs-info` labels (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- You may attach sanitized diagnostics copied or exported from Settings → Help & Feedback; review and remove tokens, passwords, private repository URLs, and real artwork first.
 - Report security vulnerabilities privately through GitHub Security Advisories; see [SECURITY.md](SECURITY.md).
 - Do not use real artwork as test samples; use temporary directories or generated fixtures.
 - Contributions are welcome in Chinese or English.

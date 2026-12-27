@@ -169,7 +169,7 @@ npm run build:android    # Android arm64 自签 APK（需签名环境与 Android
 │  └─ web/                 # 原生 ES module Web 壳（三端共用）
 ├─ scripts/                # 门禁、浏览器验收、本地服务与发布脚本
 ├─ docs/                   # 公开文档与截图资源
-├─ .github/workflows/      # CI 与 Release 流水线
+├─ .github/                # Issue 模板、CI 与 Release 流水线
 ├─ package.json            # 脚本与门禁入口
 └─ LICENSE / NOTICE        # MPL-2.0
 ```
@@ -178,7 +178,9 @@ npm run build:android    # Android arm64 自签 APK（需签名环境与 Android
 
 欢迎 bug 修复、安全问题和有明确需求的功能 PR；Issue/PR 使用中文或英文均可。
 
+- 提交问题请使用 [Issue 模板](https://github.com/phonedu/Pixweft/issues/new/choose)（Bug 报告 / 功能建议 / 使用问题）；维护者按 `platform:*`、`area:*` 与 `needs-info` 标签分流，见 [CONTRIBUTING.md](CONTRIBUTING.md#安全与问题报告)。
 - 开发环境、门禁与提交约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，路线图见 [ROADMAP.md](ROADMAP.md)。
+- 有需要可附上从「设置 → 帮助与反馈」复制或导出的脱敏诊断信息；请先检查并删去令牌、密码、私有仓库地址与真实作品。
 - 安全漏洞请通过 GitHub Security Advisories 私密报告，不要公开利用细节或真实作品，见 [SECURITY.md](SECURITY.md)。
 - 提交使用 DCO（`git commit -s`），不要求 CLA。
 - 不要用真实作品做测试样本；使用临时目录或生成的样本工程。

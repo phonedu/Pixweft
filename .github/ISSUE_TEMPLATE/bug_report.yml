@@ -1,0 +1,94 @@
+name: Bug 报告
+description: 报告可复现的缺陷、崩溃或行为异常
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 请先删去或替换为临时样本：不要粘贴真实作品、令牌、密码、私有仓库地址或原生日志真实路径。
+        > 安全漏洞请使用「安全漏洞（私密报告）」入口，不要公开提交。
+  - type: input
+    id: app-version
+    attributes:
+      label: 版本
+      description: 「设置 → 关于」里显示的版本号
+      placeholder: 0.1.13
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: 构建号（BUILD）
+      description: 「设置 → 关于」里显示的构建号
+      placeholder: 20261227.06
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Android
+        - 官网测试入口（Web）
+    validations:
+      required: true
+  - type: dropdown
+    id: install-source
+    attributes:
+      label: 获取方式
+      options:
+        - GitHub Release 安装包
+        - 自行构建
+        - 官网测试入口
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请尽量用临时构造的样本工程描述最短步骤
+      placeholder: |
+        1. 打开 / 新建……
+        2. 执行……
+        3. 观察到……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏诊断信息（可选）
+      description: 可从「设置 → 帮助与反馈 → 本机诊断记录」复制 Markdown 或导出诊断包；粘贴前请检查并按需删减，不要粘贴令牌、密码、私有仓库地址或真实作品。
+      render: markdown
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 例如截图、相关日志片段（请先脱敏）或其他上下文
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已检查内容，不含令牌、密码、私有仓库地址、真实作品或未公开工程
+          required: true
