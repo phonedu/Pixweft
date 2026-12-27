@@ -931,6 +931,10 @@ function closeTopBackLayer() {
     $('#canvas-cancel').click();
     return true;
   }
+  if (!$('#library-move-dialog').hidden) {
+    $('#library-move-cancel').click();
+    return true;
+  }
   if (!$('#project-action-dialog').hidden) {
     $('#project-action-cancel').click();
     return true;

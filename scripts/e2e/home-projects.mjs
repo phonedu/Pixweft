@@ -667,6 +667,302 @@ export async function run(ctx) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.waitForTimeout(120);
     });
+    await runStep("home library follows views, sort, search, categories and archive locally", async () => {
+      const fresh = await browser.newContext({ acceptDownloads: true, serviceWorkers: "block" });
+      try {
+        const p = await fresh.newPage();
+        p.on("pageerror", (error) => pageErrors.push(`home-library: ${String(error)}`));
+        await p.goto(`${base}/?debug=1`);
+        await waitSession(p);
+        await newCanvas(p, 16, 16, "Alpha");
+        await saveNow(p);
+        await newCanvas(p, 32, 24, "Beta");
+        await saveNow(p);
+        await newCanvas(p, 8, 8, "Gamma");
+        await saveNow(p);
+        const before = await readProjectRecords(p);
+        assert(before.length === 3, "home library fixture did not save three projects");
+
+        await p.locator("#btn-home").click();
+        await p.waitForSelector("#projects-dialog:not([hidden])");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        // All projects render at once (no four-card fold) and derived metadata is present.
+        const metaAlpha = await p.locator('.project-item', { hasText: "Alpha" }).locator(".project-meta").textContent();
+        assert(/16 × 16/.test(metaAlpha) && /未分类/.test(metaAlpha) && /(B|KB|MB)$/.test(metaAlpha),
+          `card metadata missing derived stats: ${metaAlpha}`);
+        assert(await p.locator("#projects-more").isHidden(), "old expand-all button should stay hidden");
+        // Legacy records without derived stats are backfilled from their bytes on Home.
+        await p.evaluate(() => new Promise((resolve, reject) => {
+          const req = indexedDB.open("pixeltool");
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction(["projectMeta"], "readwrite");
+            const os = tx.objectStore("projectMeta");
+            const all = os.getAll();
+            all.onsuccess = () => {
+              for (const rec of all.result) {
+                delete rec.width;
+                delete rec.height;
+                delete rec.frameCount;
+                os.put(rec);
+              }
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          };
+          req.onerror = () => reject(req.error);
+        }));
+        await p.evaluate(() => document.querySelector("#projects-cancel").click());
+        await p.waitForFunction(() => document.querySelector("#projects-dialog").hidden);
+        await p.locator("#btn-home").click();
+        await p.waitForSelector("#projects-dialog:not([hidden])");
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-item .project-meta")]
+          .some((el) => /16 × 16/.test(el.textContent || "")));
+        const backfilled = await p.evaluate(() => new Promise((resolve, reject) => {
+          const req = indexedDB.open("pixeltool");
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction(["projectMeta"], "readonly");
+            const all = tx.objectStore("projectMeta").getAll();
+            all.onsuccess = () => resolve(all.result.map((rec) => [rec.width, rec.height, rec.frameCount]));
+            tx.onerror = () => reject(tx.error);
+          };
+          req.onerror = () => reject(req.error);
+        }));
+        assert(backfilled.some((stats) => stats[0] === 16 && stats[1] === 16 && stats[2] === 1),
+          `legacy project stats were not backfilled: ${JSON.stringify(backfilled)}`);
+
+        // Search by dimension, category, and empty state with a clear button.
+        await p.locator("#home-search").fill("32x24");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
+          && /Beta/.test(document.querySelector("#projects-list").textContent));
+        await p.locator("#home-search").fill("未分类");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        await p.locator("#home-search").fill("没有这个工程");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 0
+          && Boolean(document.querySelector("#hClearQ")));
+        await p.locator("#hClearQ").click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3
+          && document.querySelector("#home-search").value === "");
+
+        // List view + name sort persist across a reload.
+        await p.locator('#libView [data-lv="list"]').click();
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:name"]').click();
+        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
+          && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta,Gamma");
+        assert(await p.evaluate(() => localStorage.getItem("pixeltool:library:view")) === "list",
+          "view preference not stored locally");
+        await p.reload();
+        await waitSession(p);
+        await p.locator("#btn-home").click();
+        await p.waitForSelector("#projects-dialog:not([hidden])");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        const restored = await p.evaluate(() => ({
+          view: document.querySelector("#projects-list").dataset.lv,
+          sort: document.querySelector("#libSortTxt").textContent,
+          names: [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(","),
+        }));
+        assert(restored.view === "list" && restored.sort === "名称" && restored.names === "Alpha,Beta,Gamma",
+          `view/sort preference did not survive reload: ${JSON.stringify(restored)}`);
+
+        // Size sort + timeline grouping.
+        await p.locator("#libSort").click();
+        await p.locator('#library-menu [data-libact="lsort:size"]').click();
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Beta,Alpha,Gamma");
+        await p.locator('#libView [data-lv="time"]').click();
+        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "time"
+          && document.querySelectorAll(".tgroup").length >= 1
+          && document.querySelectorAll(".project-item").length === 3);
+        await p.locator('#libView [data-lv="grid"]').click();
+        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "grid");
+
+        // Create a local-only category, move Alpha into it.
+        await p.locator("#chipAdd").click();
+        await p.waitForSelector("#project-action-dialog:not([hidden])");
+        await p.locator("#project-action-name").fill("角色");
+        await p.locator("#project-action-ok").click();
+        await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden
+          && [...document.querySelectorAll("#libChips .lchip")].some((el) => /角色/.test(el.textContent)));
+        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        const alphaCard = p.locator(".project-card", { hasText: "Alpha" });
+        await alphaCard.locator(".project-menu-btn").click();
+        await alphaCard.locator(".project-action", { hasText: "归入分类标签" }).click();
+        await p.waitForSelector("#library-move-dialog:not([hidden])");
+        await p.locator(".library-move-item", { hasText: "角色" }).click();
+        await p.waitForFunction(() => document.querySelector("#library-move-dialog").hidden);
+        const localMeta = await p.evaluate(() => JSON.parse(localStorage.getItem("pixeltool:library:meta") || "{}"));
+        assert(Object.values(localMeta).some((entry) => entry.category && entry.category !== "inbox"),
+          "category assignment not stored locally");
+        await p.locator("#libChips .lchip", { hasText: "角色" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
+          && /Alpha/.test(document.querySelector("#projects-list").textContent));
+
+        // Archive from card menu, check archive empty/non-empty states, restore.
+        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        const betaCard = p.locator(".project-card", { hasText: "Beta" });
+        await betaCard.locator(".project-menu-btn").click();
+        await betaCard.locator(".project-action", { hasText: "归档" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
+        await p.locator("#libChips .lchip", { hasText: "归档" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
+          && /Beta/.test(document.querySelector("#projects-list").textContent));
+        const archivedCard = p.locator(".project-card", { hasText: "Beta" });
+        await archivedCard.locator(".project-menu-btn").click();
+        await archivedCard.locator(".project-action", { hasText: "恢复归档" }).click();
+        await p.waitForFunction(() => document.querySelector("#projects-list .empty")
+          && /归档是空的/.test(document.querySelector("#projects-list").textContent));
+
+        // Card menu export opens the normal export dialog for that project.
+        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        const gammaCard = p.locator(".project-card", { hasText: "Gamma" });
+        await gammaCard.locator(".project-menu-btn").click();
+        await gammaCard.locator(".project-action", { hasText: "导出…" }).click();
+        await p.waitForSelector("#export-dialog:not([hidden])", { timeout: 10000 });
+        await p.locator("#export-cancel").click();
+        await p.waitForFunction(() => document.querySelector("#export-dialog").hidden);
+        await p.locator("#btn-home").click();
+        await p.waitForSelector("#projects-dialog:not([hidden])");
+
+        // Editing bytes were never touched by local library metadata.
+        const after = await readProjectRecords(p);
+        const byId = new Map(before.map((rec) => [rec.id, rec]));
+        assert(after.length === 3 && after.every((rec) => byId.get(rec.id)?.bytes.join(",") === rec.bytes.join(",")),
+          "library metadata wrote into .pxproj bytes");
+
+        // Narrow layout: funnel owns view/sort, title row hides duplicate new.
+        await p.setViewportSize({ width: 390, height: 844 });
+        await p.waitForTimeout(120);
+        const narrow = await p.evaluate(() => ({
+          filter: getComputedStyle(document.querySelector("#libFilter")).display,
+          view: getComputedStyle(document.querySelector("#libView")).display,
+          sort: getComputedStyle(document.querySelector("#libSort")).display,
+          newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
+        }));
+        assert(narrow.filter !== "none" && narrow.view === "none" && narrow.sort === "none" && narrow.newBtn === "none",
+          `narrow library toolbar wrong: ${JSON.stringify(narrow)}`);
+        await p.locator("#libFilter").click();
+        await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
+          && /视图/.test(document.querySelector("#library-menu").textContent)
+          && /排序/.test(document.querySelector("#library-menu").textContent));
+        await p.locator('#library-menu [data-libact="lview:list"]').click();
+        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
+          && document.querySelector("#library-menu").hidden);
+        await p.locator("#libFilter").click();
+        await p.locator('#library-menu [data-libact="lsort:edit"]').click();
+        await p.waitForFunction(() => localStorage.getItem("pixeltool:library:sort") === "edit");
+      } finally {
+        await fresh.close();
+      }
+    });
+    await runStep("home library bulk actions export and delete", async () => {
+      const fresh = await browser.newContext({ acceptDownloads: true, serviceWorkers: "block" });
+      try {
+        const p = await fresh.newPage();
+        p.on("pageerror", (error) => pageErrors.push(`home-bulk: ${String(error)}`));
+        await p.goto(`${base}/?debug=1`);
+        await waitSession(p);
+        for (const [w, h, name] of [[16, 16, "One"], [24, 24, "Two"], [32, 32, "Three"]]) {
+          await newCanvas(p, w, h, name);
+          await saveNow(p);
+        }
+        await p.locator("#btn-home").click();
+        await p.waitForSelector("#projects-dialog:not([hidden])");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        await p.locator("#libChips .lchip", { hasText: "未分类" }).click();
+        await p.locator("#chipAdd").click();
+        await p.waitForSelector("#project-action-dialog:not([hidden])");
+        await p.locator("#project-action-name").fill("组图");
+        await p.locator("#project-action-ok").click();
+        await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden);
+        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+
+        // More menu enters multi-select; pick two, move both into a category.
+        await p.locator("#libMore").click();
+        await p.locator('#library-menu [data-libact="select"]').click();
+        await p.waitForFunction(() => document.querySelector("#home-lib").dataset.sel === "1");
+        assert(await p.locator("#selBar").isVisible(), "selection bar did not appear");
+        await p.locator('#selAll').click();
+        await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 3");
+        await p.locator("#selAll").click();
+        await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 0");
+        for (const name of ["One", "Two"]) {
+          await p.locator(".project-card", { hasText: name }).locator(".hc-check").click();
+        }
+        await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 2");
+        await p.locator('#selBar [data-selact="move"]').click();
+        await p.waitForSelector("#library-move-dialog:not([hidden])");
+        await p.locator(".library-move-item", { hasText: "组图" }).click();
+        await p.waitForFunction(() => document.querySelector("#library-move-dialog").hidden
+          && document.querySelector("#home-lib").dataset.sel === "0");
+
+        // Bulk archive and restore from the archive tab.
+        await p.locator("#libChips .lchip", { hasText: "组图" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
+        await p.locator("#libMore").click();
+        await p.locator('#library-menu [data-libact="select"]').click();
+        await p.locator("#selAll").click();
+        await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 2");
+        assert((await p.locator('#selBar [data-selact="archive"]').textContent()) === "归档",
+          "bulk archive label wrong in active category");
+        await p.locator('#selBar [data-selact="archive"]').click();
+        await p.waitForFunction(() => document.querySelector("#projects-list .empty")
+          && /这个分类标签下还没有工程/.test(document.querySelector("#projects-list").textContent));
+        await p.locator("#libChips .lchip", { hasText: "归档" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
+        await p.locator("#libMore").click();
+        await p.locator('#library-menu [data-libact="select"]').click();
+        await p.locator("#selAll").click();
+        await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 2");
+        assert((await p.locator('#selBar [data-selact="archive"]').textContent()) === "恢复归档",
+          "bulk archive label wrong in archive tab");
+        await p.locator('#selBar [data-selact="archive"]').click();
+        await p.waitForFunction(() => document.querySelector("#projects-list .empty")
+          && /归档是空的/.test(document.querySelector("#projects-list").textContent));
+
+        // Bulk export ZIP with the two category projects.
+        await p.locator("#libChips .lchip", { hasText: "组图" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
+        await p.locator("#libMore").click();
+        await p.locator('#library-menu [data-libact="select"]').click();
+        await p.locator("#selAll").click();
+        await p.locator('#selBar [data-selact="export"]').click();
+        const download = await p.waitForEvent("download");
+        assert(/\.zip$/.test(download.suggestedFilename()), `bulk export name is ${download.suggestedFilename()}`);
+        const entries = readStoredZip(readFileSync(await download.path()));
+        assert(entries.length === 2 && entries.every((e) => e.name.endsWith(".pxproj") && e.data.slice(0, 2).toString() === "PK"),
+          `bulk export ZIP wrong: ${JSON.stringify(entries.map((e) => e.name))}`);
+        await p.waitForFunction(() => document.querySelector("#home-lib").dataset.sel === "0");
+
+        // Bulk delete two projects and clean their local category/archive entries.
+        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        await p.locator("#libMore").click();
+        await p.locator('#library-menu [data-libact="select"]').click();
+        for (const name of ["Two", "Three"]) {
+          await p.locator(".project-card", { hasText: name }).locator(".hc-check").click();
+        }
+        await p.locator('#selBar [data-selact="del"]').click();
+        await p.waitForSelector("#project-action-dialog:not([hidden])");
+        assert(/删除 2 个工程/.test(await p.locator("#project-action-title").textContent()),
+          "bulk delete confirmation title wrong");
+        await p.locator("#project-action-ok").click();
+        await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden
+          && document.querySelectorAll(".project-item").length === 1);
+        const records = await readProjectRecords(p);
+        assert(records.length === 1 && records[0].name === "One", "bulk delete left the wrong records");
+        const metaMap = await p.evaluate(() => JSON.parse(localStorage.getItem("pixeltool:library:meta") || "{}"));
+        const leftover = records.filter((rec) => Object.hasOwn(metaMap, rec.id));
+        assert(leftover.length <= 1 && !Object.keys(metaMap).some((id) => !records.some((rec) => rec.id === id)),
+          "deleted projects kept local library metadata");
+      } finally {
+        await fresh.close();
+      }
+    });
     await runStep("mobile Home bottom capsule navigates, dedupes and respects themes and dialogs", async () => {
       const mctx = await browser.newContext({
         viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1,

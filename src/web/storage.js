@@ -108,20 +108,39 @@ function run(storeName, mode, fn) {
   );
 }
 
+function statFieldsFrom(stats) {
+  const out = {};
+  if (!stats || typeof stats !== 'object') return out;
+  for (const key of ['width', 'height', 'frameCount']) {
+    const value = stats[key];
+    if (Number.isInteger(value) && value > 0) out[key] = value;
+  }
+  return out;
+}
+
 /**
- * @returns {Promise<Array<{id: string, name: string, updatedAt: number, size: number}>>}
+ * @returns {Promise<Array<{id: string, name: string, updatedAt: number, size: number, width?: number, height?: number, frameCount?: number}>>}
  */
 export async function listProjects() {
   const all = await run(META, 'readonly', (store) => store.getAll());
   return (all || [])
-    .map((rec) => ({
-      id: rec.id,
-      name: rec.name,
-      updatedAt: rec.updatedAt,
-      size: rec.size || 0,
-      thumbnail: rec.thumbnail || null,
-      schemaVersion: rec.schemaVersion || 1,
-    }))
+    .map((rec) => {
+      const entry = {
+        id: rec.id,
+        name: rec.name,
+        updatedAt: rec.updatedAt,
+        size: rec.size || 0,
+        thumbnail: rec.thumbnail || null,
+        schemaVersion: rec.schemaVersion || 1,
+      };
+      const stats = statFieldsFrom(rec);
+      if (stats.width && stats.height) {
+        entry.width = stats.width;
+        entry.height = stats.height;
+      }
+      if (stats.frameCount) entry.frameCount = stats.frameCount;
+      return entry;
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
@@ -138,7 +157,7 @@ export async function loadProject(id) {
  * record is newer, another tab wrote it and this save is refused instead of
  * silently overwriting. Returns the new `updatedAt`.
  */
-export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thumbnail = null) {
+export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thumbnail = null, stats = undefined) {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     let tx;
@@ -169,8 +188,17 @@ export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thu
       }
       const previous = existing && existing.updatedAt ? existing.updatedAt : 0;
       updatedAt = Math.max(Date.now(), previous + 1);
+      // `undefined` keeps previously derived stats (rename/thumbnail writes);
+      // `null` explicitly clears them when the bytes changed elsewhere.
+      const statFields = stats === undefined
+        ? statFieldsFrom(existing)
+        : statFieldsFrom(stats);
       // Preserve unknown record fields; bytes/name are the authoritative pair.
       const record = { ...(existing || {}), id, name, bytes, updatedAt, schemaVersion: 1 };
+      for (const key of ['width', 'height', 'frameCount']) {
+        if (statFields[key]) record[key] = statFields[key];
+        else delete record[key];
+      }
       const thumb = thumbnail ?? existing?.thumbnail;
       if (thumb) record.thumbnail = thumb;
       else delete record.thumbnail;
@@ -182,6 +210,7 @@ export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thu
         size: bytes?.byteLength || 0,
         thumbnail: thumb || null,
         schemaVersion: 1,
+        ...statFields,
       });
     };
     tx.oncomplete = () => resolve(updatedAt);
@@ -191,7 +220,7 @@ export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thu
 }
 
 /** Create a new project atomically; refuse an existing id instead of overwriting it. */
-export async function createProject(id, name, bytes, thumbnail = null) {
+export async function createProject(id, name, bytes, thumbnail = null, stats = null) {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     let tx;
@@ -213,7 +242,8 @@ export async function createProject(id, name, bytes, thumbnail = null) {
         return;
       }
       updatedAt = Date.now();
-      const record = { id, name, bytes, updatedAt, schemaVersion: 1 };
+      const statFields = statFieldsFrom(stats);
+      const record = { id, name, bytes, updatedAt, schemaVersion: 1, ...statFields };
       if (thumbnail) record.thumbnail = thumbnail;
       projects.add(record);
       meta.add({
@@ -223,6 +253,7 @@ export async function createProject(id, name, bytes, thumbnail = null) {
         size: bytes?.byteLength || 0,
         thumbnail: thumbnail || null,
         schemaVersion: 1,
+        ...statFields,
       });
     };
     tx.oncomplete = () => resolve(updatedAt);
@@ -268,6 +299,34 @@ export async function saveThumbnail(id, thumbnail) {
       };
     };
     tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Merge derived display metadata into projectMeta without touching bytes/time. */
+export async function updateProjectMeta(id, patch) {
+  if (!id || !patch) return false;
+  const fields = statFieldsFrom(patch);
+  if (!Object.keys(fields).length) return false;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    let tx;
+    try {
+      tx = db.transaction(META, 'readwrite', { durability: 'strict' });
+    } catch {
+      tx = db.transaction(META, 'readwrite');
+    }
+    const meta = tx.objectStore(META);
+    let found = false;
+    const req = meta.get(id);
+    req.onsuccess = () => {
+      const prev = req.result;
+      if (!prev) return;
+      found = true;
+      meta.put({ ...prev, ...fields });
+    };
+    tx.oncomplete = () => resolve(found);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });

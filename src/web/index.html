@@ -869,12 +869,16 @@
           <span class="home-sub">跨设备像素编辑器 · 本地优先</span>
         </span>
       </div>
+      <label class="home-search">
+        <span class="hs-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg></span>
+        <input id="home-search" type="search" placeholder="搜索工程名、尺寸或分类标签…" autocomplete="off" aria-label="搜索工程">
+        <button id="home-search-clear" type="button" aria-label="清空搜索">×</button>
+      </label>
       <div class="home-actions">
         <button id="home-sync" class="home-sync" type="button" title="同步设置" aria-label="同步设置">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 0 0 .6-8.96A6 6 0 0 0 6.4 9.5 4.5 4.5 0 0 0 7 19Z"/><path d="m9 13 2 2 4-4"/></svg>
           <span class="home-sync-label">同步</span>
         </button>
-        <button id="projects-new" class="home-new" type="button">新建</button>
         <button id="gallery-settings" class="home-settings" type="button">设置</button>
       </div>
     </header>
@@ -891,13 +895,57 @@
         <p id="home-hero-meta" class="home-hero-meta">—</p>
       </div>
     </section>
-    <div class="home-section-head">
-      <h2>最近工程</h2><span id="projects-count" class="home-count"></span>
-    </div>
-    <ul id="projects-list" class="gallery-grid home-grid"></ul>
-    <div class="home-more"><button id="projects-more" type="button" hidden>展开全部工程</button></div>
+    <section id="home-lib" class="lib" data-sel="0">
+      <div class="lib-head">
+        <div class="lib-seg" id="libView" role="group" aria-label="工程视图">
+          <button type="button" data-lv="grid" class="is-on" aria-pressed="true" title="网格视图" aria-label="网格视图"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
+          <button type="button" data-lv="list" aria-pressed="false" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <button type="button" data-lv="time" aria-pressed="false" title="时间轴视图" aria-label="时间轴视图"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
+        </div>
+        <div class="lib-title-wrap">
+          <h2 id="libTitle">全部工程</h2><span id="projects-count" class="home-count"></span>
+          <button id="selAll" class="lib-selall" type="button" hidden>全选</button>
+        </div>
+        <div class="lib-tools">
+          <button id="libFilter" class="lib-filter" type="button" title="筛选与视图" aria-label="筛选与视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></svg><span>筛选</span></button>
+          <button id="libSort" class="lib-sort" type="button" title="排序：最近修改"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">最近修改</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
+          <button id="projects-new" class="home-new lib-new" type="button">+ 新建</button>
+        </div>
+      </div>
+      <div class="lib-chips-wrap">
+        <div id="libChips" class="lib-chips" role="group" aria-label="分类标签"></div>
+        <button id="chipAdd" class="lib-chip-add" type="button" aria-label="新建分类标签" title="新建分类标签">+ 分类标签</button>
+      </div>
+      <ul id="projects-list" class="gallery-grid home-grid"></ul>
+      <div class="home-more"><button id="projects-more" type="button" hidden>展开全部工程</button></div>
+      <div id="selBar" class="selbar">
+        <span class="selbar-cnt"><span id="selN">已选 0</span><span class="selbar-tip">分类与归档只在本机</span></span>
+        <div class="selbar-acts">
+          <button type="button" data-selact="move">归入分类标签…</button>
+          <button type="button" data-selact="archive">归档</button>
+          <button type="button" data-selact="export">导出 ZIP…</button>
+          <button type="button" data-selact="del" class="danger">删除…</button>
+        </div>
+        <button id="selDone" type="button">完成</button>
+      </div>
+    </section>
     <div class="home-foot"><span>本地优先 · MPL-2.0</span><span>数据只存本机</span></div>
     <div class="dialog-actions home-close-row" hidden><button id="projects-cancel">关闭</button></div>
+  </div>
+</div>
+
+<div id="library-menu" class="library-menu" role="menu" hidden></div>
+
+<div id="library-move-dialog" class="overlay" hidden>
+  <div class="dialog move-dialog" role="dialog" aria-modal="true" aria-labelledby="library-move-title">
+    <h2 id="library-move-title">归入分类标签</h2>
+    <p id="library-move-message" class="dialog-hint">分类与归档状态会随工程库同步（独立保存在远端元数据里，不写入 .pxproj）；视图与排序偏好仅保留在本机。</p>
+    <div id="library-move-list" class="library-move-list" role="radiogroup" aria-label="分类标签"></div>
+    <div class="dialog-actions">
+      <button id="library-move-new" type="button">新建分类标签…</button>
+      <button id="library-move-cancel" type="button">取消</button>
+    </div>
   </div>
 </div>
 
@@ -1171,7 +1219,7 @@
             <p class="settings-section">同步 · 私有仓库</p>
             <button class="settings-help-btn" type="button" aria-expanded="false" aria-controls="settings-help-popover" data-help-source="settings-help-text-6" aria-label="同步 · 私有仓库 说明"><span class="settings-help-mark" aria-hidden="true">?</span>说明</button>
           </div>
-          <div class="settings-help-source" id="settings-help-text-6" hidden>凭据只保存在本机；同步只读写远端目录的 projects/ 子目录。网页/PWA 可选 Gitee/GitHub 私有仓库（GitHub 需要带 repo 权限的访问令牌）；WebDAV 仅在桌面/Android 壳可选（地址 + 用户名 + 密码/应用密码），且需要服务端允许跨域（CORS）并信任其 HTTPS 证书，自签证书不会被绕过；不返回 CORS 头的服务端（如坚果云）需等待原生传输代理。「同步全部工程」覆盖整个本机工程库；首次同步先给预览，删除不会传播到云端。</div>
+          <div class="settings-help-source" id="settings-help-text-6" hidden>凭据只保存在本机；同步只读写远端目录的 projects/ 子目录。网页/PWA 可选 Gitee/GitHub 私有仓库（GitHub 需要带 repo 权限的访问令牌）；WebDAV 仅在桌面/Android 壳可选（地址 + 用户名 + 密码/应用密码），且需要服务端允许跨域（CORS）并信任其 HTTPS 证书，自签证书不会被绕过；不返回 CORS 头的服务端（如坚果云）需等待原生传输代理。「同步全部工程」覆盖整个本机工程库，并同步分类标签与归档状态（独立存放在 projects/library.json，不写入 .pxproj）；视图与排序偏好仅保留本机。首次同步先给预览，删除不会传播到云端；分类/归档冲突按工程记录的新旧合并，不整份覆盖。</div>
           <div class="settings-group">
             <label class="settings-row field"><span>同步后端</span>
               <select id="sync-provider">

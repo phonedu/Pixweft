@@ -9,6 +9,12 @@
 - 无头 CLI（`pixel-cli`，源码构建，未随安装包分发）新增 `qa <file>` 与 `batch <file> --out-dir <dir>`：`qa` 输出单个 QA JSON（结构检查、逐帧透明/不透明统计、警告/错误、`ok`），`batch` 一次完成 QA、所选帧 PNG 与精灵表 PNG+JSON 导出并输出包含 SHA-256 的单个 JSON；复用现有渲染与精灵表预设/模板/内边距/外扩语义，只读打开工程不修改 `.pxproj`，新增 QA 失败退出码 `6`（`qa`/`batch` 失败时仍向 stdout 输出 JSON）。细节见 `docs/CLI.md`。
 - 命令契约导出：`pixel-core` 从 `Edit` 与 `COMMAND_VERSIONS` 生成 Draft 2020-12 JSON Schema（完整信封与 47 条命令的 id、接受版本、参数字段/必需项/枚举/范围）；新增 `pixel-cli schema [--command <id>]` 输出单个 JSON，未知命令退出 `3`；WASM 导出 `command_schema_json()` / `command_schema_for_json(id)` 复用同一生成函数。细节见 `docs/CLI.md`。
 - 本地 MCP：新增 `pixel-ai`（仅从源码构建、手动启动、只监听 `127.0.0.1`），提供 JSON-RPC 2.0 / Streamable HTTP `POST /mcp`、token 鉴权、Host/Origin 校验、`X-Pixweft-Confirm` 首连确认与覆盖/大批量操作二次确认；25 个工具覆盖文档创建/检查/渲染/diff/QA/导出（base64，不落盘）、原子事务、撤销/重做、选区 mask 与 15 个命令直通（输入 schema 同源于 `pixel-core::schema`）。CLI 与 MCP 通过新共享 crate `pixel-qa` 输出同一 QA 报告；新增 30 条离线评测（`npm run test:ai`）。细节见 `docs/MCP.md`。
+- 首页工程库按原型重构：全部工程直接展示，支持按名称、画布尺寸、分类标签与体积搜索，提供分类标签（未分类/自定义/归档）、网格/列表/时间轴三视图与最近修改/名称/画布尺寸排序、卡片菜单、多选批量归入分类/归档/导出 ZIP/删除，以及窄屏筛选与排序菜单；画布尺寸与帧数从工程文件派生回填。
+- 分类标签与归档状态随工程库同步：Gitee、GitHub、WebDAV 通过独立远端文件 `projects/library.json` 合并分类及每个工程的分类/归档，按更新时间逐项收敛，条件写冲突时重读再合并；远端文件损坏或版本不支持时拒绝覆盖。视图、排序与筛选偏好仅保存在本机，`.pxproj` 格式与内容不变。
+
+### 变更
+
+- 开发版 BUILD `20261227.01`，Service Worker 缓存版本 `pixweft-v135`。
 
 ## 0.1.13 — 2026-12-26
 

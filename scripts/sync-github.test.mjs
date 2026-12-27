@@ -188,3 +188,29 @@ test('the library sync uploads every project to GitHub', async () => {
   assert.equal(out.uploaded.length, 2);
   assert.deepEqual(server.keys(repo), ['p-1', 'p-2']);
 });
+
+test('GitHub library sync reads and writes the organization sidecar', async () => {
+  const storage = device('github');
+  const server = createFakeGitHubServer();
+  const one = { projectId: 'p-1', name: 'One', bytes: enc('one'), hash: await hashBytes(enc('one')) };
+  const meta = {
+    version: 1,
+    categories: [{ id: 'inbox', name: '未分类', updatedAt: 0 }, { id: 'cat-a', name: '角色', updatedAt: 1 }],
+    projects: { 'p-1': { category: 'cat-a', archived: true, updatedAt: 2 } },
+  };
+  const out = await withFetch(server.fetchImpl, () =>
+    syncLibrary({ projects: [one], confirm: true, libraryMeta: meta }, { storage }));
+  assert.equal(out.libraryMeta.uploaded, true);
+  assert.ok(server.getFile(repo, 'library.json'));
+
+  const other = device('github');
+  const empty = { version: 1, categories: [], projects: {} };
+  const pulled = await withFetch(server.fetchImpl, () =>
+    syncLibrary({ projects: [one], confirm: true, libraryMeta: empty }, { storage: other }));
+  assert.equal(pulled.libraryMeta.uploaded, false);
+  assert.ok(pulled.libraryMeta.merged.categories.some((item) => item.id === 'cat-a'));
+  assert.equal(pulled.libraryMeta.merged.projects['p-1'].archived, true);
+  const listProvider = createGithubProvider({ repo, token: 't', fetchImpl: server.fetchImpl });
+  const listed = await listProvider.list();
+  assert.equal(listed.some((file) => file.key === 'library.json'), false);
+});

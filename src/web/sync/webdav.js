@@ -16,6 +16,8 @@ import {
   SYNC_MAX_BYTES,
   SYNC_REMOTE_DIR,
   SYNC_TIMEOUT_MS,
+  SYNC_LIBRARY_META_FILE,
+  SYNC_LIBRARY_META_MAX_BYTES,
 } from './config.js';
 import { SYNC_ERROR, SyncError } from './provider.js';
 
@@ -156,6 +158,7 @@ export function createWebDavProvider({
     throw new SyncError(SYNC_ERROR.INVALID, '远端目录不能包含空段、. 或 ..');
   }
   const dirPath = `${endpoint}/${segments.map(encodeURIComponent).join('/')}`;
+  const metaUrl = `${dirPath}/${encodeURIComponent(SYNC_LIBRARY_META_FILE)}`;
   const auth = encodeBasic(username, password);
   // Track MKCOL progress per prefix so a nested directory is created once.
   const readyDirs = new Set();
@@ -276,6 +279,69 @@ export function createWebDavProvider({
     return { sha: etag || null };
   }
 
+  async function metaEtagFallback() {
+    const head = await request(metaUrl, { method: 'HEAD' });
+    if (head.status === 404) return null;
+    if (!head.ok) throw errorFor(head.status, '读取分类与归档');
+    const direct = normalizeEtag(head.headers.get('etag'));
+    if (direct) return direct;
+    const res = await request(metaUrl, {
+      method: 'PROPFIND',
+      headers: {
+        Depth: '0',
+        'content-type': 'application/xml; charset=utf-8',
+      },
+      body: '<?xml version="1.0" encoding="utf-8"?>'
+        + '<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>',
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw errorFor(res.status, '读取分类与归档');
+    const xml = await res.text();
+    const match = xml.match(/<(?:[A-Za-z0-9_-]+:)?getetag\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?getetag>/i);
+    return match ? normalizeEtag(xmlText(match[1])) : null;
+  }
+
+  async function getLibraryMeta() {
+    const head = await request(metaUrl, { method: 'HEAD' });
+    if (head.status === 404) return null;
+    if (!head.ok) throw errorFor(head.status, '读取分类与归档');
+    const declared = Number(head.headers.get('content-length') || 0);
+    if (declared > SYNC_LIBRARY_META_MAX_BYTES) {
+      throw new SyncError(SYNC_ERROR.TOO_LARGE, '分类与归档元数据超过大小上限');
+    }
+    const res = await request(metaUrl, { method: 'GET' });
+    if (!res.ok) throw errorFor(res.status, '读取分类与归档');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > SYNC_LIBRARY_META_MAX_BYTES) {
+      throw new SyncError(SYNC_ERROR.TOO_LARGE, '分类与归档元数据超过大小上限');
+    }
+    let sha = normalizeEtag(res.headers.get('etag') || head.headers.get('etag'));
+    if (!sha) sha = await metaEtagFallback();
+    if (!sha) throw new SyncError(SYNC_ERROR.REMOTE, 'WebDAV 未返回 ETag，无法安全条件写');
+    return { bytes, sha, size: bytes.length };
+  }
+
+  async function putLibraryMeta(bytes, sha) {
+    if (!bytes || typeof bytes.length !== 'number') {
+      throw new SyncError(SYNC_ERROR.REMOTE, '分类与归档元数据为空');
+    }
+    if (bytes.length > SYNC_LIBRARY_META_MAX_BYTES) {
+      throw new SyncError(SYNC_ERROR.TOO_LARGE, '分类与归档元数据超过大小上限');
+    }
+    await ensureDir();
+    const headers = { 'content-type': 'application/json' };
+    if (sha) headers['If-Match'] = sha;
+    else headers['If-None-Match'] = '*';
+    const res = await request(metaUrl, { method: 'PUT', headers, body: bytes });
+    if (!res.ok) {
+      if (res.status === 409) readyDirs.clear();
+      throw errorFor(res.status, sha ? '更新分类与归档' : '创建分类与归档');
+    }
+    let etag = normalizeEtag(res.headers.get('etag'));
+    if (!etag) etag = await metaEtagFallback();
+    return { sha: etag || null };
+  }
+
   async function remove(key, sha) {
     if (!sha) throw new SyncError(SYNC_ERROR.CONFLICT, '删除远端文件需要 ETag');
     const res = await request(fileUrl(key), {
@@ -295,9 +361,10 @@ export function createWebDavProvider({
     conditionalWrite: true,
     list: true,
     remove: true,
+    libraryMeta: true,
     maxBytes,
     provider: 'webdav',
   });
 
-  return { list, get, put, remove, probe, capabilities, url: endpoint, dir };
+  return { list, get, put, remove, getLibraryMeta, putLibraryMeta, probe, capabilities, url: endpoint, dir };
 }

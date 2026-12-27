@@ -10,6 +10,7 @@
 // reference usage and future providers should extend it rather than copy.
 
 import { SYNC_ERROR, SyncError } from '../src/web/sync/provider.js';
+import { SYNC_LIBRARY_META_FILE } from '../src/web/sync/config.js';
 
 export function createMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -87,6 +88,7 @@ export function createMemoryProvider({ maxBytes = 2 * 1024 * 1024, files = {} } 
     calls.push({ method: 'list' });
     ensureOnline();
     return [...store.entries()]
+      .filter(([key]) => key !== SYNC_LIBRARY_META_FILE)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, entry]) => ({
         id: key,
@@ -144,16 +146,32 @@ export function createMemoryProvider({ maxBytes = 2 * 1024 * 1024, files = {} } 
     return { ok: true };
   }
 
+  async function getLibraryMeta() {
+    try {
+      return await get(SYNC_LIBRARY_META_FILE);
+    } catch (error) {
+      if (error instanceof SyncError && error.code === SYNC_ERROR.NOT_FOUND) return null;
+      throw error;
+    }
+  }
+
+  async function putLibraryMeta(bytes, sha) {
+    return put(SYNC_LIBRARY_META_FILE, bytes, sha);
+  }
+
   return {
     list,
     get,
     put,
     remove,
+    getLibraryMeta,
+    putLibraryMeta,
     probe,
     capabilities: Object.freeze({
       conditionalWrite: true,
       list: true,
       remove: true,
+      libraryMeta: true,
       maxBytes,
       provider: 'memory',
     }),
@@ -196,6 +214,7 @@ export function createFakeGiteeServer({ maxBytes = 2 * 1024 * 1024 } = {}) {
       for (const [mapKey, entry] of files) {
         if (!mapKey.startsWith(`${repo}:`)) continue;
         const key = mapKey.slice(repo.length + 1);
+        if (key === SYNC_LIBRARY_META_FILE) continue;
         rows.push({
           type: 'file',
           name: `${key}.pxproj`,
@@ -451,26 +470,26 @@ export function createFakeGitHubServer({ maxBytes = 2 * 1024 * 1024 } = {}) {
     const dir = parts.slice(0, -1).join('/');
 
     if (method === 'GET') {
-      if (!name.endsWith('.pxproj')) {
+      if (!name.endsWith('.pxproj') && name !== SYNC_LIBRARY_META_FILE) {
         // Directory listing; a missing directory is a 404 like the real API.
         if (!dirs.has(rest)) return jsonResponse(404, { message: 'Not Found' });
         const rows = [];
         for (const [mapKey, entry] of files) {
           if (!mapKey.startsWith(`${repo}:`)) continue;
           const key = mapKey.slice(repo.length + 1);
-          if (key.includes('/')) continue;
+          if (key.includes('/') || key === SYNC_LIBRARY_META_FILE) continue;
           rows.push({ type: 'file', name: `${key}.pxproj`, sha: entry.sha, size: entry.bytes.length });
         }
         return jsonResponse(200, rows);
       }
-      const key = name.slice(0, -'.pxproj'.length);
+      const key = name === SYNC_LIBRARY_META_FILE ? SYNC_LIBRARY_META_FILE : name.slice(0, -'.pxproj'.length);
       const entry = files.get(keyOf(repo, key));
       if (!entry) return jsonResponse(404, { message: 'Not Found' });
       if (entry.bytes.length > 1024 * 1024) {
         // Real GitHub omits the content of files above 1 MiB.
         return jsonResponse(200, {
           type: 'file',
-          name: `${key}.pxproj`,
+          name,
           sha: entry.sha,
           size: entry.bytes.length,
           encoding: 'none',
@@ -479,7 +498,7 @@ export function createFakeGitHubServer({ maxBytes = 2 * 1024 * 1024 } = {}) {
       }
       return jsonResponse(200, {
         type: 'file',
-        name: `${key}.pxproj`,
+        name,
         sha: entry.sha,
         size: entry.bytes.length,
         encoding: 'base64',
@@ -499,10 +518,10 @@ export function createFakeGitHubServer({ maxBytes = 2 * 1024 * 1024 } = {}) {
         dirs.add(dir);
         return jsonResponse(201, { content: { path: rest, sha: `gh-sha-${nextSha++}` } });
       }
-      if (!name.endsWith('.pxproj')) {
+      if (!name.endsWith('.pxproj') && name !== SYNC_LIBRARY_META_FILE) {
         return jsonResponse(422, { message: 'invalid path' });
       }
-      const key = name.slice(0, -'.pxproj'.length);
+      const key = name === SYNC_LIBRARY_META_FILE ? SYNC_LIBRARY_META_FILE : name.slice(0, -'.pxproj'.length);
       const mapKey = keyOf(repo, key);
       const existing = files.get(mapKey);
       if (existing && (!payload.sha || existing.sha !== payload.sha)) {

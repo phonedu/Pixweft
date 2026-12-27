@@ -159,6 +159,8 @@ import {
   importFolderFiles,
   setImportKeepsSettings,
   listLibraryProjects,
+  getLibraryMetaSnapshot,
+  applySyncedLibraryMeta,
   countLibraryProjects,
   applyRemoteToLibrary,
   importRemoteToLibrary,
@@ -621,7 +623,11 @@ async function syncAllProjects({ confirm = false } = {}) {
   try {
     const projects = await listLibraryProjects();
     markOpenProjectDirty(projects);
-    const out = await syncLibrary({ projects, confirm });
+    const out = await syncLibrary({
+      projects,
+      confirm,
+      libraryMeta: getLibraryMetaSnapshot(),
+    });
     if (out.action === 'preview') {
       renderSyncPreview(out.preview);
       toast('首次同步需要确认');
@@ -633,7 +639,12 @@ async function syncAllProjects({ confirm = false } = {}) {
     }
     hideSyncPreview();
     const applied = await applyLibrarySync(out, { expectedSession, expectedRevision });
-    if (applied.imported || applied.updated || applied.conflicted) {
+    let libraryMetaApplied = false;
+    if (out.libraryMeta?.merged) {
+      applySyncedLibraryMeta(out.libraryMeta.merged);
+      libraryMetaApplied = true;
+    }
+    if (applied.imported || applied.updated || applied.conflicted || libraryMetaApplied) {
       // Home may still be on screen behind the settings dialog; refresh the
       // gallery in place so an imported project shows up right away.
       await refreshProjectsList();
@@ -650,6 +661,7 @@ async function syncAllProjects({ confirm = false } = {}) {
         ? `跳过 ${skippedTotal}（${held} 个在后台标签打开，关闭后再同步）`
         : `跳过 ${skippedTotal}`);
     }
+    if (out.libraryMeta?.error) parts.push('分类归档未同步');
     toast(parts.length ? `同步完成：${parts.join(' · ')}` : '工程库已是最新');
   } catch (e) {
     toast(`同步失败：${e.message || e}`);

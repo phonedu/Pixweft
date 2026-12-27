@@ -59,6 +59,7 @@ export function createSaveCoordinator({
     let bytes;
     let revision;
     let thumbnail = null;
+    let stats;
     try {
       // The file must carry the same stable identity the shell syncs under,
       // including for documents opened from pre-v5 records.
@@ -69,6 +70,7 @@ export function createSaveCoordinator({
       // must not be reported as saved.
       revision = prepared.revision;
       thumbnail = prepared.thumbnail ?? null;
+      stats = prepared.stats;
     } catch (error) {
       transition({ status: 'error', error });
       return false;
@@ -87,7 +89,8 @@ export function createSaveCoordinator({
         name,
         bytes,
         doc.recordUpdatedAt,
-        thumbnail
+        thumbnail,
+        stats
       );
       // Snapshots are best-effort and throttled: the main record is written
       // on every save, so the snapshot only needs to be a coarse fallback.
@@ -121,7 +124,7 @@ export function createSaveCoordinator({
         try {
           const copyId = createId();
           const copyName = `${name}（冲突副本）`;
-          const copyUpdatedAt = await store.saveProject(copyId, copyName, bytes, null, thumbnail);
+          const copyUpdatedAt = await store.saveProject(copyId, copyName, bytes, null, thumbnail, stats);
           doc.projectId = copyId;
           doc.session.set_project_id(copyId);
           doc.name = copyName;

@@ -11,6 +11,8 @@ import {
   SYNC_MAX_BYTES,
   SYNC_REMOTE_DIR,
   SYNC_TIMEOUT_MS,
+  SYNC_LIBRARY_META_FILE,
+  SYNC_LIBRARY_META_MAX_BYTES,
 } from './config.js';
 import { SYNC_ERROR, SyncError } from './provider.js';
 
@@ -91,6 +93,7 @@ export function createGithubProvider({
 
   const root = `${base}/repos/${repoPath(repo)}/contents`;
   const dirUrl = `${root}/${encodeURIComponent(remoteDir)}`;
+  const metaUrl = `${dirUrl}/${encodeURIComponent(SYNC_LIBRARY_META_FILE)}`;
   const auth = {
     authorization: `Bearer ${token}`,
     accept: 'application/vnd.github+json',
@@ -204,6 +207,45 @@ export function createGithubProvider({
     return { sha: body.content?.sha || body.sha || null };
   }
 
+  async function getLibraryMeta() {
+    const res = await request(metaUrl, { headers: { accept: 'application/vnd.github+json' } });
+    if (res.status === 404) return null;
+    if (!res.ok) throw errorFor(res.status, '读取分类与归档');
+    const body = await res.json();
+    if (!body || typeof body !== 'object' || body.type !== 'file') return null;
+    if (typeof body.content !== 'string' || !body.content) {
+      throw new SyncError(SYNC_ERROR.REMOTE, 'GitHub 未返回分类与归档内容');
+    }
+    const bytes = decodeBase64(body.content);
+    if (bytes.length > SYNC_LIBRARY_META_MAX_BYTES) {
+      throw new SyncError(SYNC_ERROR.TOO_LARGE, '分类与归档元数据超过大小上限');
+    }
+    return { bytes, sha: body.sha, size: bytes.length };
+  }
+
+  async function putLibraryMeta(bytes, sha) {
+    if (!bytes || typeof bytes.length !== 'number') {
+      throw new SyncError(SYNC_ERROR.REMOTE, '分类与归档元数据为空');
+    }
+    if (bytes.length > SYNC_LIBRARY_META_MAX_BYTES) {
+      throw new SyncError(SYNC_ERROR.TOO_LARGE, '分类与归档元数据超过大小上限');
+    }
+    await ensureDir();
+    const payload = {
+      message: sha ? 'sync: update library metadata' : 'sync: add library metadata',
+      content: encodeBase64(bytes),
+    };
+    if (sha) payload.sha = sha;
+    const res = await request(metaUrl, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', accept: 'application/vnd.github+json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw errorFor(res.status, sha ? '更新分类与归档' : '创建分类与归档');
+    const body = await res.json().catch(() => ({}));
+    return { sha: body.content?.sha || body.sha || null };
+  }
+
   async function remove(key, sha) {
     if (!sha) throw new SyncError(SYNC_ERROR.CONFLICT, '删除远端文件需要 sha');
     const res = await request(fileUrl(key), {
@@ -224,9 +266,10 @@ export function createGithubProvider({
     conditionalWrite: true,
     list: true,
     remove: true,
+    libraryMeta: true,
     maxBytes,
     provider: 'github',
   });
 
-  return { list, get, put, remove, probe, capabilities, repo, dir: remoteDir };
+  return { list, get, put, remove, getLibraryMeta, putLibraryMeta, probe, capabilities, repo, dir: remoteDir };
 }

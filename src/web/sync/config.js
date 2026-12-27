@@ -8,6 +8,8 @@ export const SYNC_PROVIDER = 'gitee';
 export const SYNC_API_BASE = 'https://gitee.com/api/v5';
 export const SYNC_GITHUB_API_BASE = 'https://api.github.com';
 export const SYNC_REMOTE_DIR = 'projects';
+export const SYNC_LIBRARY_META_FILE = 'library.json';
+export const SYNC_LIBRARY_META_MAX_BYTES = 256 * 1024;
 
 // 2 MiB PUT and GET both succeed on Gitee and GitHub; the GitHub backend
 // was checked against a real private repository.
