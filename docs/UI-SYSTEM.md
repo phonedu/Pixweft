@@ -49,13 +49,15 @@
 | `--material-float-bg` / `--material-float-strong-bg` / `--material-float-edge` | 浮层磨砂底 / 浮窗强底 / 浮层细边（深/浅/高对比与自定义主题派生） |
 | `--shadow-float` / `--shadow-menu` / `--shadow-settings-card` / `--shadow-settings-dialog` | 浮层 / 菜单 / 设置卡片 / 设置对话框阴影 |
 | `--space-2` / `--space-4` / `--space-6` / `--space-8` | 间距 2 / 4 / 6 / 8 |
-| `--space-12` / `--space-16` / `--space-20` / `--space-24` | 间距 12 / 16 / 20 / 24 |
+| `--space-10` / `--space-12` / `--space-16` / `--space-20` | 间距 10 / 12 / 16 / 20 |
+| `--space-24` / `--space-32` / `--space-40` | 间距 24 / 32 / 40 |
 | `--radius-4` / `--radius-6` / `--radius-8` | 圆角 4 / 6 / 8 |
 | `--radius-12` / `--radius-14` / `--radius-16` / `--radius-18` / `--radius-22` / `--radius-pill` | 圆角 12 / 14 / 16 / 18 / 22 / 胶囊 |
 | `--radius-tool` | 工具按钮圆角（10） |
-| `--control-24` / `--control-28` / `--control-32` | 控件高 24 / 28 / 32 |
-| `--control-36` / `--control-40` / `--control-44` | 控件高 36 / 40 / 44 |
-| `--icon-14` / `--icon-16` / `--icon-18` / `--icon-24` | 图标尺寸 14 / 16 / 18 / 24 |
+| `--control-24` / `--control-28` / `--control-32` | 固定控件尺寸 24 / 28 / 32 |
+| `--control-36` / `--control-40` / `--control-44` | 固定控件尺寸 36 / 40 / 44 |
+| `--control-48` / `--control-52` / `--control-56` | 触控按钮 / 大列表行高 48 / 52 / 56 |
+| `--icon-14` / `--icon-16` / `--icon-18` / `--icon-20` / `--icon-24` | 图标尺寸 14 / 16 / 18 / 20 / 24 |
 | `--font-11` / `--font-12` / `--font-13` / `--font-14` / `--font-15` / `--font-16` / `--font-17` / `--font-26` | 字号 11 / 12 / 13 / 14 / 15 / 16 / 17 / 26 |
 | `--leading-display` / `--leading-tight` / `--leading-ui` / `--leading-body` | 行高 1.1（26px 展示标题）/ 1.3（页面与卡片标题）/ 1.4（界面与元信息）/ 1.5（说明与长文） |
 | `--weight-regular` / `--weight-medium` / `--weight-semibold` | 字重 400 / 500 / 600（上限 600） |
@@ -67,6 +69,7 @@
 | `--tools-w` / `--panels-w` | 工具条宽 / 面板宽 |
 | `--menu-w` / `--dialog-w` | 菜单宽 / 对话框宽 |
 | `--row-h` | 图层行高 |
+| `--selection-bar-clearance` / `--mobile-capsule-clearance` | 首页多选浮条 / 窄屏底部胶囊让位（64 / 104） |
 | `--stage-inline-start` / `--stage-inline-end` | 舞台两侧让位（左手时交换） |
 
 规则：
@@ -74,7 +77,9 @@
 - 每个语义只有一个规范名；禁止别名/同义名/语义间重定向。唯一允许派生是语义名引用原始色阶；组件与 JS 不得直接消费原始色阶。
 - 深浅主题只在同一冷中性石墨色相内取明度阶梯：`--surface-desk < --surface-chrome < --surface-panel < --surface-menu`（深色黑灰、绝不是纯黑：desk `#141618`、chrome `#1B1D20`、panel `#24272B`、menu `#303237` 逐级提亮；浅色 desk `#E9EBEE`、chrome `#F1F3F5`、panel `#F9FAFB`、menu `#FCFCFD` 同族，卡片不再用与底色异族的纯白，浅色 chrome/status 见 `tokens.css`）；主色只用 Frost Blue（钢蓝 `#2F6FD6` 实心按钮，浅色对白字 4.81:1）。
 - 浅色/高对比/自定义主题只覆写语义块，不修改组件选择器、不新增变量名。
-- `check:ui-raw` 禁止组件/屏幕 CSS 写颜色、圆角、字号、行高、字重、字距字面量与 `font` 简写（`font: inherit` 例外），并校验 transition/animation 必须使用 motion/ease 令牌、只动画允许的颜色/透明度/transform 属性，禁止布局与 blur/filter 动画。
+- `check:ui-raw` 禁止组件/屏幕 CSS 写颜色、圆角、字号、行高、字重、字距、间距、控件尺寸、图标尺寸字面量与 `font` 简写（`font: inherit` 例外），并校验 transition/animation 必须使用 motion/ease 令牌、只动画允许的颜色/透明度/transform 属性，禁止布局与 blur/filter 动画。
+- 间距只准用 2 / 4 / 6 / 8 / 10 / 12 / 16 / 20 / 24 / 32 / 40：4px 为主节奏，2 / 6 / 10 仅作紧凑半档；14 / 18 / 22 / 26 / 28 / 44 等旧散值全部收掉。负外边距仅用于重叠/贴边对齐；`0`、`auto`、`%`、`env()` 的 `0px` 兜底与画布/标尺/弹层宽度/命令面板顶部偏移等功能几何可保留字面量或用 `--space-*` 组合。
+- 固定控件尺寸只用 `--control-*`（24 / 28 / 32 / 36 / 40 / 44 / 48 / 52 / 56）；高 ≥64px 的选项卡/卡片按布局几何处理。`svg` 图标宽高只用 `--icon-*`（14 / 16 / 18 / 20 / 24），12px 小图标统一到 14；面板宽度、弹层宽度、标尺/时间轴刻度等非控件几何不受此限。
 - 文字只按角色取令牌：字号 `--font-*`、行高 `--leading-*`、字重 `--weight-*`、分组小标题字距 `--tracking-caps`；中文不低于 13px（12 只给分组标题与说明，11 只给元信息/数字，禁止 10px 及以下），字重上限 600（不写 700/800），不写表外行高（1.2/1.35/1.45/1.55/1.6 或固定 px 行高）。
 - 动效只用 `--motion-*` 与 `--ease-*` 令牌；只动画 `transform`/`opacity`/颜色，不动画布局、`blur`/`backdrop-filter`，不进入画布绘制路径，不阻塞输入与保存；单次过渡上限 `--motion-320`；`prefers-reduced-motion: reduce` 时全部降级为近零且无延迟。
 - 动效保持柔和克制：不做全局按钮按压缩放、工具/色板/Toast 缩放或回弹；控件反馈以颜色/透明度与小幅指示器过渡为主，Toast 仅淡入淡出+≤4px 位移；页面/内容切换以 crossfade 与小幅位移为主（参考 Open UI 真实应用实录，不照搬游戏化弹跳）。

@@ -129,15 +129,18 @@
                             0 12px 28px -4px rgba(0, 0, 0, .26),
                             0 32px 64px -12px rgba(0, 0, 0, .30);
 
-  /* ---------- spacing (4px base; 2/6 are the half-step) ---------- */
+  /* ---------- spacing (4px base; 2/6/10 are compact half-steps) ---------- */
   --space-2: 2px;
   --space-4: 4px;
   --space-6: 6px;
   --space-8: 8px;
+  --space-10: 10px;
   --space-12: 12px;
   --space-16: 16px;
   --space-20: 20px;
   --space-24: 24px;
+  --space-32: 32px;
+  --space-40: 40px;
 
   /* ---------- radii (4/6/8/12/16 + pill) ---------- */
   --radius-4: 4px;
@@ -152,18 +155,22 @@
   /* Derived: 16 (tool panel) - 6 (its padding), see 03 */
   --radius-tool: 10px;
 
-  /* ---------- control heights ---------- */
+  /* ---------- control / touch target heights ---------- */
   --control-24: 24px;
   --control-28: 28px;
   --control-32: 32px;
   --control-36: 36px;
   --control-40: 40px;
   --control-44: 44px;
+  --control-48: 48px;
+  --control-52: 52px;
+  --control-56: 56px;
 
   /* ---------- icons / type / motion ---------- */
   --icon-14: 14px;
   --icon-16: 16px;
   --icon-18: 18px;
+  --icon-20: 20px;
   --icon-24: 24px;
   --font-11: 11px;
   --font-12: 12px;
@@ -201,12 +208,14 @@
   --menu-w: 216px;
   --dialog-w: 432px;
   --row-h: 36px;
-  --stage-inline-start: calc(var(--tools-w) + 32px);
-  --stage-inline-end: calc(var(--panels-w) + 32px);
+  --selection-bar-clearance: 64px;
+  --mobile-capsule-clearance: 104px;
+  --stage-inline-start: calc(var(--tools-w) + var(--space-32));
+  --stage-inline-end: calc(var(--panels-w) + var(--space-32));
 }
 html[data-rail="right"] {
-  --stage-inline-start: calc(var(--panels-w) + 32px);
-  --stage-inline-end: calc(var(--tools-w) + 32px);
+  --stage-inline-start: calc(var(--panels-w) + var(--space-32));
+  --stage-inline-end: calc(var(--tools-w) + var(--space-32));
 }
 
 /* ---------- theme: light  ---------- */
