@@ -3011,10 +3011,10 @@ html[data-hand="left"] #panels.collapsed {
   z-index: 80;
   min-width: 248px;
   max-width: min(300px, calc(100vw - 16px));
-  padding: 5px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   border: .5px solid var(--material-float-edge, var(--line-hairline));
   border-radius: var(--radius-12);
   background: var(--material-float-strong-bg, var(--surface-panel));
@@ -3024,14 +3024,16 @@ html[data-hand="left"] #panels.collapsed {
 }
 .library-menu[hidden] { display: none; }
 .library-menu .menu-label {
-  padding: 6px 8px 2px 32px;
-  font-size: var(--font-11);
+  padding: 8px 8px 3px 32px;
+  font-size: 10px;
+  line-height: 14px;
   font-weight: 600;
-  color: var(--text-secondary);
+  letter-spacing: .08em;
+  color: var(--text-tertiary);
 }
 .library-menu .menu-item {
   width: 100%;
-  min-height: var(--control-32);
+  min-height: 34px;
   padding: 0 8px;
   display: flex;
   align-items: center;
@@ -3040,36 +3042,65 @@ html[data-hand="left"] #panels.collapsed {
   border-radius: var(--radius-8);
   background: transparent;
   color: var(--text-primary);
-  font-size: var(--font-12);
+  font-size: var(--font-13);
+  font-weight: 500;
+  line-height: 1.2;
   text-align: start;
 }
 .library-menu .menu-item:hover,
 .library-menu .menu-item:focus-visible { background: var(--state-hover); outline: none; }
-.library-menu .menu-item .ck {
+.library-menu .menu-item.is-on { background: var(--state-selected); color: var(--brand-text); }
+.library-menu .menu-item.is-on:hover,
+.library-menu .menu-item.is-on:focus-visible { background: var(--state-selected); }
+.library-menu .mi-ic {
   width: 16px;
   height: 16px;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  line-height: 1;
-  text-align: center;
-  color: var(--brand-text);
-  font-size: var(--font-12);
+  color: var(--text-secondary);
 }
-.library-menu .menu-item .kbd {
+.library-menu .mi-ic svg { width: 16px; height: 16px; }
+.library-menu .menu-item:hover .mi-ic { color: var(--text-primary); }
+.library-menu .menu-item.is-on .mi-ic,
+.library-menu .menu-item.is-on:hover .mi-ic { color: var(--brand-text); }
+.library-menu .mi-tx {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library-menu .ck {
+  width: 16px;
+  height: 16px;
+  flex: none;
   margin-inline-start: auto;
-  font-weight: 400;
-  font-size: var(--font-11);
-  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand-text);
 }
-.library-menu .menu-sep { height: .5px; margin: 3px 4px; background: var(--line-hairline); }
+.library-menu .ck svg { width: 14px; height: 14px; }
+.library-menu .menu-sep { height: .5px; margin: 4px 8px; background: var(--line-hairline); }
 .library-menu .menu-note {
-  padding: 4px 8px 2px 32px;
-  color: var(--text-secondary);
-  font-size: var(--font-11);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 3px;
+  padding: 7px 8px 3px;
+  border-top: .5px solid var(--line-hairline);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 400;
   line-height: 1.5;
+  opacity: .82;
 }
+.library-menu .menu-note .mi-ic { height: 15px; }
+.library-menu .menu-note .mi-ic svg { width: 12px; height: 12px; }
+.library-menu .menu-note > span:last-child { flex: 1; min-width: 0; }
 #library-move-dialog .dialog { width: min(380px, 92vw); }
 #library-move-dialog .dialog-hint { margin: 0 0 12px; color: var(--text-secondary); font-size: var(--font-12); line-height: 1.5; }
 .library-move-list {

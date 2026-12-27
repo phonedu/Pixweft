@@ -14,6 +14,7 @@ import {
   layerIndex,
 } from './state.js';
 import { $, playPageEnter } from './dom.js';
+import { ICONS, svg } from './glyphs.js';
 import * as store from './storage.js';
 import { createSaveCoordinator } from './save-coordinator.js';
 import { storeZip } from './zip.js';
@@ -1358,6 +1359,7 @@ let libraryMenuKey = '';
 
 const LIB_VIEWS = ['grid', 'list', 'time'];
 const LIB_SORTS = { edit: '最近修改', name: '名称', size: '画布尺寸' };
+const LIB_SORT_ICONS = { edit: 'clock', name: 'type', size: 'frame' };
 const DEFAULT_CATEGORY_ID = 'inbox';
 const LIB_MENU_TRIGGERS = '#libMore,#libSort,#libFilter';
 
@@ -2190,8 +2192,15 @@ function closeLibraryMenu() {
   libraryMenuKey = '';
 }
 
-function libraryMenuItem(action, label, current = false, hint = '') {
-  return `<button type="button" class="menu-item" role="menuitem" data-libact="${action}"><span class="ck">${current ? '✓' : ''}</span><span>${label}</span>${hint ? `<b class="kbd">${hint}</b>` : ''}</button>`;
+function libraryMenuItem(action, label, current = false, icon = '') {
+  const glyph = icon && ICONS[icon] ? `<span class="mi-ic" aria-hidden="true">${svg(ICONS[icon], 16)}</span>` : '';
+  // The selected mark trails the label so the leading icon column stays aligned.
+  const check = current ? `<span class="ck" aria-hidden="true">${svg(ICONS.check, 14)}</span>` : '';
+  return `<button type="button" class="menu-item${current ? ' is-on' : ''}" role="menuitem" data-libact="${action}">${glyph}<span class="mi-tx">${label}</span>${check}</button>`;
+}
+
+function libraryMenuNote(text) {
+  return `<div class="menu-note"><span class="mi-ic" aria-hidden="true">${svg(ICONS.info, 12)}</span><span>${text}</span></div>`;
 }
 
 function openLibraryMenu(kind, anchor) {
@@ -2207,27 +2216,27 @@ function openLibraryMenu(kind, anchor) {
   let html = '';
   if (kind === 'filter') {
     html += '<div class="menu-label">视图</div>';
-    for (const [key, label] of [['grid', '网格'], ['list', '列表'], ['time', '时间轴']]) {
-      html += libraryMenuItem(`lview:${key}`, label, projectsView === key);
+    for (const [key, label, icon] of [['grid', '网格', 'grid'], ['list', '列表', 'list'], ['time', '时间轴', 'clock']]) {
+      html += libraryMenuItem(`lview:${key}`, label, projectsView === key, icon);
     }
     html += '<div class="menu-sep"></div><div class="menu-label">排序</div>';
     for (const [key, label] of Object.entries(LIB_SORTS)) {
-      html += libraryMenuItem(`lsort:${key}`, `按${label}`, projectsSort === key);
+      html += libraryMenuItem(`lsort:${key}`, `按${label}`, projectsSort === key, LIB_SORT_ICONS[key]);
     }
-    html += '<div class="menu-note">三种视图共用同一顺序；视图与排序只在本机记住</div>';
+    html += libraryMenuNote('视图与排序只在本机记住');
   } else if (kind === 'sort') {
     html += '<div class="menu-label">排序方式</div>';
     for (const [key, label] of Object.entries(LIB_SORTS)) {
-      html += libraryMenuItem(`lsort:${key}`, label, projectsSort === key);
+      html += libraryMenuItem(`lsort:${key}`, label, projectsSort === key, LIB_SORT_ICONS[key]);
     }
-    html += '<div class="menu-note">三种视图共用同一顺序；只在本机记住</div>';
+    html += libraryMenuNote('三种视图共用同一排序，只在本机记住');
   } else {
-    html += libraryMenuItem('select', '多选', projectsPickOn);
+    html += libraryMenuItem('select', '多选', projectsPickOn, 'squareCheck');
     html += '<div class="menu-sep"></div><div class="menu-label">整理</div>';
-    html += libraryMenuItem('newcat', '新建分类标签…');
+    html += libraryMenuItem('newcat', '新建分类标签…', false, 'tag');
     html += '<div class="menu-sep"></div><div class="menu-label">文件</div>';
-    html += libraryMenuItem('openfile', '打开工程 / 导入图像…');
-    html += '<div class="menu-note">支持 .pxproj / 备份 ZIP / PNG / .aseprite</div>';
+    html += libraryMenuItem('openfile', '打开工程 / 导入图像…', false, 'folderOpen');
+    html += libraryMenuNote('支持 .pxproj / ZIP / PNG / .aseprite');
   }
   menu.innerHTML = html;
   // Clear the previous anchor position first: a stale inline `left` narrows

@@ -823,9 +823,8 @@ export async function run(ctx) {
         const sortMenu = await p.evaluate(() => {
           const menu = document.querySelector("#library-menu");
           const start = (el) => {
-            const target = el.classList.contains("menu-item")
-              ? [...el.children].find((c) => c.tagName === "SPAN" && !c.classList.contains("ck"))
-              : el;
+            const target = el.classList.contains("menu-item") ? el.querySelector(".mi-tx")
+              : el.classList.contains("menu-note") ? el.querySelector("span:last-child") : el;
             const range = document.createRange();
             range.selectNodeContents(target);
             return +range.getBoundingClientRect().left.toFixed(1);
@@ -833,14 +832,37 @@ export async function run(ctx) {
           const rows = [...menu.querySelectorAll(".menu-label, .menu-item, .menu-note")];
           const lefts = rows.map(start);
           const items = [...menu.querySelectorAll(".menu-item")];
+          const label = menu.querySelector(".menu-label");
+          const note = menu.querySelector(".menu-note");
+          const selected = menu.querySelector(".menu-item.is-on");
+          const selectedText = selected?.querySelector(".mi-tx")?.getBoundingClientRect();
+          const selectedCheck = selected?.querySelector(".ck")?.getBoundingClientRect();
           return {
             lefts, spread: Math.max(...lefts) - Math.min(...lefts),
             justify: items.map((el) => getComputedStyle(el).justifyContent),
             width: menu.getBoundingClientRect().width,
+            icons: items.every((el) => Boolean(el.querySelector(".mi-ic svg"))),
+            labelFont: parseFloat(getComputedStyle(label).fontSize),
+            labelWeight: Number(getComputedStyle(label).fontWeight),
+            labelColor: getComputedStyle(label).color,
+            itemFont: parseFloat(getComputedStyle(items[0]).fontSize),
+            itemColor: getComputedStyle(items[0]).color,
+            noteFont: parseFloat(getComputedStyle(note).fontSize),
+            noteOpacity: parseFloat(getComputedStyle(note).opacity),
+            noteHeight: note.querySelector("span:last-child").getBoundingClientRect().height,
+            selectedCheckTrailing: Boolean(selected && selectedText && selectedCheck
+              && selected.lastElementChild.classList.contains("ck")
+              && selectedCheck.left >= selectedText.right),
           };
         });
         assert(sortMenu.spread <= 0.6 && sortMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
           `desktop menu labels and items should share one left text column: ${JSON.stringify(sortMenu)}`);
+        assert(sortMenu.icons && sortMenu.selectedCheckTrailing,
+          `desktop menu items need leading icons and a trailing selected check: ${JSON.stringify(sortMenu)}`);
+        assert(sortMenu.labelFont <= sortMenu.itemFont - 2.5 && sortMenu.labelWeight >= 600 && sortMenu.labelColor !== sortMenu.itemColor,
+          `desktop menu group labels need clear hierarchy over items: ${JSON.stringify(sortMenu)}`);
+        assert(sortMenu.noteFont <= 10 && sortMenu.noteOpacity < 1 && sortMenu.noteHeight <= 16,
+          `desktop menu footer note should stay quiet and single-line: ${JSON.stringify(sortMenu)}`);
         await p.locator('#library-menu [data-libact="lsort:name"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
           && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta,Gamma");
@@ -960,9 +982,8 @@ export async function run(ctx) {
           const anchor = document.querySelector("#libFilter").getBoundingClientRect();
           const box = menu.getBoundingClientRect();
           const start = (el) => {
-            const target = el.classList.contains("menu-item")
-              ? [...el.children].find((c) => c.tagName === "SPAN" && !c.classList.contains("ck"))
-              : el;
+            const target = el.classList.contains("menu-item") ? el.querySelector(".mi-tx")
+              : el.classList.contains("menu-note") ? el.querySelector("span:last-child") : el;
             const range = document.createRange();
             range.selectNodeContents(target);
             return +range.getBoundingClientRect().left.toFixed(1);
@@ -970,11 +991,26 @@ export async function run(ctx) {
           const rows = [...menu.querySelectorAll(".menu-label, .menu-item, .menu-note")];
           const lefts = rows.map(start);
           const items = [...menu.querySelectorAll(".menu-item")];
+          const label = menu.querySelector(".menu-label");
+          const note = menu.querySelector(".menu-note");
+          const selected = menu.querySelector(".menu-item.is-on");
+          const selectedText = selected?.querySelector(".mi-tx")?.getBoundingClientRect();
+          const selectedCheck = selected?.querySelector(".ck")?.getBoundingClientRect();
           return {
             lefts, spread: Math.max(...lefts) - Math.min(...lefts),
             justify: items.map((el) => getComputedStyle(el).justifyContent),
             box: { left: +box.left.toFixed(1), right: +box.right.toFixed(1), width: +box.width.toFixed(1) },
             anchorRight: +anchor.right.toFixed(1), viewport: innerWidth,
+            icons: items.every((el) => Boolean(el.querySelector(".mi-ic svg"))),
+            labelFont: parseFloat(getComputedStyle(label).fontSize),
+            labelWeight: Number(getComputedStyle(label).fontWeight),
+            itemFont: parseFloat(getComputedStyle(items[0]).fontSize),
+            noteFont: parseFloat(getComputedStyle(note).fontSize),
+            noteOpacity: parseFloat(getComputedStyle(note).opacity),
+            noteHeight: note.querySelector("span:last-child").getBoundingClientRect().height,
+            selectedCheckTrailing: Boolean(selected && selectedText && selectedCheck
+              && selected.lastElementChild.classList.contains("ck")
+              && selectedCheck.left >= selectedText.right),
           };
         });
         assert(filterMenu.spread <= 0.6 && filterMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
@@ -982,6 +1018,9 @@ export async function run(ctx) {
         assert(filterMenu.box.left >= 8 && filterMenu.box.right <= filterMenu.viewport - 8
           && Math.abs(filterMenu.box.right - filterMenu.anchorRight) <= 1.5,
           `narrow filter menu should stay inside the viewport aligned to its trigger: ${JSON.stringify(filterMenu)}`);
+        assert(filterMenu.icons && filterMenu.selectedCheckTrailing
+          && filterMenu.labelFont <= filterMenu.itemFont - 2.5 && filterMenu.noteFont <= 10 && filterMenu.noteOpacity < 1,
+          `narrow filter menu needs icons, trailing check and quiet group/footer hierarchy: ${JSON.stringify(filterMenu)}`);
         await p.locator('#library-menu [data-libact="lview:list"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
           && document.querySelector("#library-menu").hidden);
