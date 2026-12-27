@@ -721,6 +721,26 @@ html[data-hand="left"] #panels.collapsed {
 }
 .layer-opacity input { flex: 1; min-width: 0; }
 #layer-opacity-value { width: var(--control-28); text-align: right; font-variant-numeric: tabular-nums; }
+.layer-reference-hint {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--font-11);
+  line-height: 1.45;
+}
+.layer-reference-open {
+  align-self: flex-start;
+  min-height: var(--control-28);
+  padding: 0 10px;
+  border: .5px solid var(--line-hairline);
+  border-radius: var(--radius-8);
+  background: var(--state-hover);
+  color: var(--brand-text);
+  font: inherit;
+  font-size: var(--font-12);
+  cursor: pointer;
+}
+.layer-reference-open:hover { background: var(--state-active); }
+.layer-reference-open:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .layer-parent select,
 .layer-blend select {
   flex: 1;
@@ -3541,6 +3561,7 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
   .tag-track, .tag-chip { height: 32px; }
   .tag-strip { min-height: 36px; }
   .layer-actions .mini { min-width: var(--control-32); min-height: var(--control-32); }
+  .layer-reference-open { min-height: var(--control-40); }
   .settings-actions button, .settings-row > button { min-height: var(--control-40); }
 }
 

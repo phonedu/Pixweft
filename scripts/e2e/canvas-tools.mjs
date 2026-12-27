@@ -56,6 +56,15 @@ export async function run(ctx) {
     });
     await runStep("pixel grid and reference overlay stay out of the document", async () => {
       await newCanvas(page, 32, 32, "view-aids");
+      if (await page.evaluate(() => document.querySelector("#panels").classList.contains("collapsed"))) {
+        await page.locator("#btn-menu").click();
+        await page.waitForTimeout(220);
+      }
+      assert((await page.locator(".layer-opacity span").first().textContent()).trim() === "图层不透明度",
+        "layer opacity label should say it applies to the layer");
+      assert((await page.locator(".layer-reference-hint").textContent()).includes("参考图不是图层"),
+        "layer panel should explain that the reference image is not a layer");
+      assert(await page.locator("#layer-reference-open").isVisible(), "reference settings shortcut missing");
       const before = await page.evaluate(() => {
         const session = window.__pt.session();
         return {
@@ -102,6 +111,35 @@ export async function run(ctx) {
       );
       const refDocId = await page.evaluate(() => window.__pt.activeDocId());
       const refProjectId = await page.evaluate(() => window.__pt.session().project_id());
+      await page.locator("#canvas-cancel").click();
+      await page.locator("#layer-opacity").evaluate((el) => {
+        el.value = "128";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      assert((await page.evaluate(() => window.__pt.ui.reference.opacity)) === 40,
+        "layer opacity changed the reference image opacity");
+      await page.locator("#layer-opacity").evaluate((el) => {
+        el.value = "255";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await page.locator("#layer-reference-open").click();
+      assert(await page.locator("#canvas-dialog").isVisible(), "reference shortcut did not open canvas dialog");
+      assert(await page.locator("#reference-details").evaluate((el) => el.open),
+        "reference shortcut did not expand the reference section");
+      assert((await page.evaluate(() => document.activeElement?.id)) === "reference-opacity",
+        "reference shortcut did not focus the reference opacity slider");
+      await page.locator("#reference-opacity").evaluate((el) => {
+        el.value = "60";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      assert((await page.evaluate(() => window.__pt.ui.reference.opacity)) === 60,
+        "reference opacity slider did not update from the shortcut");
+      await page.locator("#reference-opacity").evaluate((el) => {
+        el.value = "40";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
       await page.locator("#canvas-cancel").click();
       await page.locator("#doc-new-tab").click();
       await page.waitForFunction((id) => window.__pt.activeDocId() !== id && window.__pt.docs().length === 2, refDocId);
@@ -157,6 +195,32 @@ export async function run(ctx) {
         `canvas dialog overflows 390×844: ${JSON.stringify(dialog)}`
       );
       await page.locator("#canvas-cancel").click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      if (await page.evaluate(() => !document.querySelector("#panels").classList.contains("open"))) {
+        await page.locator("#btn-menu").click();
+        await page.waitForTimeout(260);
+      }
+      const referenceShortcut = await page.locator("#layer-reference-open").boundingBox();
+      assert(
+        referenceShortcut
+          && referenceShortcut.x >= 0 && referenceShortcut.x + referenceShortcut.width <= 390 + 1
+          && referenceShortcut.y >= 0 && referenceShortcut.y + referenceShortcut.height <= 844 + 1,
+        `reference shortcut is not reachable at 390×844: ${JSON.stringify(referenceShortcut)}`
+      );
+      await page.locator("#layer-reference-open").click();
+      assert(await page.locator("#canvas-dialog").isVisible(), "390 shortcut did not open canvas dialog");
+      assert(await page.locator("#reference-details").evaluate((el) => el.open),
+        "390 shortcut did not expand reference details");
+      assert((await page.evaluate(() => document.activeElement?.id)) === "reference-choose",
+        "empty reference shortcut should focus the choose-image button");
+      const narrowDialog = await page.locator("#canvas-dialog .dialog").boundingBox();
+      assert(
+        narrowDialog.x >= 0 && narrowDialog.x + narrowDialog.width <= 390 + 1
+          && narrowDialog.y >= 0 && narrowDialog.y + narrowDialog.height <= 844 + 1,
+        `canvas dialog overflows 390×844: ${JSON.stringify(narrowDialog)}`
+      );
+      await page.locator("#canvas-cancel").click();
+      await page.locator("#panels-close").click();
       await page.setViewportSize({ width: 1280, height: 800 });
     });
     await runStep("view zoom presets, fit, hand pan and status fit", async () => {

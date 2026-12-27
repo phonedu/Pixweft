@@ -4209,6 +4209,17 @@ function wire() {
     $('#canvas-dialog').hidden = true;
   }
 
+  function openReferencePanel() {
+    openCanvasDialog();
+    const details = $('#reference-details');
+    if (details) {
+      details.open = true;
+      details.scrollIntoView({ block: 'nearest' });
+    }
+    const target = ui.reference ? $('#reference-opacity') : $('#reference-choose');
+    target?.focus({ preventScroll: true });
+  }
+
   function applyCanvasEdit(run) {
     try {
       if (!run()) {
@@ -4271,6 +4282,7 @@ function wire() {
     });
   }
   $('#btn-canvas').addEventListener('click', openCanvasDialog);
+  $('#layer-reference-open').addEventListener('click', openReferencePanel);
   $('#canvas-cancel').addEventListener('click', closeCanvasDialog);
   document.querySelectorAll('[data-anchor]').forEach((b) => {
     b.addEventListener('click', () => {

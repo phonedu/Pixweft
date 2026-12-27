@@ -198,7 +198,7 @@
       <ul id="layer-list"></ul>
       <div class="layer-inspector">
         <label class="layer-opacity">
-          <span>不透明度</span>
+          <span>图层不透明度</span>
           <input id="layer-opacity" type="range" min="0" max="255" step="1" value="255" aria-label="图层不透明度">
           <span id="layer-opacity-value">255</span>
         </label>
@@ -210,6 +210,8 @@
           <span>混合</span>
           <select id="layer-blend" aria-label="图层混合模式"></select>
         </label>
+        <p class="layer-reference-hint">参考图不是图层，图层不透明度不会作用于它。</p>
+        <button id="layer-reference-open" type="button" class="layer-reference-open" aria-label="打开参考图设置（参考图不是图层）" aria-controls="canvas-dialog">参考图设置…</button>
       </div>
     </section>
   </aside>
@@ -712,7 +714,7 @@
         <button id="canvas-rotate-180" type="button">180°</button>
       </div>
     </section>
-    <details class="canvas-reference">
+    <details class="canvas-reference" id="reference-details">
       <summary>参考图</summary>
       <div class="canvas-reference-body">
         <div class="canvas-action-row">
