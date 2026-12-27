@@ -22,7 +22,6 @@ export const PREF_KEYS = {
   preset: 'pixeltool:preset',
   newBackground: 'pixeltool:new-background',
   timelineDefault: 'pixeltool:timeline-default',
-  libraryView: 'pixeltool:library:view',
   librarySort: 'pixeltool:library:sort',
   libraryCategories: 'pixeltool:library:categories',
   libraryMeta: 'pixeltool:library:meta',

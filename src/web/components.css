@@ -2499,11 +2499,11 @@ html[data-hand="left"] #panels.collapsed {
   .home-hero-copy h3 { font-size: var(--font-14); }
   .home-hero-meta { font-size: var(--font-11); }
   .home-hero-title-row { gap: var(--space-8); }
-  #projects-list[data-lv] { flex: none; overflow: visible; padding-bottom: 0; }
+  #projects-list.home-grid { flex: none; overflow: visible; padding-bottom: 0; }
 }
 
-/* Home project library (search, categories, three views, bulk actions).
-   All layout values reuse existing tokens; category/archive/view/sort stay
+/* Home project library (search, categories, grid, bulk actions).
+   All layout values reuse existing tokens; category/archive/sort stay
    local-only prefs (ADR-085). */
 .home-head { flex-wrap: wrap; }
 .home-search {
@@ -2523,8 +2523,7 @@ html[data-hand="left"] #panels.collapsed {
   pointer-events: none;
 }
 .home-search svg,
-.lib-tools svg,
-.lib-seg svg {
+.lib-tools svg {
   width: 16px;
   height: 16px;
   fill: none;
@@ -2534,7 +2533,6 @@ html[data-hand="left"] #panels.collapsed {
   stroke-linejoin: round;
   flex: none;
 }
-.lib-seg button svg { width: 13px; height: 13px; }
 .home-search input {
   width: 100%;
   height: var(--control-36);
@@ -2606,35 +2604,6 @@ html[data-hand="left"] #panels.collapsed {
 }
 .lib-selall:hover { background: var(--state-hover); }
 .lib-selall[hidden] { display: none; }
-.lib-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  padding: 2px;
-  border-radius: var(--radius-8);
-  border: .5px solid var(--line-hairline);
-  background: var(--surface-panel);
-  flex: none;
-}
-.lib-seg button {
-  width: auto;
-  height: 26px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  border-radius: var(--radius-6);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-11);
-  white-space: nowrap;
-}
-.lib-seg button:hover { color: var(--text-primary); }
-.lib-seg button.is-on {
-  background: var(--state-active, var(--state-hover));
-  color: var(--text-primary);
-}
 .lib-tools {
   margin-inline-start: auto;
   display: flex;
@@ -2660,7 +2629,6 @@ html[data-hand="left"] #panels.collapsed {
 }
 .lib-tools > button:hover { background: var(--state-hover); }
 .lib-tools > button[hidden] { display: none; }
-.lib-tools > .lib-filter { display: none; }
 #home-lib[data-sel="1"] .lib-tools { display: none; }
 #home-lib[data-sel="1"] .project-menu-wrap { visibility: hidden; pointer-events: none; }
 .lib-sort .chev { width: 14px; height: 14px; color: var(--text-secondary); }
@@ -2738,21 +2706,6 @@ html[data-hand="left"] #panels.collapsed {
 }
 .lib-chip-add:hover { color: var(--text-primary); background: var(--state-hover); }
 
-#projects-list[data-lv="grid"] { gap: 12px; }
-#projects-list[data-lv="list"],
-#projects-list[data-lv="time"] {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  flex: 1 1 auto;
-  min-height: 120px;
-  overflow-y: auto;
-  scrollbar-width: none;
-  padding-bottom: 14px;
-}
-#projects-list[data-lv="list"]::-webkit-scrollbar,
-#projects-list[data-lv="time"]::-webkit-scrollbar { display: none; }
 #projects-list li.empty {
   display: flex;
   flex-direction: column;
@@ -2817,11 +2770,8 @@ html[data-hand="left"] #panels.collapsed {
   border-top: .5px solid var(--line-hairline);
 }
 .hcard .project-title-row { min-width: 0; }
-.hcard .project-name,
-.lrow .project-name { padding: 0 2px; font-size: var(--font-13); font-weight: 600; }
-.hcard .project-meta,
-.lrow .project-meta,
-.list .project-meta {
+.hcard .project-name { padding: 0 2px; font-size: var(--font-13); font-weight: 600; }
+.hcard .project-meta {
   padding: 0 2px;
   font-size: var(--font-11);
   line-height: 1.35;
@@ -2853,45 +2803,6 @@ html[data-hand="left"] #panels.collapsed {
   margin: 4px 6px;
   background: var(--line-hairline);
 }
-.project-card.lrow {
-  position: relative;
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 12px 10px 10px;
-  border-radius: var(--radius-12);
-  border: 1px solid var(--line-soft);
-  background: var(--surface-panel);
-  min-width: 0;
-}
-.project-card.lrow:hover { background: var(--state-hover); }
-.project-card.lrow[data-sel="1"] {
-  border-color: var(--brand-text);
-  background: var(--state-selected, var(--state-hover));
-}
-.project-card.lrow .project-thumb {
-  width: 44px;
-  height: 44px;
-  flex: none;
-  border-radius: var(--radius-8);
-}
-.lrow-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.lrow-main .project-meta { padding-inline: 2px; }
-/* Rows keep name + time + ⋯ on one line; the time hugs the ⋯ button instead
-   of sitting in a fixed right-hand column that never lines up. */
-.lrow-d.c-time {
-  flex: none;
-  text-align: end;
-  font-size: var(--font-11);
-  color: var(--text-secondary);
-}
 #projects-list .hc-check {
   width: 24px;
   height: 24px;
@@ -2922,19 +2833,6 @@ html[data-hand="left"] #panels.collapsed {
 /* Selection check overlays the thumbnail's top-left corner for every card
    shape; it takes no layout space, so names and thumbnails align across rows. */
 #projects-list .project-card .hc-check { position: absolute; top: 10px; inset-inline-start: 10px; z-index: 2; }
-.tgroup { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.tg-label {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 0 2px;
-  margin: 0;
-  font-size: var(--font-12);
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-.tg-label em { font-style: normal; font-weight: 400; font-size: var(--font-11); }
-.tg-items { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 #selBar.selbar {
   display: none;
   align-items: center;
@@ -3155,13 +3053,13 @@ html[data-hand="left"] #panels.collapsed {
   .home-search { order: 3; flex: 1 0 100%; max-width: none; margin: 8px 0 0; }
   .home-search input { height: var(--control-40); font-size: var(--font-13); }
   .lib { display: block; padding: 0; }
-  #projects-list[data-lv] { flex: none; overflow: visible; padding-bottom: 0; }
+  #projects-list.home-grid { flex: none; overflow: visible; padding-bottom: 0; }
   .lib-head { flex-wrap: nowrap; gap: 6px; margin-bottom: 8px; }
-  .lib-seg, #libSort { display: none; }
-  .lib-tools > .lib-filter { display: inline-flex; width: var(--control-36); padding: 0; }
-  .lib-title-wrap { flex: 1 1 auto; }
+  .lib-title-wrap { flex: 1 1 auto; min-width: 0; }
   .lib-tools { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; }
   .lib-tools > button { height: var(--control-36); padding: 0 8px; }
+  #libSort { padding: 0 8px; font-size: var(--font-11); }
+  #libSort .chev { display: none; }
   #projects-new { display: none; }
   .lib-more-txt { display: inline; }
   .lib-chips-wrap { margin-bottom: 10px; }
@@ -3169,8 +3067,6 @@ html[data-hand="left"] #panels.collapsed {
   .lib-chip-add { width: var(--control-28, 28px); height: var(--control-28, 28px); padding: 0; }
   .lib-chip-add-txt { display: none; }
   .hcard-meta { padding: 8px 6px 10px; }
-  .lib .project-card.lrow { padding: 9px 10px 9px 10px; }
-  .lib .lrow-d.c-time { font-size: var(--font-11); }
   #selBar.selbar {
     left: 50%;
     right: auto;
@@ -3194,19 +3090,19 @@ html[data-hand="left"] #panels.collapsed {
    its global ≤820 narrow shell, so B2 starts at 768px and B1/B0 share the
    narrow toolbar while keeping their own column counts. */
 @media (min-width: 1440px) {
-  #projects-list[data-lv="grid"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #projects-list.home-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 @media (min-width: 1024px) and (max-width: 1439px) {
-  #projects-list[data-lv="grid"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #projects-list.home-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (min-width: 768px) and (max-width: 1023px) {
-  #projects-list[data-lv="grid"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #projects-list.home-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 480px) and (max-width: 767px) {
-  #projects-list[data-lv="grid"] { grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 10px; }
+  #projects-list.home-grid { grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 10px; }
 }
 @media (max-width: 479px) {
-  #projects-list[data-lv="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  #projects-list.home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
 
 /*  settings: left categories / right content; touch list -> detail. */

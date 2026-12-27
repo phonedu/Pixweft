@@ -302,7 +302,7 @@ export async function run(ctx) {
         };
       });
       assert(rules.expanded === "true" && rules.items.length === 3
-        && rules.items[0].includes("projects/") && rules.items[1].includes("视图与排序偏好")
+        && rules.items[0].includes("projects/") && rules.items[1].includes("排序偏好")
         && rules.items[2].includes("删除不会传播到云端"),
       `mobile sync rules popover copy mismatch: ${JSON.stringify(rules)}`);
       assert(rules.inPanel === false, "sync rules should not stay inline in the sync panel");

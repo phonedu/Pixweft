@@ -970,12 +970,6 @@
           <button id="selAll" class="lib-selall" type="button" hidden>全选</button>
         </div>
         <div class="lib-tools">
-          <div class="lib-seg" id="libView" role="group" aria-label="工程视图">
-            <button type="button" data-lv="grid" class="is-on" aria-pressed="true" title="网格视图" aria-label="网格视图"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span>网格</span></button>
-            <button type="button" data-lv="list" aria-pressed="false" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>列表</span></button>
-            <button type="button" data-lv="time" aria-pressed="false" title="时间轴视图" aria-label="时间轴视图"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>时间轴</span></button>
-          </div>
-          <button id="libFilter" class="lib-filter" type="button" title="筛选与视图" aria-label="筛选与视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></svg></button>
           <button id="libSort" class="lib-sort" type="button" title="排序：编辑时间 新→旧"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">编辑时间 新→旧</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
           <button id="projects-new" class="home-new lib-new" type="button">+ 新建</button>
@@ -1009,7 +1003,7 @@
 <div id="library-move-dialog" class="overlay" hidden>
   <div class="dialog move-dialog" role="dialog" aria-modal="true" aria-labelledby="library-move-title">
     <h2 id="library-move-title">归入分类标签</h2>
-    <p id="library-move-message" class="dialog-hint">分类与归档状态会随工程库同步（独立保存在远端元数据里，不写入 .pxproj）；视图与排序偏好仅保留在本机。</p>
+    <p id="library-move-message" class="dialog-hint">分类与归档状态会随工程库同步（独立保存在远端元数据里，不写入 .pxproj）；排序偏好仅保留在本机。</p>
     <div id="library-move-list" class="library-move-list" role="radiogroup" aria-label="分类标签"></div>
     <div class="dialog-actions">
       <button id="library-move-new" type="button">新建分类标签…</button>
@@ -1776,7 +1770,7 @@
   </div>
   <ul class="sync-rules-list">
     <li>同步整个工程库 <code>projects/</code>；分类与归档一起同步，存放在 <code>library.json</code>。</li>
-    <li>视图与排序偏好只留本机，不随同步走。</li>
+    <li>排序偏好只留本机，不随同步走。</li>
     <li>删除不会传播到云端；首次同步先预览，冲突按工程记录的新旧合并。</li>
     <li id="sync-rule-webdav" hidden>仅桌面与 Android 应用支持；服务端需允许 CORS 并信任 HTTPS 证书。</li>
   </ul>

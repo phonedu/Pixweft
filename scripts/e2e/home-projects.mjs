@@ -669,7 +669,7 @@ export async function run(ctx) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.waitForTimeout(120);
     });
-    await runStep("home library follows views, sort, search, categories and archive locally", async () => {
+    await runStep("home library shows a searchable, sortable grid with categories and archive locally", async () => {
       const fresh = await browser.newContext({ acceptDownloads: true, serviceWorkers: "block" });
       try {
         const p = await fresh.newPage();
@@ -734,7 +734,7 @@ export async function run(ctx) {
         assert(backfilled.some((stats) => stats[0] === 16 && stats[1] === 16 && stats[2] === 1),
           `legacy project stats were not backfilled: ${JSON.stringify(backfilled)}`);
 
-        // Desktop layout follows the prototype: fixed title first, view segment in the right tools, no hero.
+        // Desktop layout: fixed title first, grid-only tools (sort, more, new), no view switcher.
         const deskLayout = await p.evaluate(() => {
           const rect = (sel) => {
             const el = document.querySelector(sel);
@@ -742,7 +742,6 @@ export async function run(ctx) {
             const b = el.getBoundingClientRect();
             return { left: b.left, right: b.right, display: getComputedStyle(el).display };
           };
-          const seg = document.querySelector("#libView");
           const headKids = [...document.querySelector(".lib-head").children]
             .filter((el) => getComputedStyle(el).display !== "none")
             .map((el) => el.className);
@@ -756,29 +755,29 @@ export async function run(ctx) {
           return {
             title: document.querySelector("#libTitle").textContent.trim(),
             titleRect: rect("#libTitle"),
-            viewRect: rect("#libView"),
-            viewInTools: Boolean(seg.closest(".lib-tools")),
-            segLabels: [...seg.querySelectorAll("button span")].map((s) => s.textContent.trim()).join(","),
-            filterDisplay: getComputedStyle(document.querySelector("#libFilter")).display,
+            toolsRect: rect(".lib-tools"),
+            viewExists: Boolean(document.querySelector("#libView")),
+            filterExists: Boolean(document.querySelector("#libFilter")),
             sortDisplay: getComputedStyle(document.querySelector("#libSort")).display,
+            moreDisplay: getComputedStyle(document.querySelector("#libMore")).display,
             newDisplay: getComputedStyle(document.querySelector("#projects-new")).display,
             heroDisplay: getComputedStyle(document.querySelector("#home-hero")).display,
             firstHeadKid: headKids[0] || "",
             titleFont: titleStyle.fontSize,
             titleMarginBottom: titleStyle.marginBottom,
             centers: {
-              title: center("#libTitle"), count: center("#projects-count"), seg: center("#libView"),
+              title: center("#libTitle"), count: center("#projects-count"),
               sort: center("#libSort"), more: center("#libMore"), newBtn: center("#projects-new"),
             },
           };
         });
         assert(deskLayout.title === "全部工程", `desktop library title should be fixed: ${JSON.stringify(deskLayout)}`);
-        assert(deskLayout.titleRect.left < deskLayout.viewRect.left
+        assert(deskLayout.titleRect.left < deskLayout.toolsRect.left
           && deskLayout.firstHeadKid.includes("lib-title-wrap"),
           `library title should be the first element on the left: ${JSON.stringify(deskLayout)}`);
-        assert(deskLayout.viewInTools && deskLayout.segLabels === "网格,列表,时间轴",
-          `view switcher should sit in the right tools with labels: ${JSON.stringify(deskLayout)}`);
-        assert(deskLayout.filterDisplay === "none" && deskLayout.sortDisplay !== "none" && deskLayout.newDisplay !== "none",
+        assert(!deskLayout.viewExists && !deskLayout.filterExists,
+          `grid-only library should not keep a view switcher or filter: ${JSON.stringify(deskLayout)}`);
+        assert(deskLayout.sortDisplay !== "none" && deskLayout.moreDisplay !== "none" && deskLayout.newDisplay !== "none",
           `desktop library tools visibility wrong: ${JSON.stringify(deskLayout)}`);
         assert(deskLayout.heroDisplay === "none", `desktop home should hide the hero: ${JSON.stringify(deskLayout)}`);
         const headCenters = Object.values(deskLayout.centers).filter((value) => value !== null);
@@ -790,7 +789,7 @@ export async function run(ctx) {
         // Grid columns follow the prototype width tiers.
         const columnCount = () => p.evaluate(() => {
           const list = document.querySelector("#projects-list");
-          return list && !list.hidden && list.dataset.lv === "grid"
+          return list && !list.hidden && list.classList.contains("home-grid")
             ? getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length
             : 0;
         });
@@ -816,8 +815,7 @@ export async function run(ctx) {
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3
           && document.querySelector("#home-search").value === "");
 
-        // List view + sort menu: three keys × two directions, one active chip.
-        await p.locator('#libView [data-lv="list"]').click();
+        // Sort menu: three keys × two directions, one active chip; the library is grid-only.
         await p.locator("#libSort").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);
         const sortMenu = await p.evaluate(() => {
@@ -889,59 +887,27 @@ export async function run(ctx) {
         assert(sortMenu.noteFont <= 10 && sortMenu.noteOpacity < 1,
           `sort menu footer note should stay quiet: ${sortMenu.noteFont}/${sortMenu.noteOpacity}`);
         await p.locator('#library-menu [data-libact="lsort:name:asc"]').click();
-        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
-          && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta,Gamma");
-        assert(await p.evaluate(() => localStorage.getItem("pixeltool:library:view")) === "list"
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta,Gamma");
+        assert(await p.evaluate(() => localStorage.getItem("pixeltool:library:view")) === null
           && await p.evaluate(() => localStorage.getItem("pixeltool:library:sort")) === "name:asc",
-          "view/sort preference not stored locally");
+          "sort preference not stored locally, or retired view preference still written");
         assert((await p.locator("#libSortTxt").textContent()) === "名称 A→Z",
           "sort toolbar should spell out the key and direction");
+        // A leftover view preference from the old three-view build must be ignored.
+        await p.evaluate(() => localStorage.setItem("pixeltool:library:view", "list"));
         await p.reload();
         await waitSession(p);
         await p.locator("#btn-home").click();
         await p.waitForSelector("#projects-dialog:not([hidden])");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
         const restored = await p.evaluate(() => ({
-          view: document.querySelector("#projects-list").dataset.lv,
+          cards: document.querySelectorAll("#projects-list .project-card.hcard").length,
+          rows: document.querySelectorAll("#projects-list .project-card.lrow, #projects-list .tgroup").length,
           sort: document.querySelector("#libSortTxt").textContent,
           names: [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(","),
         }));
-        assert(restored.view === "list" && restored.sort === "名称 A→Z" && restored.names === "Alpha,Beta,Gamma",
-          `view/sort preference did not survive reload: ${JSON.stringify(restored)}`);
-
-        // List rows: no header row; name, time and ⋯ share one line and every
-        // row lines up on the same edges.
-        const listLayout = await p.evaluate(() => {
-          const rows = [...document.querySelectorAll("#projects-list .project-card.lrow")];
-          const px = (v) => +v.toFixed(1);
-          const rects = rows.map((row) => {
-            const name = row.querySelector(".project-name").getBoundingClientRect();
-            const timeEl = row.querySelector(".c-time");
-            const time = timeEl.getBoundingClientRect();
-            const btn = row.querySelector(".project-menu-btn").getBoundingClientRect();
-            const thumb = row.querySelector(".project-thumb").getBoundingClientRect();
-            const box = row.getBoundingClientRect();
-            return {
-              nameLeft: px(name.left), thumbLeft: px(thumb.left),
-              timeRight: px(box.right - time.right), btnRight: px(box.right - btn.right),
-              timeBeforeBtn: time.right <= btn.left + 0.5,
-              timeVisible: time.width > 0 && getComputedStyle(timeEl).display !== "none",
-              onTitleLine: Math.abs(((time.top + time.bottom) / 2) - ((name.top + name.bottom) / 2)) <= 2,
-            };
-          });
-          const spread = (key) => Math.max(...rects.map((r) => r[key])) - Math.min(...rects.map((r) => r[key]));
-          return {
-            count: rects.length,
-            head: document.querySelectorAll("#projects-list .lhead").length,
-            nameSpread: spread("nameLeft"), thumbSpread: spread("thumbLeft"),
-            timeSpread: spread("timeRight"), btnSpread: spread("btnRight"),
-            allTimeVisible: rects.every((r) => r.timeVisible && r.onTitleLine && r.timeBeforeBtn),
-          };
-        });
-        assert(listLayout.count === 3 && listLayout.head === 0 && listLayout.nameSpread <= 0.6
-          && listLayout.thumbSpread <= 0.6 && listLayout.timeSpread <= 0.6 && listLayout.btnSpread <= 0.6
-          && listLayout.allTimeVisible,
-          `list rows should have one aligned two-line layout with inline time: ${JSON.stringify(listLayout)}`);
+        assert(restored.cards === 3 && restored.rows === 0 && restored.sort === "名称 A→Z" && restored.names === "Alpha,Beta,Gamma",
+          `sort preference did not survive reload, or old view preference leaked back: ${JSON.stringify(restored)}`);
 
         // Rename Beta to bump its edit time while its creation time stays put.
         const betaRow = p.locator(".project-card", { hasText: "Beta" });
@@ -969,47 +935,14 @@ export async function run(ctx) {
         await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Gamma,Beta 2");
         assert(await namesNow() === "Alpha,Gamma,Beta 2", "edit time ascending order wrong");
 
-        // Timeline: plain bucket labels, full-width rows, buckets follow the
-        // active time key; name order degrades to a flat list.
-        await p.locator("#libSort").click();
-        await p.locator('#library-menu [data-libact="lsort:created:desc"]').click();
-        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Gamma,Beta 2,Alpha");
-        await p.locator('#libView [data-lv="time"]').click();
-        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "time"
-          && document.querySelectorAll(".tgroup").length >= 1
-          && document.querySelectorAll(".project-item").length === 3);
-        const timeLayout = await p.evaluate(() => {
-          const list = document.querySelector("#projects-list");
-          const rows = [...list.querySelectorAll(".project-card.lrow")];
-          const group = list.querySelector(".tgroup");
-          const label = group?.querySelector(".tg-label");
-          return {
-            rails: list.querySelectorAll(".tg-rail, .tg-dot").length,
-            groupCount: list.querySelectorAll(".tgroup").length,
-            label: label?.firstChild?.textContent?.trim() ?? "",
-            count: label?.querySelector("em")?.textContent ?? "",
-            labelLeft: label ? +label.getBoundingClientRect().left.toFixed(1) : -1,
-            rowLeft: rows[0] ? +rows[0].getBoundingClientRect().left.toFixed(1) : -2,
-            rowWidth: rows[0] ? +rows[0].getBoundingClientRect().width.toFixed(1) : 0,
-            listWidth: +list.getBoundingClientRect().width.toFixed(1),
-            flat: rows.length,
-          };
-        });
-        assert(timeLayout.rails === 0 && timeLayout.groupCount === 1 && timeLayout.label === "今天"
-          && timeLayout.count === "3" && timeLayout.flat === 3,
-          `timeline should group with a plain text label and no rail or dot: ${JSON.stringify(timeLayout)}`);
-        assert(Math.abs(timeLayout.labelLeft - timeLayout.rowLeft) <= 2 && timeLayout.rowWidth >= timeLayout.listWidth - 1,
-          `timeline label and rows must share one left edge at full width: ${JSON.stringify(timeLayout)}`);
-        await p.locator("#libSort").click();
-        await p.locator('#library-menu [data-libact="lsort:name:asc"]').click();
-        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "time"
-          && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta 2,Gamma");
-        assert(await p.evaluate(() => document.querySelectorAll("#projects-list .tgroup").length) === 0,
-          "timeline under name order should be a flat list without time buckets");
+        // Grid remains the only library layout for every sort key.
+        assert(await p.evaluate(() =>
+          document.querySelectorAll("#projects-list .project-card.hcard").length === 3
+          && document.querySelectorAll("#projects-list .project-card.lrow, #projects-list .tgroup, #projects-list .tg-label").length === 0),
+          "library should render only grid cards across every sort order");
         await p.locator("#libSort").click();
         await p.locator('#library-menu [data-libact="lsort:edit:desc"]').click();
-        await p.locator('#libView [data-lv="grid"]').click();
-        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "grid");
+        await p.waitForFunction(() => [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Beta 2,Gamma,Alpha");
 
         // Grid card ⋯ menu must escape the card and use the flat menu row look.
         const cardForMenu = p.locator(".project-card", { hasText: "Gamma" });
@@ -1143,34 +1076,44 @@ export async function run(ctx) {
         assert(after.length === 3 && after.every((rec) => byId.get(rec.id)?.bytes.join(",") === rec.bytes.join(",")),
           "library metadata wrote into .pxproj bytes");
 
-        // Narrow layout: funnel owns view/sort, title row hides duplicate new.
+        // Narrow layout: sort and more sit directly in the toolbar; no view switcher or funnel.
         await p.setViewportSize({ width: 390, height: 844 });
         await p.waitForTimeout(120);
         const narrow = await p.evaluate(() => {
           const list = document.querySelector("#projects-list");
+          const head = document.querySelector(".lib-head");
+          const sort = document.querySelector("#libSort").getBoundingClientRect();
+          const more = document.querySelector("#libMore").getBoundingClientRect();
           return {
-            filter: getComputedStyle(document.querySelector("#libFilter")).display,
-            view: getComputedStyle(document.querySelector("#libView")).display,
+            viewExists: Boolean(document.querySelector("#libView")),
+            filterExists: Boolean(document.querySelector("#libFilter")),
             sort: getComputedStyle(document.querySelector("#libSort")).display,
+            sortText: document.querySelector("#libSortTxt").textContent.trim(),
+            sortWidth: +sort.width.toFixed(1),
+            moreRight: +more.right.toFixed(1),
+            moreVisible: getComputedStyle(document.querySelector("#libMore")).display !== "none",
             newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
             title: document.querySelector("#libTitle").textContent.trim(),
             chipAddLabel: document.querySelector(".lib-chip-add-txt")
               ? getComputedStyle(document.querySelector(".lib-chip-add-txt")).display : "",
-            cols: list.dataset.lv === "grid"
+            cols: list.classList.contains("home-grid")
               ? getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length : 0,
+            overflow: head.scrollWidth > head.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth + 1,
+            viewport: innerWidth,
           };
         });
-        assert(narrow.filter !== "none" && narrow.view === "none" && narrow.sort === "none" && narrow.newBtn === "none",
+        assert(!narrow.viewExists && !narrow.filterExists && narrow.sort !== "none" && narrow.moreVisible && narrow.newBtn === "none",
           `narrow library toolbar wrong: ${JSON.stringify(narrow)}`);
+        assert(narrow.sortText === "编辑时间 新→旧" && narrow.sortWidth >= 70 && narrow.moreRight <= narrow.viewport - 8
+          && !narrow.overflow,
+          `narrow library toolbar should fit sort and more without overflow: ${JSON.stringify(narrow)}`);
         assert(narrow.title === "全部工程" && narrow.chipAddLabel === "none" && narrow.cols === 2,
           `narrow library layout wrong: ${JSON.stringify(narrow)}`);
-        await p.locator("#libFilter").click();
+        await p.locator("#libSort").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
-          && /视图/.test(document.querySelector("#library-menu").textContent)
-          && /排序/.test(document.querySelector("#library-menu").textContent));
-        const filterMenu = await p.evaluate(() => {
+          && /排序方式/.test(document.querySelector("#library-menu").textContent));
+        const narrowSortMenu = await p.evaluate(() => {
           const menu = document.querySelector("#library-menu");
-          const anchor = document.querySelector("#libFilter").getBoundingClientRect();
           const box = menu.getBoundingClientRect();
           const px = (v) => +v.toFixed(1);
           const textLeft = (el) => {
@@ -1178,68 +1121,39 @@ export async function run(ctx) {
             range.selectNodeContents(el);
             return px(range.getBoundingClientRect().left);
           };
-          const items = [...menu.querySelectorAll(".menu-item")];
-          const labels = [...menu.querySelectorAll(".menu-label")];
+          const label = menu.querySelector(".menu-label");
           const sortRows = [...menu.querySelectorAll(".menu-sort-row")];
           const note = menu.querySelector(".menu-note");
-          const selected = menu.querySelector(".menu-item.is-on");
-          const selectedText = selected?.querySelector(".mi-tx")?.getBoundingClientRect();
-          const selectedCheck = selected?.querySelector(".ck")?.getBoundingClientRect();
-          const itemLefts = items.map((el) => textLeft(el.querySelector(".mi-tx")));
           const dirs = [...menu.querySelectorAll(".menu-dir")];
           return {
             box: { left: px(box.left), right: px(box.right), width: px(box.width) },
-            anchorRight: px(anchor.right), viewport: innerWidth,
-            labels: labels.map((el) => el.textContent),
-            maxLabelLeading: px(Math.max(...labels.map((el) => textLeft(el) - box.left))),
-            itemSpread: px(Math.max(...itemLefts) - Math.min(...itemLefts)),
-            itemLeading: px(Math.min(...itemLefts) - box.left),
-            justify: items.map((el) => getComputedStyle(el).justifyContent),
-            icons: items.every((el) => Boolean(el.querySelector(".mi-ic svg"))),
-            sortRows: sortRows.length,
+            viewport: innerWidth,
+            label: label?.textContent ?? "",
+            labelLeading: label ? px(textLeft(label) - box.left) : 99,
+            rows: sortRows.map((row) => row.querySelector(".mi-tx").textContent),
+            icons: sortRows.every((row) => Boolean(row.querySelector(".mi-ic svg"))),
             dirs: dirs.map((b) => b.textContent),
             dirsInside: dirs.every((b) => b.getBoundingClientRect().right <= box.right - 3.5),
             activeDirs: dirs.filter((b) => b.classList.contains("is-on")).map((b) => b.dataset.libact).join(","),
-            selectedCheckTrailing: Boolean(selected && selectedText && selectedCheck
-              && selected.lastElementChild.classList.contains("ck")
-              && selectedCheck.left >= selectedText.right),
-            noteFont: parseFloat(getComputedStyle(note).fontSize),
-            noteOpacity: parseFloat(getComputedStyle(note).opacity),
+            noteFont: note ? parseFloat(getComputedStyle(note).fontSize) : 99,
+            noteOpacity: note ? parseFloat(getComputedStyle(note).opacity) : 1,
           };
         });
-        assert(filterMenu.labels.join(",") === "视图,排序" && filterMenu.maxLabelLeading <= 16
-          && filterMenu.itemSpread <= 0.6 && filterMenu.itemLeading >= filterMenu.maxLabelLeading + 8
-          && filterMenu.justify.every((value) => value !== "center" && value !== "flex-end"),
-          `filter menu labels should lead from the edge and items share one text column: ${JSON.stringify(filterMenu)}`);
-        assert(filterMenu.box.left >= 8 && filterMenu.box.right <= filterMenu.viewport - 8
-          && Math.abs(filterMenu.box.right - filterMenu.anchorRight) <= 1.5 && filterMenu.box.width <= 300,
-          `narrow filter menu should stay inside the viewport aligned to its trigger: ${JSON.stringify(filterMenu)}`);
-        assert(filterMenu.icons && filterMenu.selectedCheckTrailing
-          && filterMenu.sortRows === 3 && filterMenu.dirs.join("|") === "A→Z|Z→A|新→旧|旧→新|新→旧|旧→新"
-          && filterMenu.dirsInside && filterMenu.activeDirs === "lsort:edit:desc"
-          && filterMenu.noteFont <= 10 && filterMenu.noteOpacity < 1,
-          `narrow filter menu needs icons, trailing check and sort direction rows: ${JSON.stringify(filterMenu)}`);
-        await p.locator('#library-menu [data-libact="lview:list"]').click();
-        await p.waitForFunction(() => document.querySelector("#projects-list").dataset.lv === "list"
-          && document.querySelector("#library-menu").hidden);
-        const narrowRow = await p.evaluate(() => {
-          const time = document.querySelector("#projects-list .c-time");
-          const name = document.querySelector("#projects-list .project-name");
-          const row = time?.closest(".project-card");
-          if (!time || !name || !row) return null;
-          const t = time.getBoundingClientRect();
-          const n = name.getBoundingClientRect();
-          return {
-            visible: getComputedStyle(time).display !== "none" && t.width > 0,
-            onLine: Math.abs(((t.top + t.bottom) / 2) - ((n.top + n.bottom) / 2)) <= 2,
-            inside: t.right <= row.getBoundingClientRect().right + 0.5 && n.right <= t.left + 0.5,
-            clipped: row.scrollWidth > row.clientWidth + 1,
-          };
-        });
-        assert(narrowRow && narrowRow.visible && narrowRow.onLine && narrowRow.inside && !narrowRow.clipped,
-          `narrow list rows should keep name, time and ⋯ on one line: ${JSON.stringify(narrowRow)}`);
-        await p.locator("#libFilter").click();
-        await p.waitForFunction(() => !document.querySelector("#library-menu").hidden);
+        assert(narrowSortMenu.label === "排序方式" && narrowSortMenu.labelLeading <= 16
+          && narrowSortMenu.rows.join(",") === "名称,创建时间,编辑时间" && narrowSortMenu.icons,
+          `narrow sort menu rows wrong: ${JSON.stringify(narrowSortMenu)}`);
+        assert(narrowSortMenu.box.left >= 8 && narrowSortMenu.box.right <= narrowSortMenu.viewport - 8
+          && narrowSortMenu.box.width <= 300,
+          `narrow sort menu should stay inside the viewport: ${JSON.stringify(narrowSortMenu)}`);
+        assert(narrowSortMenu.dirs.join("|") === "A→Z|Z→A|新→旧|旧→新|新→旧|旧→新"
+          && narrowSortMenu.dirsInside && narrowSortMenu.activeDirs === "lsort:edit:desc"
+          && narrowSortMenu.noteFont <= 10 && narrowSortMenu.noteOpacity < 1,
+          `narrow sort menu needs direction rows: ${JSON.stringify(narrowSortMenu)}`);
+        await p.locator('#library-menu [data-libact="lsort:name:asc"]').click();
+        await p.waitForFunction(() => localStorage.getItem("pixeltool:library:sort") === "name:asc"
+          && document.querySelector("#library-menu").hidden
+          && [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(",") === "Alpha,Beta 2,Gamma");
+        await p.locator("#libSort").click();
         await p.locator('#library-menu [data-libact="lsort:edit:desc"]').click();
         await p.waitForFunction(() => localStorage.getItem("pixeltool:library:sort") === "edit:desc");
         // Escape should dismiss only the open library popup, not the home dialog behind it.

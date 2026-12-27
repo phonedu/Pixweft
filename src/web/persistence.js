@@ -1344,7 +1344,6 @@ function openProjectActionDialog({
 let projectsHomeMode = false;
 let startupSessionGate = Promise.resolve();
 let projectsCache = null;
-let projectsView = 'grid';
 let projectsSort = { key: 'edit', dir: 'desc' };
 let projectsFolder = 'all';
 let projectsSearch = '';
@@ -1357,7 +1356,6 @@ let libraryMetaCache = null;
 let moveDialogIds = [];
 let libraryMenuKey = '';
 
-const LIB_VIEWS = ['grid', 'list', 'time'];
 // Display order in the sort menu: name first, then creation and edit time.
 // Each key has its own two directions; `desc` is "newest first" for times.
 const LIB_SORTS = {
@@ -1373,18 +1371,13 @@ const LIB_SORT_LEGACY = {
   size: { key: 'edit', dir: 'desc' },
 };
 const DEFAULT_CATEGORY_ID = 'inbox';
-const LIB_MENU_TRIGGERS = '#libMore,#libSort,#libFilter';
+const LIB_MENU_TRIGGERS = '#libMore,#libSort';
 
 function libEl(tag, className, text) {
   const el = document.createElement(tag);
   if (className) el.className = className;
   if (text !== undefined) el.textContent = text;
   return el;
-}
-
-function readLibraryView() {
-  const value = getString(PREF_KEYS.libraryView, 'grid');
-  return LIB_VIEWS.includes(value) ? value : 'grid';
 }
 
 function parseLibrarySort(value) {
@@ -1576,18 +1569,6 @@ function agoText(ms) {
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 }
 
-function timeBucket(ms) {
-  const now = Date.now();
-  const day = 24 * 60 * 60 * 1000;
-  const d = new Date(ms);
-  const today = new Date(now);
-  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-  if (sameDay(today, d)) return '今天';
-  if (sameDay(new Date(now - day), d)) return '昨天';
-  if (now - ms < 7 * day) return '本周';
-  return '更早';
-}
-
 function projectDisplayName(rec) {
   return rec.name || '未命名';
 }
@@ -1638,13 +1619,6 @@ function filteredLibraryItems() {
   return items;
 }
 
-/** Timestamp the timeline view groups by; name order has no time axis and stays flat. */
-function libraryBucketStamp(rec) {
-  return projectsSort.key === 'created'
-    ? (rec.createdAt || rec.updatedAt || 0)
-    : (rec.updatedAt || 0);
-}
-
 function libraryTitle() {
   // The heading names the library, not the selected chip: tag selection is
   // carried by the highlighted chip so the title never jumps on click.
@@ -1692,11 +1666,6 @@ function renderLibraryChips() {
 }
 
 function updateLibraryToolbar(count) {
-  document.querySelectorAll('#libView [data-lv]').forEach((btn) => {
-    const on = btn.dataset.lv === projectsView;
-    btn.classList.toggle('is-on', on);
-    btn.setAttribute('aria-pressed', String(on));
-  });
   const sortLabel = librarySortText();
   const sortTxt = $('#libSortTxt');
   if (sortTxt) sortTxt.textContent = sortLabel;
@@ -1729,15 +1698,7 @@ function makeSvg(inner, size = 16) {
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 }
 const LIB_ICON = {
-  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
-  list: '<path d="M4 6h16M4 12h16M4 18h16"/>',
-  time: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
-  funnel: '<path d="M4 5h16l-6 7v5l-4 2v-7z"/>',
-  sort: '<path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/>',
-  more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
-  chev: '<path d="m6 9 6 6 6-6"/>',
 };
 
 function buildProjectMenu(rec, meta, setMenuOpen) {
@@ -1772,12 +1733,12 @@ function buildProjectMenu(rec, meta, setMenuOpen) {
   return actions;
 }
 
-function createProjectItem(rec, meta, variant) {
+function createProjectItem(rec, meta) {
   const name = projectDisplayName(rec);
   const category = categoryName(meta.category);
-  const item = libEl(variant === 'card' ? 'li' : 'div', 'project-item');
+  const item = libEl('li', 'project-item');
   item.dataset.id = rec.id;
-  const card = libEl('div', variant === 'card' ? 'project-card hcard' : 'project-card lrow');
+  const card = libEl('div', 'project-card hcard');
   card.dataset.id = rec.id;
   card.dataset.sel = projectsPick.has(rec.id) ? '1' : '0';
   card.setAttribute('role', 'button');
@@ -1802,7 +1763,7 @@ function createProjectItem(rec, meta, variant) {
 
   const nameEl = libEl('span', 'project-name', name);
   const metaEl = libEl('span', 'project-meta', projectSpecText(rec, category));
-  const timeEl = libEl('span', variant === 'card' ? 'project-time hcm-time' : 'lrow-d c-time project-time', agoText(rec.updatedAt));
+  const timeEl = libEl('span', 'project-time hcm-time', agoText(rec.updatedAt));
 
   const menuWrap = libEl('span', 'project-menu-wrap');
   const menuButton = libEl('button', 'project-menu-btn');
@@ -1832,21 +1793,10 @@ function createProjectItem(rec, meta, variant) {
   menuWrap.append(menuButton, actions);
 
   const titleRow = libEl('span', 'project-title-row');
-  // Rows read name + time + ⋯ on one line so the timestamp lines up with the
-  // name edge instead of floating in a separate column.
-  titleRow.append(nameEl);
-  if (variant !== 'card') titleRow.append(timeEl);
-  titleRow.append(menuWrap);
-
-  if (variant === 'card') {
-    const metaWrap = libEl('div', 'hcard-meta');
-    metaWrap.append(titleRow, metaEl, timeEl);
-    card.append(check, thumb, metaWrap);
-  } else {
-    const main = libEl('span', 'lrow-main');
-    main.append(titleRow, metaEl);
-    card.append(check, thumb, main);
-  }
+  titleRow.append(nameEl, menuWrap);
+  const metaWrap = libEl('div', 'hcard-meta');
+  metaWrap.append(titleRow, metaEl, timeEl);
+  card.append(check, thumb, metaWrap);
 
   const openCard = () => {
     if (projectsPickOn) {
@@ -1897,9 +1847,7 @@ function paintHomeLibrary() {
   if (!list) return;
   const scrollTop = list.scrollTop;
   const items = filteredLibraryItems();
-  list.dataset.lv = projectsView;
-  list.classList.toggle('home-grid', projectsView === 'grid');
-  list.classList.add('expanded');
+  list.classList.add('home-grid', 'expanded');
   list.replaceChildren();
 
   if (!items.length) {
@@ -1930,32 +1878,8 @@ function paintHomeLibrary() {
     }
     if (projectsPickOn) empty.style.gridColumn = '1 / -1';
     list.appendChild(empty);
-  } else if (projectsView === 'grid') {
-    for (const { rec, meta } of items) list.appendChild(createProjectItem(rec, meta, 'card'));
-  } else if (projectsView === 'list' || projectsSort.key === 'name') {
-    // A flat row list: list view, or timeline view under name order (a time
-    // axis would be meaningless there).
-    for (const { rec, meta } of items) list.appendChild(createProjectItem(rec, meta, 'row'));
   } else {
-    const groups = [];
-    for (const entry of items) {
-      const key = timeBucket(libraryBucketStamp(entry.rec));
-      let group = groups.find((g) => g.key === key);
-      if (!group) {
-        group = { key, items: [] };
-        groups.push(group);
-      }
-      group.items.push(entry);
-    }
-    for (const group of groups) {
-      const wrap = libEl('li', 'tgroup');
-      const label = libEl('div', 'tg-label', group.key);
-      label.append(libEl('em', '', String(group.items.length)));
-      const listWrap = libEl('div', 'tg-items');
-      for (const { rec, meta } of group.items) listWrap.appendChild(createProjectItem(rec, meta, 'row'));
-      wrap.append(label, listWrap);
-      list.appendChild(wrap);
-    }
+    for (const { rec, meta } of items) list.appendChild(createProjectItem(rec, meta));
   }
   updateLibraryToolbar(items.length);
   list.scrollTop = scrollTop;
@@ -1968,13 +1892,6 @@ function clearLibrarySearch() {
   const input = $('#home-search');
   if (input) input.value = '';
   syncHomeSearchClear();
-  paintHomeLibrary();
-}
-
-function setLibraryView(view) {
-  if (!LIB_VIEWS.includes(view)) return;
-  projectsView = view;
-  setString(PREF_KEYS.libraryView, view);
   paintHomeLibrary();
 }
 
@@ -2157,7 +2074,7 @@ function openMoveDialog(ids) {
   const title = $('#library-move-title');
   const msg = $('#library-move-message');
   if (title) title.textContent = ids.length > 1 ? `归入分类标签 · ${ids.length} 个` : '归入分类标签';
-  if (msg) msg.textContent = '分类与归档状态会随工程库同步（独立保存在远端元数据里，不写入 .pxproj）；视图与排序偏好仅保留在本机。';
+  if (msg) msg.textContent = '分类与归档状态会随工程库同步（独立保存在远端元数据里，不写入 .pxproj）；排序偏好仅保留在本机。';
   renderMoveDialog();
   const dialog = $('#library-move-dialog');
   if (dialog) dialog.hidden = false;
@@ -2169,7 +2086,7 @@ function openNewCategoryDialog(assignIds = null) {
   closeMoveDialog();
   openProjectActionDialog({
     title: '新建分类标签',
-    message: '分类与归档状态会随工程库同步（独立保存在远端元数据里，不写入 .pxproj）；视图与排序偏好仅保留在本机。',
+    message: '分类与归档状态会随工程库同步（独立保存在远端元数据里，不写入 .pxproj）；排序偏好仅保留在本机。',
     name: '',
     confirmLabel: '新建',
     onConfirm: async (rawName) => {
@@ -2283,18 +2200,10 @@ function openLibraryMenu(kind, anchor) {
   closeLibraryMenu();
   closeProjectMenus();
   let html = '';
-  if (kind === 'filter') {
-    html += '<div class="menu-label">视图</div>';
-    for (const [key, label, icon] of [['grid', '网格', 'grid'], ['list', '列表', 'list'], ['time', '时间轴', 'clock']]) {
-      html += libraryMenuItem(`lview:${key}`, label, projectsView === key, icon);
-    }
-    html += '<div class="menu-sep"></div><div class="menu-label">排序</div>';
-    html += librarySortRows();
-    html += libraryMenuNote('视图与排序只在本机记住');
-  } else if (kind === 'sort') {
+  if (kind === 'sort') {
     html += '<div class="menu-label">排序方式</div>';
     html += librarySortRows();
-    html += libraryMenuNote('三种视图共用同一排序，只在本机记住');
+    html += libraryMenuNote('只在本机记住');
   } else {
     // Single flat group: the old 整理/文件 headings and dividers only split three items.
     html += libraryMenuItem('select', '多选', projectsPickOn, 'squareCheck');
@@ -2328,10 +2237,7 @@ function wireLibraryMenuOnce() {
     const item = event.target.closest('[data-libact]');
     if (!item) return;
     const action = item.dataset.libact;
-    if (action.startsWith('lview:')) {
-      setLibraryView(action.slice(6));
-      closeLibraryMenu();
-    } else if (action.startsWith('lsort:')) {
+    if (action.startsWith('lsort:')) {
       const [, key, dir] = action.split(':');
       setLibrarySort({ key, dir });
       closeLibraryMenu();
@@ -2355,7 +2261,6 @@ function wireHomeLibraryControls() {
   if (homeLibraryDismissBound) return;
   homeLibraryDismissBound = true;
   wireLibraryMenuOnce();
-  projectsView = readLibraryView();
   projectsSort = readLibrarySort();
   const search = $('#home-search');
   if (search) {
@@ -2377,15 +2282,6 @@ function wireHomeLibraryControls() {
     };
   }
   syncHomeSearchClear();
-  const view = $('#libView');
-  if (view) {
-    view.addEventListener('click', (event) => {
-      const btn = event.target.closest('[data-lv]');
-      if (btn) setLibraryView(btn.dataset.lv);
-    });
-  }
-  const filter = $('#libFilter');
-  if (filter) filter.onclick = () => openLibraryMenu('filter', filter);
   const sort = $('#libSort');
   if (sort) sort.onclick = () => openLibraryMenu('sort', sort);
   const more = $('#libMore');
@@ -2540,7 +2436,6 @@ export async function openProjectsDialog(options = {}) {
     const input = $('#home-search');
     if (input) input.value = '';
     syncHomeSearchClear();
-    projectsView = readLibraryView();
     projectsSort = readLibrarySort();
     closeLibraryMenu();
     closeMoveDialog();
