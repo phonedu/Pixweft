@@ -1619,20 +1619,75 @@ html[data-hand="left"] #panels.collapsed {
 .canvas-reference-body { display: grid; gap: 8px; padding-bottom: 4px; }
 #export-dialog .dialog { width: min(420px, 92vw); overflow-y: auto; }
 #export-dialog .export-credit {
-  margin: 4px 0 12px;
-  padding: 4px 0;
-  border-top: .5px solid var(--line-hairline);
-  border-bottom: .5px solid var(--line-hairline);
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: .5px solid var(--line-hairline);
+  border-radius: var(--radius-8);
+  background: var(--surface-menu);
 }
-#export-dialog .export-credit summary {
-  padding: 8px 0;
-  color: var(--text-secondary);
+#export-dialog .export-credit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#export-dialog .export-credit-master {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
   font-size: var(--font-12);
   font-weight: 600;
   cursor: pointer;
 }
-#export-dialog .export-credit .dialog-row { margin: 4px 0; }
+#export-dialog .export-credit-master input,
+#export-dialog .export-credit-check input {
+  width: var(--icon-16);
+  height: var(--icon-16);
+  margin: 0;
+  accent-color: var(--brand);
+}
+#export-dialog .export-credit-state {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--state-hover);
+  color: var(--text-secondary);
+  font-size: var(--font-11);
+}
+#export-dialog .export-credit-body { display: grid; gap: 8px; margin-top: 8px; }
+#export-dialog .export-credit-group {
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: .5px solid var(--line-hairline);
+}
+#export-dialog .export-credit-preset { padding-top: 0; border-top: 0; }
+#export-dialog .export-credit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-12);
+}
+#export-dialog .export-credit-row select { flex: 1; min-width: 0; width: auto; }
+#export-dialog .export-credit-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: var(--font-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+#export-dialog .export-credit-sub {
+  display: grid;
+  gap: 4px;
+  padding-left: 22px;
+}
+#export-dialog .export-credit .dialog-row { margin: 0; }
+#export-dialog .export-credit-opacity-row label { flex-wrap: wrap; }
 #export-dialog .export-credit input[type="range"] { width: 110px; }
+#export-dialog .export-credit-group .dialog-hint { margin: 0; }
 #export-dialog .export-trace-id {
   padding: 4px 8px;
   border-radius: var(--radius-6);

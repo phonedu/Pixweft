@@ -4945,6 +4945,9 @@ function wire() {
       syncHandControls();
     });
   });
+  $('#export-credit').addEventListener('change', () => syncExportFields());
+  $('#export-watermark').addEventListener('change', () => syncExportFields());
+  $('#export-metadata').addEventListener('change', () => syncExportFields());
   $('#export-trace').addEventListener('change', () => syncExportFields());
   $('#export-trace-regen').addEventListener('click', () => regenerateExportTrace());
   $('#author-trace-export').addEventListener('click', exportTraceLedgerFile);

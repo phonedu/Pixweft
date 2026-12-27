@@ -77,6 +77,7 @@ import {
   SHEET_PRESETS,
   exportFileNames,
   exportFrameIndices,
+  exportCreditEffective,
   exportTraceError,
   safeBaseName,
   sheetPresetDefaults,
@@ -2856,6 +2857,7 @@ function saveExportPrefs() {
       padding: $('#export-padding').value,
       extrude: $('#export-extrude').value,
       template: $('#export-template').value,
+      credit: $('#export-credit').checked,
       preset: $('#export-preset').value,
       metadata: $('#export-metadata').checked,
       watermark: $('#export-watermark').checked,
@@ -2956,13 +2958,27 @@ function updateExportInfo() {
 let exportTraceId = '';
 
 function syncExportTraceUi() {
-  const on = $('#export-trace')?.checked;
+  const on = $('#export-credit')?.checked !== false && $('#export-trace')?.checked === true;
   const id = $('#export-trace-id');
   if (id) id.textContent = exportTraceId || '—';
+  const fields = $('#export-trace-fields');
+  if (fields) fields.hidden = !on;
   const row = $('#export-trace-recipient-row');
   if (row) row.hidden = !on;
   const hint = $('#export-trace-hint');
   if (hint) hint.hidden = !on;
+}
+
+function syncExportCreditUi() {
+  const on = $('#export-credit')?.checked !== false;
+  const state = $('#export-credit-state');
+  if (state) state.textContent = on ? '已启用' : '已关闭';
+  const body = $('#export-credit-body');
+  if (body) body.hidden = !on;
+  const offHint = $('#export-credit-off-hint');
+  if (offHint) offHint.hidden = on;
+  const watermarkFields = $('#export-watermark-fields');
+  if (watermarkFields) watermarkFields.hidden = !on || $('#export-watermark')?.checked !== true;
 }
 
 export function regenerateExportTrace() {
@@ -2984,6 +3000,7 @@ function updateExportAuthorHint() {
 export function applyExportPreset(preset) {
   const choice = EXPORT_PRESETS[preset];
   if (!choice) return;
+  $('#export-credit').checked = true;
   $('#export-watermark').checked = choice.watermark;
   $('#export-metadata').checked = choice.metadata;
   $('#export-trace').checked = choice.trace;
@@ -3020,6 +3037,7 @@ export function syncExportFields() {
   if (isSheet) {
     sheetHint.textContent = sheetPresetDefaults($('#export-sheet-preset').value).hint;
   }
+  syncExportCreditUi();
   updateExportInfo();
   updateExportAuthorHint();
   syncExportTraceUi();
@@ -3038,6 +3056,7 @@ export function openExportDialog() {
     $('#export-background').value = prefs.background;
   }
   $('#export-loop').checked = prefs.loop !== false;
+  $('#export-credit').checked = prefs.credit !== false;
   if (Object.keys(EXPORT_PRESETS).includes(prefs.preset)) {
     $('#export-preset').value = prefs.preset;
   }
@@ -3128,7 +3147,15 @@ export async function runExport() {
   let overlaySet = false;
   let metadataSet = false;
   let traceSet = false;
-  const traceOn = $('#export-trace').checked;
+  const credit = exportCreditEffective({
+    credit: $('#export-credit').checked,
+    watermark: $('#export-watermark').checked,
+    metadata: $('#export-metadata').checked,
+    trace: $('#export-trace').checked,
+  });
+  const traceOn = credit.trace;
+  const watermarkOn = credit.watermark;
+  const metadataOn = credit.metadata;
   if (traceOn) {
     const traceError = exportTraceError({ traceOn, format, backgroundDocument: background });
     if (traceError) {
@@ -3166,10 +3193,10 @@ export async function runExport() {
       };
     }
     const overlayPixels = state.cw * scale * state.ch * scale;
-    if (hasIdentity && $('#export-watermark').checked
+    if (hasIdentity && watermarkOn
       && overlayPixels > 2048 * 2048) {
       toast('图像超过 2048×2048 像素，本次不添加可见署名');
-    } else if (hasIdentity && $('#export-watermark').checked) {
+    } else if (hasIdentity && watermarkOn) {
       const overlay = await buildWatermarkOverlay(profile, {
         width: state.cw * scale,
         height: state.ch * scale,
@@ -3182,7 +3209,7 @@ export async function runExport() {
         overlaySet = true;
       }
     }
-    if ((hasIdentity && $('#export-metadata').checked) || traceOn) {
+    if ((hasIdentity && metadataOn) || traceOn) {
       const metadata = authorMetadata(profile);
       if (traceOn) metadata.exportId = exportTraceId;
       state.session.set_export_metadata(JSON.stringify(metadata));

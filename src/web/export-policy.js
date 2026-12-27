@@ -9,6 +9,17 @@ export const EXPORT_PRESETS = {
   trace: { watermark: false, metadata: true, trace: true, package: false },
   archive: { watermark: false, metadata: true, trace: false, package: true },
 };
+/** Effective attribution/provenance flags after the master switch is applied. */
+export function exportCreditEffective({ credit = true, watermark = false, metadata = false, trace = false } = {}) {
+  const on = credit !== false;
+  return {
+    on,
+    watermark: on && watermark === true,
+    metadata: on && metadata === true,
+    trace: on && trace === true,
+  };
+}
+
 export const SHEET_PRESETS = {
   generic: {
     label: '通用（Pixweft）',

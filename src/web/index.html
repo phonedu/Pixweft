@@ -795,54 +795,85 @@
       <label>帧名模板 <input id="export-template" type="text" maxlength="120" value="{name}_{index}" placeholder="{name}_{index}"></label>
     </div>
     <p id="export-sheet-hint" class="dialog-hint" hidden></p>
-    <details class="export-credit" open>
-      <summary>署名与溯源</summary>
-      <div class="dialog-row">
-        <label>预设
-          <select id="export-preset">
-            <option value="publish">发布</option>
-            <option value="deliver">交付</option>
-            <option value="trace">追踪</option>
-            <option value="archive">归档</option>
-          </select>
+    <div class="export-credit" id="export-credit-section">
+      <div class="export-credit-head">
+        <label class="export-credit-master">
+          <input id="export-credit" type="checkbox" checked>
+          <span>署名与溯源</span>
         </label>
-        <label><input id="export-metadata" type="checkbox" checked> 写作者元数据</label>
+        <span id="export-credit-state" class="export-credit-state">已启用</span>
       </div>
-      <div class="dialog-row">
-        <label><input id="export-watermark" type="checkbox" checked> 可见署名</label>
-        <label>形式
-          <select id="export-watermark-kind">
-            <option value="auto">自动</option>
-            <option value="stamp">签名图</option>
-            <option value="text">文字</option>
-          </select>
-        </label>
+      <p id="export-credit-off-hint" class="dialog-hint" hidden>已关闭：本次只导出画面本身，不添加可见署名、不写作者元数据，也不嵌入追踪 ID；下方选项保留，重新开启即可恢复。</p>
+      <div id="export-credit-body" class="export-credit-body">
+        <div class="export-credit-group export-credit-preset">
+          <label class="export-credit-row" for="export-preset">
+            <span>快捷预设</span>
+            <select id="export-preset">
+              <option value="publish">发布</option>
+              <option value="deliver">交付</option>
+              <option value="trace">追踪</option>
+              <option value="archive">归档</option>
+            </select>
+          </label>
+          <p class="dialog-hint">一键套用常用组合，仍可在下方逐项微调；归档预设会同时勾选下方交付档案打包。</p>
+        </div>
+        <div class="export-credit-group" id="export-watermark-group">
+          <label class="export-credit-check">
+            <input id="export-watermark" type="checkbox" checked>
+            <span>可见署名</span>
+          </label>
+          <div class="export-credit-sub" id="export-watermark-fields">
+            <div class="dialog-row">
+              <label>形式
+                <select id="export-watermark-kind">
+                  <option value="auto">自动</option>
+                  <option value="stamp">签名图</option>
+                  <option value="text">文字</option>
+                </select>
+              </label>
+              <label>位置
+                <select id="export-watermark-pos">
+                  <option value="br">右下</option>
+                  <option value="bl">左下</option>
+                  <option value="tr">右上</option>
+                  <option value="tl">左上</option>
+                </select>
+              </label>
+            </div>
+            <div class="dialog-row export-credit-opacity-row">
+              <label>不透明度
+                <input id="export-watermark-opacity" type="range" min="10" max="100" step="1" value="70">
+                <output id="export-watermark-opacity-value">70%</output>
+              </label>
+            </div>
+            <p id="export-watermark-hint" class="dialog-hint">在设置 → 作者填写显示名或签名图。</p>
+          </div>
+        </div>
+        <div class="export-credit-group" id="export-metadata-group">
+          <label class="export-credit-check">
+            <input id="export-metadata" type="checkbox" checked>
+            <span>写作者元数据</span>
+          </label>
+          <p class="dialog-hint">把作者档案写入导出图像/精灵表的内嵌元数据；关闭后不写作者字段。</p>
+        </div>
+        <div class="export-credit-group" id="export-trace-group">
+          <label class="export-credit-check">
+            <input id="export-trace" type="checkbox">
+            <span>嵌入追踪 ID</span>
+          </label>
+          <div class="export-credit-sub" id="export-trace-fields" hidden>
+            <div class="dialog-row">
+              <code id="export-trace-id" class="export-trace-id"></code>
+              <button id="export-trace-regen" type="button" class="mini text">换一个</button>
+            </div>
+            <div class="dialog-row" id="export-trace-recipient-row">
+              <label>接收方 / 备注 <input id="export-trace-recipient" type="text" maxlength="80" placeholder="只写入本机台账"></label>
+            </div>
+            <p id="export-trace-hint" class="dialog-hint">追踪 ID 需要 PNG/APNG/精灵表 + 透明背景；缩放/重编码后可能失效。</p>
+          </div>
+        </div>
       </div>
-      <div class="dialog-row">
-        <label><input id="export-trace" type="checkbox"> 嵌入追踪 ID</label>
-        <code id="export-trace-id" class="export-trace-id"></code>
-        <button id="export-trace-regen" type="button" class="mini text">换一个</button>
-      </div>
-      <div class="dialog-row" id="export-trace-recipient-row" hidden>
-        <label>接收方 / 备注 <input id="export-trace-recipient" type="text" maxlength="80" placeholder="只写入本机台账"></label>
-      </div>
-      <p id="export-trace-hint" class="dialog-hint" hidden>追踪 ID 需要 PNG/APNG/精灵表 + 透明背景；缩放/重编码后可能失效。</p>
-      <div class="dialog-row">
-        <label>位置
-          <select id="export-watermark-pos">
-            <option value="br">右下</option>
-            <option value="bl">左下</option>
-            <option value="tr">右上</option>
-            <option value="tl">左上</option>
-          </select>
-        </label>
-        <label>不透明度
-          <input id="export-watermark-opacity" type="range" min="10" max="100" step="1" value="70">
-          <output id="export-watermark-opacity-value">70%</output>
-        </label>
-      </div>
-      <p id="export-watermark-hint" class="dialog-hint">在设置 → 作者填写显示名或签名图。</p>
-    </details>
+    </div>
     <div class="dialog-row">
       <label>文件名 <input id="export-name" type="text" maxlength="120"></label>
     </div>

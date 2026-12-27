@@ -139,6 +139,135 @@ export async function run(ctx) {
         "trace ledger was not cleared");
       await page.locator("#settings-close").click();
     });
+    await runStep("attribution master switch disables credit and provenance and remembers the choice", async () => {
+      await newCanvas(page, 16, 16, "credit-off");
+      const signature = Buffer.alloc(2 * 2 * 4);
+      for (let i = 0; i < signature.length; i += 4) {
+        signature[i] = 255;
+        signature[i + 3] = 255;
+      }
+      const profile = {
+        name: "Ada",
+        handle: "@ada",
+        homepage: "",
+        license: "CC0",
+        copyright: "© 2026 Ada",
+        signature: `data:image/png;base64,${rgbaPng(2, 2, signature).toString("base64")}`,
+      };
+      const previousPrefs = await page.evaluate(() => localStorage.getItem("pixeltool:export"));
+      const previousAuthor = await page.evaluate(() => localStorage.getItem("pixeltool:author"));
+      await page.evaluate((value) => localStorage.setItem("pixeltool:author", JSON.stringify(value)), profile);
+      await page.evaluate(() => localStorage.removeItem("pixeltool:export"));
+      try {
+        await openMore(page);
+        await page.locator("#btn-export").click();
+        await page.waitForSelector("#export-dialog:not([hidden])");
+        assert(await page.locator("#export-credit").isChecked(), "attribution master switch should default on");
+        assert((await page.locator("#export-credit-state").textContent()).trim() === "已启用",
+          "enabled attribution state label missing");
+        assert(await page.locator("#export-credit-body").isVisible(), "attribution options should start visible");
+        assert(await page.locator("#export-watermark-fields").isVisible(), "watermark fields should show when watermark is on");
+        assert(!(await page.locator("#export-trace-fields").isVisible()), "trace fields should hide while trace is off");
+        await page.locator("#export-watermark").uncheck();
+        assert(!(await page.locator("#export-watermark-fields").isVisible()),
+          "watermark fields should hide with the watermark checkbox");
+        await page.locator("#export-watermark").check();
+        assert(await page.locator("#export-watermark-fields").isVisible(),
+          "watermark fields should return with the watermark checkbox");
+
+        await page.locator("#export-preset").selectOption("trace");
+        assert(await page.locator("#export-trace").isChecked(), "trace preset should still enable trace");
+        assert(await page.locator("#export-trace-fields").isVisible(), "trace fields should show with trace enabled");
+        await page.locator("#export-credit").uncheck();
+        assert((await page.locator("#export-credit-state").textContent()).trim() === "已关闭",
+          "disabled attribution state label missing");
+        assert(await page.locator("#export-credit-off-hint").isVisible(), "off hint should explain the disabled export");
+        assert(!(await page.locator("#export-credit-body").isVisible()), "attribution options should collapse when off");
+        assert(!(await page.locator("#export-trace-fields").isVisible()), "trace fields should hide while attribution is off");
+
+        await page.locator("#export-format").selectOption("png");
+        await page.locator("#export-scale").selectOption("1");
+        await page.locator("#export-background").selectOption("transparent");
+        await page.locator("#export-name").fill("credit-off");
+        const [download] = await Promise.all([
+          page.waitForEvent("download"),
+          page.locator("#export-run").click(),
+        ]);
+        const bytes = readFileSync(await download.path());
+        assert(!bytes.includes(Buffer.from("Ada")) && !bytes.includes(Buffer.from("Author"))
+          && !bytes.includes(Buffer.from("CC0")) && !bytes.includes(Buffer.from("Export-ID")),
+          "attribution-off PNG still carried author metadata or trace id");
+        const pixel = await pngPixel(page, bytes, 12, 12);
+        assert(pixel[3] === 0, `attribution-off PNG still carried a visible watermark: ${JSON.stringify(pixel)}`);
+        assert(JSON.parse(await page.evaluate(() => localStorage.getItem("pixeltool:export"))).credit === false,
+          "attribution master switch choice was not saved");
+
+        await openMore(page);
+        await page.locator("#btn-export").click();
+        await page.waitForSelector("#export-dialog:not([hidden])");
+        assert(!(await page.locator("#export-credit").isChecked()), "attribution switch should stay off on reopen");
+        assert((await page.locator("#export-credit-state").textContent()).trim() === "已关闭",
+          "reopened dialog should show attribution off");
+        assert(!(await page.locator("#export-credit-body").isVisible()),
+          "reopened dialog should keep attribution options collapsed");
+        await page.locator("#export-package").check();
+        const [packageDownload] = await Promise.all([
+          page.waitForEvent("download"),
+          page.locator("#export-run").click(),
+        ]);
+        const zipEntries = new Map(readStoredZip(readFileSync(await packageDownload.path()))
+          .map((entry) => [entry.name, entry.data.toString("utf8")]));
+        const packageManifest = JSON.parse(zipEntries.get("manifest.json"));
+        assert(packageManifest.export.metadata === false && packageManifest.export.watermark === false
+          && packageManifest.export.trace === false && !("traceId" in packageManifest.export),
+          `attribution-off package carried credit: ${JSON.stringify(packageManifest.export)}`);
+        assert(packageManifest.author.name === "Ada" && packageManifest.author.license === "CC0"
+          && zipEntries.get("LICENSE.txt").includes("Ada") && zipEntries.get("README.md").includes("Ada"),
+          "delivery archive should keep author/license docs while export credit is off");
+
+        await openMore(page);
+        await page.locator("#btn-export").click();
+        await page.waitForSelector("#export-dialog:not([hidden])");
+        assert(!(await page.locator("#export-credit").isChecked()), "attribution switch should stay off on reopen");
+        await page.locator("#export-credit").check();
+        assert((await page.locator("#export-preset").inputValue()) === "trace",
+          "preset should be preserved while attribution is off");
+        assert(await page.locator("#export-trace").isChecked(), "trace sub-option should be preserved while off");
+        assert(await page.locator("#export-trace-fields").isVisible(),
+          "trace fields should return when attribution is re-enabled");
+        await page.locator("#export-watermark").check();
+        assert(await page.locator("#export-watermark-fields").isVisible(),
+          "watermark fields should show again after re-enabling attribution");
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        const layout = await page.evaluate(() => {
+          const dialog = document.querySelector("#export-dialog .dialog");
+          const credit = document.querySelector("#export-credit-section");
+          const master = document.querySelector("#export-credit");
+          const d = dialog.getBoundingClientRect();
+          const c = credit.getBoundingClientRect();
+          const m = master.getBoundingClientRect();
+          return {
+            dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
+            creditOverflow: credit.scrollWidth - credit.clientWidth,
+            fits: c.left >= d.left - 1 && c.right <= d.right + 1 && m.width > 0,
+            scrollable: dialog.scrollHeight >= dialog.clientHeight,
+          };
+        });
+        assert(layout.dialogOverflow <= 1 && layout.creditOverflow <= 1 && layout.fits && layout.scrollable,
+          `narrow attribution layout overflowed: ${JSON.stringify(layout)}`);
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.locator("#export-cancel").click();
+      } finally {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.evaluate(([prefs, author]) => {
+          if (prefs === null) localStorage.removeItem("pixeltool:export");
+          else localStorage.setItem("pixeltool:export", prefs);
+          if (author === null) localStorage.removeItem("pixeltool:author");
+          else localStorage.setItem("pixeltool:author", author);
+        }, [previousPrefs, previousAuthor]);
+      }
+    });
     await runStep("display renders dirty regions and coalesces pointer frames", async () => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await newCanvas(page, 64, 64, "perf-region");

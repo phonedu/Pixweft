@@ -8,6 +8,7 @@ import {
   SHEET_PRESETS,
   exportFileNames,
   exportFrameIndices,
+  exportCreditEffective,
   exportTraceError,
   safeBaseName,
   sheetPresetDefaults,
@@ -153,4 +154,25 @@ test('trace export rejects GIF and document backgrounds before writing files', (
     trace: { watermark: false, metadata: true, trace: true, package: false },
     archive: { watermark: false, metadata: true, trace: false, package: true },
   });
+});
+
+test('attribution master switch suppresses watermark, metadata and trace together', () => {
+  assert.deepEqual(
+    exportCreditEffective({ credit: true, watermark: true, metadata: true, trace: true }),
+    { on: true, watermark: true, metadata: true, trace: true }
+  );
+  assert.deepEqual(
+    exportCreditEffective({ credit: false, watermark: true, metadata: true, trace: true }),
+    { on: false, watermark: false, metadata: false, trace: false }
+  );
+  assert.deepEqual(
+    exportCreditEffective({ watermark: true, metadata: true, trace: true }),
+    { on: true, watermark: true, metadata: true, trace: true },
+    'missing credit flag keeps the legacy enabled default'
+  );
+  assert.deepEqual(
+    exportCreditEffective({ credit: true, watermark: true }),
+    { on: true, watermark: true, metadata: false, trace: false },
+    'only explicitly enabled sub-options are effective'
+  );
 });
