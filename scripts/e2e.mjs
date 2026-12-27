@@ -12,6 +12,7 @@ import * as timelineAnimation from "./e2e/timeline-animation.mjs";
 import * as layers from "./e2e/layers.mjs";
 import * as interactionGuards from "./e2e/interaction-guards.mjs";
 import * as toolsSettings from "./e2e/tools-settings.mjs";
+import * as settingsMobile from "./e2e/settings-mobile.mjs";
 import * as themesBackgrounds from "./e2e/themes-backgrounds.mjs";
 import * as canvasTools from "./e2e/canvas-tools.mjs";
 import * as metadataPerformance from "./e2e/metadata-performance.mjs";
@@ -109,6 +110,7 @@ async function main() {
     await layers.run(ctx);
     await interactionGuards.run(ctx);
     await toolsSettings.run(ctx);
+    await settingsMobile.run(ctx);
     await themesBackgrounds.run(ctx);
     await canvasTools.run(ctx);
     await metadataPerformance.run(ctx);

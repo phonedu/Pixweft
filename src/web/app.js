@@ -807,6 +807,8 @@ function selectSettingsCategory(cat, detail = true, { focus = true } = {}) {
   // Narrow subpages already open: swap the panel with a crossfade; root <->
   // subpage keeps the 320ms push without stacking the panel entry on top.
   shell.classList.toggle('cat-open', openDetail);
+  shell.dataset.detail = openDetail ? '1' : '0';
+  shell.dataset.layout = touch ? 'narrow' : 'desktop';
   if (touch && wasOpenDetail && openDetail && prevPanel && prevPanel !== cat) shell.classList.add('settings-swap');
   else shell.classList.remove('settings-swap');
   shell.classList.toggle('theme-editing', editing);
@@ -846,71 +848,66 @@ function selectSettingsCategory(cat, detail = true, { focus = true } = {}) {
   });
 }
 
-let searchHighlightTimer = 0;
+function syncSettingsViewport() {
+  const dialog = $('#settings-dialog');
+  const shell = $('#settings-shell');
+  if (!dialog || dialog.hidden || !shell) return;
+  const mode = layoutMode();
+  if (shell.dataset.layout === mode) return;
+  const active = document.querySelector('[data-settings-panel].on')?.dataset.settingsPanel || 'appearance';
+  const touch = mode === 'narrow';
+  const openDetail = touch && (active === 'theme-editor' || active !== 'appearance');
+  selectSettingsCategory(active, openDetail, { focus: false });
+}
 
-function settingsSearchEntries() {
-  const categories = new Map(
-    [...document.querySelectorAll('[data-settings-cat]')]
-      .map((button) => [button.dataset.settingsCat, button.querySelector('span')?.textContent.trim() || button.dataset.settingsCat])
-  );
-  const entries = [];
-  for (const [cat, label] of categories) {
+function settingsSearchIndex() {
+  return [...document.querySelectorAll('#settings-nav-list [data-settings-cat]')].map((button) => {
+    const cat = button.dataset.settingsCat;
+    const label = button.querySelector('span')?.textContent.trim() || cat;
     const panel = document.querySelector(`[data-settings-panel="${cat}"]`);
-    if (!panel) continue;
-    const targets = panel.querySelectorAll('.settings-section, .settings-row, .settings-theme button, .repo-theme-row, .settings-actions button, .mini.text');
-    targets.forEach((target, index) => {
-      const text = target.textContent.replace(/\s+/g, ' ').trim();
-      if (!text) return;
-      if (!target.dataset.searchTarget) target.dataset.searchTarget = `${cat}-${index}`;
-      entries.push({ cat, label, text, target });
-    });
-  }
-  return entries;
+    const targets = panel
+      ? panel.querySelectorAll('.settings-section, .settings-row, .settings-theme button, .repo-theme-row, .settings-actions button, .mini.text')
+      : [];
+    const text = [...targets]
+      .map((target) => target.textContent.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ');
+    return { cat, label, text, button, group: button.closest('.settings-nav-group') };
+  });
 }
 
 function runSettingsSearch() {
   const input = $('#settings-search');
   if (!input) return;
   const list = $('#settings-nav-list');
-  const results = $('#settings-search-results');
+  const empty = $('#settings-search-empty');
   const query = input.value.trim().toLowerCase();
+  if (!list) return;
+  const items = settingsSearchIndex();
   if (!query) {
+    for (const item of items) {
+      item.button.hidden = false;
+      if (item.group) item.group.hidden = false;
+    }
+    if (empty) empty.hidden = true;
     list.hidden = false;
-    results.hidden = true;
-    results.textContent = '';
     return;
   }
-  list.hidden = true;
-  results.hidden = false;
-  results.textContent = '';
-  const matches = settingsSearchEntries()
-    .filter((entry) => entry.text.toLowerCase().includes(query) || entry.label.toLowerCase().includes(query))
-    .slice(0, 24);
-  if (!matches.length) {
-    const empty = document.createElement('p');
-    empty.className = 'empty';
-    empty.textContent = '没有匹配的设置';
-    results.appendChild(empty);
-    return;
+  let shown = 0;
+  for (const item of items) {
+    const match = item.label.toLowerCase().includes(query) || item.text.toLowerCase().includes(query);
+    item.button.hidden = !match;
+    if (match) shown += 1;
   }
-  for (const entry of matches) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    const label = document.createElement('small');
-    label.textContent = entry.label;
-    button.append(label, document.createTextNode(entry.text));
-    button.addEventListener('click', () => {
-      openSettings(entry.cat, { detail: true });
-      const target = entry.target;
-      requestAnimationFrame(() => {
-        target.scrollIntoView({ block: 'center' });
-        target.classList.add('search-hit');
-        clearTimeout(searchHighlightTimer);
-        searchHighlightTimer = setTimeout(() => target.classList.remove('search-hit'), 1400);
-      });
-    });
-    results.appendChild(button);
+  for (const group of list.querySelectorAll('.settings-nav-group')) {
+    const hasMatch = [...group.querySelectorAll('[data-settings-cat]')].some((button) => !button.hidden);
+    group.hidden = !hasMatch;
   }
+  if (empty) empty.hidden = shown > 0;
+}
+
+function firstSettingsSearchMatch() {
+  return [...document.querySelectorAll('#settings-nav-list [data-settings-cat]')].find((button) => !button.hidden) || null;
 }
 
 function syncThemeControls() {
@@ -2600,6 +2597,9 @@ function openSettings(category = 'appearance', options = {}) {
   void renderCustomThemes();
   if (category === 'appearance') void loadThemeRepository();
   else renderThemeRepository();
+  const search = $('#settings-search');
+  if (search) search.value = '';
+  runSettingsSearch();
   $('#settings-dialog').hidden = false;
   const touch = narrowScreen();
   const detail = options.detail ?? Boolean(category && category !== 'appearance');
@@ -4223,17 +4223,21 @@ function wire() {
   $('.settings-content')?.addEventListener('scroll', closeSettingsHelp, { passive: true });
   $('#gallery-settings').addEventListener('click', () => openSettings());
   $('#home-sync').addEventListener('click', () => openSettings('sync', { detail: true }));
-  // The capsule is the mobile navigation bar: it floats above the settings
-  // page, so Home and Settings can be switched at any time. It only exists
-  // while the Home screen is on, so the editor never shows it.
+  // The capsule is the mobile navigation bar: it floats above Home and the
+  // settings page, so those two surfaces share one single DOM navigation.
   function syncHomeNav() {
     const nav = $('#home-nav');
     if (!nav) return;
     const home = $('#projects-dialog');
     const settings = $('#settings-dialog');
     const homeOpen = Boolean(home && !home.hidden);
-    document.documentElement.dataset.homeNav = homeOpen ? 'on' : 'off';
-    const tab = settings && !settings.hidden ? 'settings' : 'home';
+    const settingsOpen = Boolean(settings && !settings.hidden);
+    const app = $('#app');
+    const view = homeOpen ? 'home' : 'editor';
+    if (app) app.dataset.view = view;
+    document.documentElement.dataset.view = view;
+    document.documentElement.dataset.setopen = settingsOpen ? '1' : '0';
+    const tab = settingsOpen ? 'settings' : 'home';
     nav.dataset.active = tab;
     for (const item of nav.querySelectorAll('[data-home-tab]')) {
       if (item.dataset.homeTab === tab) item.setAttribute('aria-current', 'page');
@@ -4260,8 +4264,10 @@ function wire() {
     };
     if (tab.dataset.homeTab === 'home') {
       closeSettings();
-      const shell = $('#projects-dialog .home-shell');
-      if (shell) shell.scrollTop = 0;
+      const home = $('#projects-dialog');
+      const shell = home?.querySelector('.home-shell');
+      if (home?.hidden) void openProjectsDialog({ home: true });
+      else if (shell) shell.scrollTop = 0;
     } else if (tab.dataset.homeTab === 'new') {
       closeSettings();
       $('#projects-new').click();
@@ -4476,14 +4482,7 @@ function wire() {
     }
     // A rotation while Settings is open must re-evaluate the mobile push
     // layout; otherwise the editor can end up behind the category list.
-    const dialog = $('#settings-dialog');
-    if (dialog && !dialog.hidden) {
-      const shell = $('#settings-shell');
-      const editing = shell.classList.contains('theme-editing');
-      const panel = document.querySelector('[data-settings-panel].on')?.dataset.settingsPanel || 'appearance';
-      const detail = editing || shell.classList.contains('cat-open') || panel !== 'appearance';
-      selectSettingsCategory(editing ? 'theme-editor' : panel, detail, { focus: false });
-    }
+    syncSettingsViewport();
   });
   setPanelsOpen(layoutMode() === 'desktop');
   syncHandControls();
@@ -4496,6 +4495,13 @@ function wire() {
   });
   document.addEventListener('themechange', syncThemeControls);
   $('#settings-search')?.addEventListener('input', runSettingsSearch);
+  $('#settings-search')?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    const first = firstSettingsSearchMatch();
+    if (!first) return;
+    event.preventDefault();
+    selectSettingsCategory(first.dataset.settingsCat, true);
+  });
   document.addEventListener('keydown', (event) => {
     const dialog = $('#settings-dialog');
     if (!dialog || dialog.hidden) return;

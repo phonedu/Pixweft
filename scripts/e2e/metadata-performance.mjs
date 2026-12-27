@@ -433,8 +433,15 @@ export async function run(ctx) {
         `capsule does not mark settings as the current tab: ${JSON.stringify(root)}`);
       await mp.locator('[data-settings-cat="storage"]').click();
       await mp.waitForTimeout(100);
-      assert(await mp.locator("#settings-back").isHidden(), "mobile settings detail still shows the back button");
-      assert(await mp.locator("#settings-close").isHidden(), "mobile settings detail still shows the close button");
+      const detail = await mp.evaluate(() => ({
+        title: document.querySelector("#settings-title")?.textContent?.trim(),
+        backDisplay: getComputedStyle(document.querySelector("#settings-back")).display,
+        closeDisplay: getComputedStyle(document.querySelector("#settings-close")).display,
+        dataDetail: document.querySelector("#settings-shell")?.dataset.detail,
+      }));
+      assert(detail.backDisplay !== "none" && detail.closeDisplay === "none"
+        && detail.title === "导入与存储" && detail.dataDetail === "1",
+      `mobile settings detail controls wrong: ${JSON.stringify(detail)}`);
       await mp.goBack();
       await mp.waitForTimeout(150);
       assert(

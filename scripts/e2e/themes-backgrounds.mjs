@@ -750,16 +750,26 @@ export async function run(ctx) {
       assert(loaded.metas[0] === "深色 · Pixweft · v1.0.0", `repository metadata wrong: ${loaded.metas[0]}`);
       await page.waitForFunction(() => Boolean(document.querySelector('.repo-theme-row[data-repo-theme="repo-a"] .repo-theme-preview img')));
       assert((await repoButtons())["repo-a"].text === "安装", "install state wrong before install");
-      // Remote metadata containing markup must stay literal in settings search.
+      // Remote metadata containing markup must stay literal in settings rows and
+// category search must not render it as HTML.
       await page.locator("#settings-search").fill("onerror");
-      await page.waitForFunction(() => document.querySelectorAll("#settings-search-results button").length > 0);
+      await page.waitForFunction(() => {
+        const button = document.querySelector('#settings-nav-list [data-settings-cat="appearance"]');
+        return Boolean(button && !button.hidden);
+      });
       const searchSafe = await page.evaluate((description) => ({
-        imgs: document.querySelectorAll("#settings-search-results img").length,
-        text: document.querySelector("#settings-search-results")?.textContent || "",
+        visible: [...document.querySelectorAll("#settings-nav-list [data-settings-cat]")]
+          .filter((button) => !button.hidden)
+          .map((button) => button.dataset.settingsCat),
+        rowText: [...document.querySelectorAll(".repo-theme-row")]
+          .map((row) => row.textContent || "")
+          .join(" "),
+        imgs: document.querySelectorAll('.repo-theme-row img[src*="onerror"]').length,
         xss: Boolean(window.__xss),
       }), XSS_DESCRIPTION);
-      assert(searchSafe.imgs === 0 && !searchSafe.xss && searchSafe.text.includes(XSS_DESCRIPTION),
-        `remote metadata was rendered as markup in settings search: ${JSON.stringify(searchSafe)}`);
+      assert(searchSafe.visible.includes("appearance") && searchSafe.rowText.includes(XSS_DESCRIPTION)
+        && searchSafe.imgs === 0 && !searchSafe.xss,
+      `remote metadata was rendered as markup in settings search: ${JSON.stringify(searchSafe)}`);
       await page.locator("#settings-search").fill("");
       await page.waitForTimeout(100);
 

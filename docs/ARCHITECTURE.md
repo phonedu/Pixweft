@@ -145,7 +145,7 @@ Cel: id, layer, frame, offset(x,y), image, linkGroup(Option)
 - **移动端返回实现（定位：`src/web/input.js` `wireBackNavigation` / `wireNativeBack` / `closeTopBackLayer` / `syncBackGuard`）**：
   - **Android 壳（Tauri）**：页面启动后在 `wireNativeBack()` 注册 `window.__TAURI__.app.onBackButtonPress(handler)`（等价于监听 `back-button` 事件），成功后置 `nativeBack = true`，不再用 WebView history 作为系统返回主路径。系统返回键或侧边手势触发 `handler`：若 `backActionAvailable()` 为真则调用 `closeTopBackLayer()`，否则调用 `window.__TAURI__.app.exit(0)`（需要 capability 中的 `core:app:allow-exit`，由 `check-desktop.mjs` 校验；缺少时命令会被 ACL 拒绝表现为首页不退出）。应用**不**注册应用层边缘触摸监听，避免与 Android 系统返回手势竞争导致 Activity 被结束。
   - **浏览器/PWA**：使用 history 哨兵：有可返回层时 `history.pushState({ pixweftBack: true }, '')`；用户返回触发 `popstate` 后 `closeTopBackLayer()`，若仍有层则重新压入哨兵；通过 UI 自行关闭最后一层时 `history.back()` 消费哨兵并用 `ignorePop` 计数忽略那次 `popstate`。
-  - **统一层栈**：命令面板 → 损耗/导出/标签/新建/画布/工程操作对话框 → 设置（有 `#settings-back` 时点它返回设置根页，否则点 `#settings-close`）→ 工程库覆盖层（非 home 模式）→ 编辑器回首页；首页没有可返回层时才退出应用。设置根页的 X 与返回最终都调用同一个 `#settings-close` 点击路径。
+  - **统一层栈**：命令面板 → 损耗/导出/标签/新建/画布/工程操作对话框 → 设置（若 `#settings-back` 可见则点它返回设置根页/外观，否则点 `#settings-close` 关闭）→ 工程库覆盖层（非 home 模式）→ 编辑器回首页；首页没有可返回层时才退出应用。
 - `check:desktop:static` 在默认 `check` 中校验配置/CSP/权限/桥接；`check:desktop` 另跑桌面 crate clippy 与单测（`check:rust` 排除 `pixel-desktop`，普通机器无需 WebKit/GTK 开发库）。`build:desktop` 产出桌面安装包，`build:android` 产物经 `package-android.mjs` 归入同一 release bundle；`release.yml` 用 secrets 中的 keystore 签名 Android APK。
 
 ## 架构禁区
