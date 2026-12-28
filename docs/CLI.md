@@ -55,7 +55,7 @@ Windows 下可执行文件为 `src\target\debug\pixel-cli.exe`。
 | `warnings` | 不阻断的提示，例如整帧完全透明、所有图层均隐藏 |
 | `errors` | 阻断错误列表；非空时 `ok=false` 且进程退出 `6` |
 
-结构检查覆盖：画布非零、图层 ID 唯一与组父链合法、帧 ID 唯一且时长非零、Cel 唯一与图层/帧引用完整且图像尺寸匹配、标签 ID 唯一与首尾帧顺序正确、逐帧可渲染。标签首帧晚于末帧会被判为错误。实现位于共享 crate `pixel-qa`，本地 MCP 的 `document.qa` 复用同一报告语义（`path` 为 `mcp://session`）。
+结构检查覆盖：画布非零、图层 ID 唯一与组父链合法、帧 ID 唯一且时长非零、Cel 唯一与图层/帧引用完整、独立 Cel 允许自由尺寸（每边像素积 1..=1,048,576）且链接 Cel 共享组图像合法、标签 ID 唯一与首尾帧顺序正确、逐帧可渲染。标签首帧晚于末帧会被判为错误。实现位于共享 crate `pixel-qa`，本地 MCP 的 `document.qa` 复用同一报告语义（`path` 为 `mcp://session`）。
 
 ### `batch <file> --out-dir <dir>`
 

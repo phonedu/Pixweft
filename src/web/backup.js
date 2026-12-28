@@ -222,5 +222,78 @@ export function parseBackupArchive(bytes) {
       notes,
     };
   }
+
   throw new Error(`不支持的备份版本：${String(version)}`);
+}
+const BACKUP_NAME_MAX = 240; // leaves room for a "-N" suffix under ZIP's 255 cap
+
+function trimBackupBase(raw) {
+  return raw
+    .replace(/\.(pxproj|zip)$/i, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.{2,}/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+}
+
+function fitBackupStem(chars, suffix, fallback) {
+  const tail = `${suffix}.pxproj`;
+  let count = chars.length;
+  while (count > 1 && chars.slice(0, count).join('').length + tail.length > 255) count -= 1;
+  const stem = trimBackupBase(chars.slice(0, count).join(''));
+  return `${stem || fallback}${tail}`;
+}
+
+/**
+ * Export-side project file name. Mirrors what parseBackupArchive accepts:
+ * a basename ending in .pxproj without `..`, path separators or control
+ * characters, within ZIP's 255-character entry name cap. Export and import
+ * share these rules so a backup we write is always one we can read.
+ */
+export function backupProjectFileName(name, fallback = 'project') {
+  const cleaned = trimBackupBase(typeof name === 'string' ? name : '');
+  const chars = Array.from(cleaned || fallback);
+  let base = chars;
+  while (base.length > 1 && base.join('').length > BACKUP_NAME_MAX) base = base.slice(0, -1);
+  const finalBase = trimBackupBase(base.join('')) || fallback;
+  return `${finalBase}.pxproj`;
+}
+
+/** Unique (case-insensitive, like the importer) backup file name in `used`. */
+export function uniqueBackupFileName(name, fallback, used) {
+  const taken = used instanceof Set ? used : new Set();
+  const first = backupProjectFileName(name, fallback);
+  const stemChars = Array.from(first.slice(0, -'.pxproj'.length));
+  let file = first;
+  let n = 2;
+  while (taken.has(file.toLowerCase())) {
+    file = fitBackupStem(stemChars, `-${n}`, fallback);
+    n += 1;
+  }
+  taken.add(file.toLowerCase());
+  return file;
+}
+
+/** Refuse to build a backup archive the importer would reject. */
+export function assertBackupExportBounds({
+  projectCount = 0,
+  entryCount = 0,
+  manifestBytes = 0,
+  totalBytes = 0,
+} = {}) {
+  if (projectCount > MAX_BACKUP_PROJECTS) {
+    throw new Error(`备份中的工程数量超过上限（${MAX_BACKUP_PROJECTS}）`);
+  }
+  if (entryCount > MAX_BACKUP_ENTRIES) {
+    throw new Error(`备份条目超过上限（${MAX_BACKUP_ENTRIES}）`);
+  }
+  if (manifestBytes > MAX_BACKUP_MANIFEST_BYTES) {
+    throw new Error('backup.json 超过大小上限');
+  }
+  if (totalBytes > MAX_BACKUP_BYTES) {
+    throw new Error('备份文件超过 288 MiB 上限');
+  }
 }

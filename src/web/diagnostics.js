@@ -27,8 +27,9 @@ const ENUM_VALUE_RE = /^[A-Za-z0-9._:/-]{1,40}$/;
 const BUILD_RE = /^\d{8}\.\d{2}$/;
 
 const ERROR_CODES = [
-  'abort', 'auth', 'conflict', 'http', 'invalid', 'network', 'not-found', 'quota',
-  'range', 'remote', 'security', 'storage', 'syntax', 'timeout', 'too-large', 'type', 'unknown',
+  'abort', 'auth', 'conflict', 'http', 'invalid', 'invalid-or-storage', 'network', 'not-found',
+  'project-id-conflict', 'quota', 'range', 'remote', 'security', 'storage', 'syntax', 'timeout',
+  'too-large', 'type', 'unknown',
 ];
 const PROVIDERS = ['gitee', 'github', 'webdav', 'none'];
 const SYNC_ACTIONS = [
@@ -49,7 +50,7 @@ export const DIAG_EVENTS = Object.freeze({
     level: 'info', label: '应用启动',
     nums: ['viewportW', 'viewportH', 'dpr10'],
     bools: ['online', 'standalone'],
-    enums: { shell: ['web', 'desktop', 'android'], os: ['windows', 'macos', 'linux', 'android', 'ios', 'other'], lang: ['zh', 'en', 'other'], theme: ['light', 'dark', 'system'], build: BUILD_RE },
+    enums: { shell: ['web', 'desktop', 'android'], os: ['windows', 'macos', 'linux', 'android', 'ios', 'other'], lang: ['zh', 'en', 'other'], theme: ['light', 'dark', 'system', 'hc'], build: BUILD_RE },
   },
   'app.ready': { level: 'info', label: '启动完成', nums: ['durationMs'] },
   'app.boot_failed': { level: 'error', label: '启动失败', enums: { error: ERROR_CODES }, nums: ['frames'], loc: true },
@@ -341,7 +342,7 @@ function detectEnvironment(target, build) {
   let theme = 'system';
   try {
     const declared = target?.document?.documentElement?.dataset?.theme;
-    if (['light', 'dark', 'system'].includes(declared)) theme = declared;
+    if (['light', 'dark', 'system', 'hc'].includes(declared)) theme = declared;
     else if (target?.matchMedia) theme = target.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   } catch { /* theme detection is best effort */ }
   let standalone = false;
@@ -807,6 +808,7 @@ export function setDiagnosticShell(patch) {
 }
 
 function installGlobalHandlers(target) {
+  // Capture phase: resource load errors do not bubble to window.
   target.addEventListener('error', (event) => {
     try {
       const el = event?.target;
@@ -827,7 +829,7 @@ function installGlobalHandlers(target) {
       }
       diag('runtime.error', { enums: { source: 'js', error: diagnosticErrorCode(error) }, loc });
     } catch { /* never recurse or throw from the global logger */ }
-  });
+  }, true);
   target.addEventListener('unhandledrejection', (event) => {
     try {
       const reason = event?.reason;

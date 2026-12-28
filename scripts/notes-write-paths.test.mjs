@@ -1,6 +1,6 @@
 // Headless write-path tests for notes sync/backup (no DOM, no WASM).
 // Focus: future schemaVersion documents are read-only and every write path
-// must keep their original bytes verbatim (T-314 N3).
+// must keep their original bytes verbatim.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

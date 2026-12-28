@@ -25,6 +25,7 @@ import {
   BACKUP_KIND,
   BACKUP_VERSION,
   MAX_BACKUP_BYTES,
+  assertBackupExportBounds,
   MAX_BACKUP_ENTRIES,
   MAX_BACKUP_MANIFEST_BYTES,
   MAX_BACKUP_NOTES,
@@ -33,6 +34,7 @@ import {
   isBackupNoteId,
   isZipBytes,
   parseBackupArchive,
+  uniqueBackupFileName,
 } from './backup.js';
 import { saveBytes } from './desktop.js';
 import { notesExportForBackup, notesImportBackup } from './notes/index.js';
@@ -77,7 +79,7 @@ import {
   formatAsepriteLossItem,
   importAsepriteProject,
 } from './aseprite-persistence.js';
-import { PREF_KEYS, getJSON, getString, setJSON, setString } from './prefs.js';
+import { PREF_KEYS, getJSON, getString, remove as removePref, setJSON, setString } from './prefs.js';
 import {
   EXPORT_FORMATS,
   EXPORT_PRESETS,
@@ -97,6 +99,7 @@ import {
   buildDeliveryManifest,
   buildDeliveryReadme,
   deliveryPackageName,
+  deliveryReservedName,
 } from './delivery.js';
 import {
   PUBLISH_BACKGROUNDS,
@@ -601,7 +604,11 @@ export async function duplicateDocument() {
     if (new TextEncoder().encode(name).length > 200) name = '副本';
     copy.set_document_name(name);
     const doc = adoptSession(copy, { name, dirty: true, mode: 'new', newIdentity: true });
-    if (!doc) return;
+    if (!doc) {
+      // MAX_DOCS refusal: adoptSession did not take ownership of the copy.
+      copy.free();
+      return;
+    }
     const saved = await autosave();
     toast(saved ? `已复制为 ${name}` : `已复制为 ${name}（尚未保存）`);
   } catch (err) {
@@ -728,14 +735,18 @@ export function holdNextSaveForTest(ms) {
   saveCoordinator.holdNextForTest(ms);
 }
 
-export function renameActiveDoc(name) {
-  const doc = activeDoc();
-  if (!doc) return;
+/**
+ * Rename one open document (active or background). Returns false when the
+ * name was rejected so callers do not report success.
+ */
+export function renameDoc(doc, name) {
+  if (!doc) return false;
+  const isActive = doc === activeDoc();
   const next = (name || '').trim() || 'Untitled';
   if (new TextEncoder().encode(next).length > 200) {
     toast('名称过长（最多约 60 个汉字）');
-    $('#doc-name').value = doc.name;
-    return;
+    if (isActive) $('#doc-name').value = doc.name;
+    return false;
   }
   const beforeRevision = doc.session.revision();
   try {
@@ -743,8 +754,8 @@ export function renameActiveDoc(name) {
   } catch (e) {
     // Invalid names keep the previous one; the input mirrors it again.
     toast(e.message || String(e));
-    $('#doc-name').value = doc.name;
-    return;
+    if (isActive) $('#doc-name').value = doc.name;
+    return false;
   }
   // Compare the manifest name (revision), not just the display name: an
   // imported file can show a name that the session has not stored yet.
@@ -752,17 +763,26 @@ export function renameActiveDoc(name) {
   const recordRenamed = next !== doc.name;
   if (!contentRenamed && !recordRenamed) {
     // Same name: do not queue a write or push just because `change` fired.
-    $('#doc-name').value = doc.name;
-    return;
+    if (isActive) $('#doc-name').value = doc.name;
+    return true;
   }
   doc.name = next;
   doc.dirty = true;
-  ui.dirty = true;
-  $('#doc-name').value = doc.name;
-  syncTabState();
-  updateDirty();
-  updateSaveStatus();
-  scheduleAutosave();
+  if (isActive) {
+    ui.dirty = true;
+    $('#doc-name').value = doc.name;
+    syncTabState();
+    updateDirty();
+    updateSaveStatus();
+    scheduleAutosave();
+  } else {
+    refreshTabs();
+  }
+  return true;
+}
+
+export function renameActiveDoc(name) {
+  return renameDoc(activeDoc(), name);
 }
 
 /** Keep the active tab and close the rest (debug/e2e helper; dirty tabs save first). */
@@ -811,13 +831,15 @@ export async function openBytes(
     return false;
   }
   state.clipboard = null;
-  return !!adoptSession(session, {
+  const adopted = adoptSession(session, {
     name: name || 'Untitled',
     mode,
     projectId,
     keepIdentity,
     newIdentity,
   });
+  if (!adopted) session.free();
+  return !!adopted;
 }
 
 function download(bytes, filename, type) {
@@ -954,7 +976,11 @@ export async function openFile(file) {
     }
     state.clipboard = null;
     const doc = adoptSession(session, { name: name || 'import', dirty: true });
-    if (!doc) return;
+    if (!doc) {
+      // MAX_DOCS refusal: adoptSession did not take ownership of the session.
+      session.free();
+      return;
+    }
     ui.dirty = true;
     doc.dirty = true;
     updateDirty();
@@ -1010,13 +1036,14 @@ export async function openFile(file) {
   if (!(await openBytes(buf, name, { newIdentity: true }))) return;
   const doc = activeDoc();
   doc.recordUpdatedAt = null;
-  doc.savedRevision = doc.session.revision();
-  doc.dirty = false;
+  // The record does not exist until the forced save lands: keep the doc dirty
+  // so a failed write is retried by close/switch instead of looking saved.
+  doc.dirty = true;
   mirrorDoc(doc);
   updateDirty();
   closeImportDialogs();
-  // A freshly imported document is clean, so only a forced save persists it.
   const ok = await autosave(true);
+  updateSaveStatus();
   toast(ok ? '已导入工程' : '已导入，但保存到本机失败');
 }
 
@@ -1095,20 +1122,37 @@ export async function importRemoteProject({ bytes, key, sha, hash, backendId }) 
     } catch { /* keep the manifest name */ }
   }
   doc.name = doc.session.document_name();
-  doc.savedRevision = doc.session.revision();
-  doc.dirty = false;
   doc.recordUpdatedAt = null;
+  // Save first: only seed the sync baseline and mark the doc clean after the
+  // local record actually exists (a failed write must stay dirty and unsynced).
+  doc.dirty = true;
   mirrorDoc(doc);
   refreshTabs();
   updateDirty();
   updateSaveStatus();
-
-  // Seed the baseline before the save schedules a push; keeping the actual
-  // remote key prevents a pre-v5 file from being replaced by a new one.
-  const seeded = markRemoteAdopted(doc.projectId, doc.name, key, sha, hash, undefined, backendId);
-  if (!seeded) toast('同步基线未保存；下次推送可能新建云端文件');
+  const savedId = doc.projectId;
   const ok = await autosave(true);
-  return ok ? doc : null;
+  if (!ok) {
+    // The tab stays open with dirty=true and the error save state; reopening
+    // the same remote would hit the already-open branch, so the caller tells
+    // the user to retry saving instead of reporting a failed import.
+    updateDirty();
+    updateSaveStatus();
+    return null;
+  }
+  // The save coordinator owns savedRevision/dirty; only refresh the mirror.
+  mirrorDoc(doc);
+  updateDirty();
+  updateSaveStatus();
+
+  // Seed the baseline after the save succeeded; keeping the actual remote key
+  // prevents a pre-v5 file from being replaced by a new one. A save conflict
+  // turns this tab into a conflict copy under a new id, so skip that case.
+  if (doc.projectId === savedId) {
+    const seeded = markRemoteAdopted(doc.projectId, doc.name, key, sha, hash, undefined, backendId);
+    if (!seeded) toast('同步基线未保存；下次推送可能新建云端文件');
+  }
+  return doc;
 }
 
 /**
@@ -1156,9 +1200,47 @@ export async function listLibraryProjects() {
  * changed the project in the meantime wins, and the sync reports the project
  * as skipped instead of overwriting newer local work.
  */
+/** Core project-id rule (matches sync/core.js PROJECT_ID_RE). */
+function isProjectId(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+}
+
+/** Manifest project id inside `.pxproj` bytes, or null when unreadable. */
+export function peekRemoteProjectId(bytes) {
+  let probe = null;
+  try {
+    probe = Session.from_bytes(bytes);
+    return probe.project_id() || null;
+  } catch {
+    return null;
+  } finally {
+    try { probe?.free?.(); } catch { /* best effort */ }
+  }
+}
+
+/** True when the local library already has a record under `projectId` (or it is unreadable). */
+export async function hasLocalProjectRecord(projectId) {
+  try {
+    return Boolean(await store.loadProject(projectId));
+  } catch {
+    // An unreadable record must not be treated as absent.
+    return true;
+  }
+}
+
 export async function applyRemoteToLibrary({ projectId, name, bytes }) {
   const rec = await store.loadProject(projectId).catch(() => null);
   if (!rec) return false;
+  // Never replace a working record with bytes the editor cannot open: the
+  // baseline would advance and the damaged copy would stick until repair.
+  let probe = null;
+  try {
+    probe = Session.from_bytes(bytes);
+  } catch {
+    return false;
+  } finally {
+    try { probe?.free?.(); } catch { /* best effort for rejected bytes */ }
+  }
   try {
     await store.saveProject(projectId, name || rec.name, bytes, rec.updatedAt, rec.thumbnail || null, null);
     return true;
@@ -1186,7 +1268,13 @@ export async function importRemoteToLibrary({ bytes, key, sha, hash, backendId }
   try {
     const manifestId = session.project_id();
     const manifestName = session.document_name();
-    const projectId = manifestId || key;
+    if (manifestId && !isProjectId(manifestId)) {
+      toast('云端工程标识非法，未导入');
+      return null;
+    }
+    // Pre-v5 files carry no id: keep the remote key when it is already a valid
+    // id, otherwise mint a fresh one (the baseline still records the remote key).
+    const projectId = manifestId || (isProjectId(key) ? key : createProjectUuid());
     if (!projectId) {
       toast('云端工程缺少标识，未导入');
       return null;
@@ -1207,9 +1295,15 @@ export async function importRemoteToLibrary({ bytes, key, sha, hash, backendId }
     const name = manifestName && manifestName.trim() ? manifestName : (key || 'cloud');
     await store.createProject(projectId, name, payload, null);
     // Seed the baseline before the next run: without it the project would be
-    // uploaded a second time under a second remote key.
-    const seeded = markRemoteAdopted(projectId, name, key, sha, hash, undefined, backendId);
-    if (!seeded) toast('同步基线未保存；下次同步可能新建云端文件');
+    // uploaded a second time under a second remote key. A remote key outside
+    // the project-id rule cannot be addressed by the planner, so never point
+    // a baseline at it: the next sync uploads the record under its own id.
+    if (isProjectId(key)) {
+      const seeded = markRemoteAdopted(projectId, name, key, sha, hash, undefined, backendId);
+      if (!seeded) toast('同步基线未保存；下次同步可能新建云端文件');
+    } else {
+      toast('云端文件名不符合工程 id 规则：已导入本机，下次同步将上传为新工程');
+    }
     return { projectId, name };
   } catch (error) {
     if (error && error.conflict) {
@@ -1279,8 +1373,20 @@ function bindProjectMenuDismiss() {
     closeProjectMenus();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeProjectMenus();
-  });
+    if (event.key !== 'Escape') return;
+    const openMenu = [...document.querySelectorAll('#projects-list .project-menu')]
+      .find((menu) => !menu.hidden);
+    if (!openMenu) return;
+    const wrap = openMenu.parentElement;
+    const active = document.activeElement;
+    const inside = active instanceof Element && Boolean(wrap?.contains(active));
+    const trigger = wrap?.querySelector('.project-menu-btn');
+    closeProjectMenus();
+    if (!inside) return;
+    event.preventDefault();
+    event.stopPropagation();
+    trigger?.focus({ preventScroll: true });
+  }, true);
 }
 
 let projectActionHandler = null;
@@ -1339,7 +1445,9 @@ function openProjectActionDialog({
   ok.textContent = confirmLabel;
   ok.classList.toggle('danger', danger);
   projectActionHandler = onConfirm;
-  $('#project-action-dialog').hidden = false;
+  const actionDialog = $('#project-action-dialog');
+  actionDialog._pendingOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  actionDialog.hidden = false;
   if (name !== null) {
     $('#project-action-name').focus();
     $('#project-action-name').select();
@@ -1499,13 +1607,24 @@ export function getLibraryMetaSnapshot() {
 /** Apply the merged organization snapshot returned by a sync run. */
 export function applySyncedLibraryMeta(merged) {
   const normalized = normalizeLibraryMeta(merged);
-  categoriesCache = normalized.categories.map((item) => ({ ...item }));
-  libraryMetaCache = {};
-  for (const [id, entry] of Object.entries(normalized.projects)) {
-    libraryMetaCache[id] = { ...entry };
+  const nextCategories = normalized.categories.map((item) => ({ ...item }));
+  const nextMeta = {};
+  for (const [id, entry] of Object.entries(normalized.projects)) nextMeta[id] = { ...entry };
+  const prevCategories = getJSON(PREF_KEYS.libraryCategories, null);
+  const prevMeta = getJSON(PREF_KEYS.libraryMeta, null);
+  const savedCategories = setJSON(PREF_KEYS.libraryCategories, nextCategories);
+  const savedMeta = savedCategories && setJSON(PREF_KEYS.libraryMeta, nextMeta);
+  if (!savedCategories || !savedMeta) {
+    // Roll back the half-written pair (including "key did not exist before");
+    // caches still hold the previous state.
+    if (prevCategories !== null) setJSON(PREF_KEYS.libraryCategories, prevCategories);
+    else removePref(PREF_KEYS.libraryCategories);
+    if (prevMeta !== null) setJSON(PREF_KEYS.libraryMeta, prevMeta);
+    else removePref(PREF_KEYS.libraryMeta);
+    return false;
   }
-  setJSON(PREF_KEYS.libraryCategories, categoriesCache);
-  setJSON(PREF_KEYS.libraryMeta, libraryMetaCache);
+  categoriesCache = nextCategories;
+  libraryMetaCache = nextMeta;
   return true;
 }
 
@@ -1695,10 +1814,13 @@ function renderLibraryChips() {
   if (!chips.some((chip) => chip.id === projectsFolder)) projectsFolder = 'all';
   host.replaceChildren();
   for (const chip of chips) {
-    const btn = libEl('button', `lchip${projectsFolder === chip.id ? ' is-on' : ''}`, chip.name);
+    const active = projectsFolder === chip.id;
+    const btn = libEl('button', `lchip${active ? ' is-on' : ''}`, chip.name);
     btn.type = 'button';
     btn.dataset.folder = chip.id;
     btn.title = chip.name;
+    btn.setAttribute('aria-pressed', String(active));
+    btn.tabIndex = active ? 0 : -1;
     btn.append(libEl('em', '', String(chip.count)));
     btn.onclick = () => setLibraryFolder(chip.id);
     host.appendChild(btn);
@@ -1787,10 +1909,18 @@ function createProjectItem(rec, meta) {
   const card = libEl('div', 'project-card hcard');
   card.dataset.id = rec.id;
   card.dataset.sel = projectsPick.has(rec.id) ? '1' : '0';
-  card.setAttribute('role', 'button');
-  card.tabIndex = 0;
   card.title = name;
-  card.setAttribute('aria-label', `打开工程「${name}」`);
+
+  const openCard = () => {
+    if (projectsPickOn) {
+      togglePick(rec.id);
+      return;
+    }
+    const dialog = $('#projects-dialog');
+    if (dialog) dialog.hidden = true;
+    playPageEnter();
+    openStoredProject(rec.id);
+  };
 
   const check = libEl('button', 'hc-check');
   check.type = 'button';
@@ -1807,7 +1937,16 @@ function createProjectItem(rec, meta) {
   if (rec.thumbnail) renderProjectThumb(thumb, rec.thumbnail);
   else ensureProjectThumbnail(rec, thumb);
 
-  const nameEl = libEl('span', 'project-name', name);
+  // The title is the real open control; the card also opens on pointer clicks
+  // elsewhere so the whole tile stays clickable without nesting buttons in a
+  // role=button container (invalid ARIA and fragile keyboard order).
+  const nameEl = libEl('button', 'project-name', name);
+  nameEl.type = 'button';
+  nameEl.setAttribute('aria-label', `打开工程「${name}」`);
+  nameEl.onclick = (event) => {
+    event.stopPropagation();
+    openCard();
+  };
   const metaEl = libEl('span', 'project-meta', projectSpecText(rec, category));
   const timeEl = libEl('span', 'project-time hcm-time', agoText(rec.updatedAt));
 
@@ -1844,26 +1983,10 @@ function createProjectItem(rec, meta) {
   metaWrap.append(titleRow, metaEl, timeEl);
   card.append(check, thumb, metaWrap);
 
-  const openCard = () => {
-    if (projectsPickOn) {
-      togglePick(rec.id);
-      return;
-    }
-    const dialog = $('#projects-dialog');
-    if (dialog) dialog.hidden = true;
-    playPageEnter();
-    openStoredProject(rec.id);
-  };
   card.onclick = (event) => {
     if (event.target.closest('.project-menu-wrap') || event.target.closest('.hc-check')) return;
+    if (event.target.closest('.project-name')) return;
     openCard();
-  };
-  card.onkeydown = (event) => {
-    if (event.target.closest('.project-menu-wrap') || event.target.closest('.hc-check')) return;
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      openCard();
-    }
   };
   item.appendChild(card);
   return item;
@@ -1893,6 +2016,22 @@ function paintHomeLibrary() {
   if (!list) return;
   const scrollTop = list.scrollTop;
   const items = filteredLibraryItems();
+  // Capture focus before replaceChildren so checkbox toggles, chips and card
+  // keyboard actions keep their place instead of dropping focus to <body>.
+  const active = document.activeElement;
+  let focusSpec = null;
+  if (active && active !== list && list.contains(active)) {
+    const item = active.closest('.project-item');
+    const id = item?.dataset.id || '';
+    if (id) {
+      let kind = 'open';
+      if (active.classList.contains('hc-check')) kind = 'check';
+      else if (active.classList.contains('project-menu-btn')) kind = 'menu';
+      focusSpec = { id, kind };
+    }
+  }
+  const activeChip = active?.closest?.('#libChips .lchip');
+  const chipFolder = activeChip?.dataset.folder || null;
   list.classList.add('home-grid', 'expanded');
   list.replaceChildren();
 
@@ -1931,6 +2070,21 @@ function paintHomeLibrary() {
   list.scrollTop = scrollTop;
   const more = $('#projects-more');
   if (more) more.hidden = true;
+  if (focusSpec) {
+    const item = list.querySelector(`.project-item[data-id="${CSS.escape(focusSpec.id)}"]`);
+    const selector = focusSpec.kind === 'check'
+      ? '.hc-check'
+      : focusSpec.kind === 'menu' ? '.project-menu-btn' : '.project-name';
+    const target = item?.querySelector(selector)
+      || item?.querySelector('.project-name')
+      || list.querySelector('.project-name')
+      || document.querySelector('#libChips .lchip');
+    target?.focus({ preventScroll: true });
+  } else if (chipFolder) {
+    const chip = document.querySelector(`#libChips .lchip[data-folder="${CSS.escape(chipFolder)}"]`)
+      || document.querySelector('#libChips .lchip');
+    chip?.focus({ preventScroll: true });
+  }
 }
 
 function clearLibrarySearch() {
@@ -1990,16 +2144,31 @@ function toggleSelectAll() {
 }
 
 function openRenameProject(rec) {
-  const open = state.docs.some((doc) => doc.projectId === rec.id);
   openProjectActionDialog({
     title: '重命名工程',
     message: '只改本地显示名；projectId、内容、分类标签与归档状态不变。',
     name: projectDisplayName(rec),
     onConfirm: async (next) => {
       await startupSessionGate;
-      if (open) {
-        renameActiveDoc(next);
-        if (!(await autosave())) throw new Error('保存失败，未改名');
+      // Target the tab that actually owns this project id: another tab may be
+      // active in the background while the Home library is visible.
+      const target = state.docs.find((doc) => doc.projectId === rec.id);
+      if (target) {
+        const beforeName = target.name;
+        if (!renameDoc(target, next)) throw new Error('名称无效');
+        if (!(await saveDoc(target))) {
+          try { target.session.set_document_name(beforeName); } catch { /* keep best effort */ }
+          target.name = beforeName;
+          if (target === activeDoc()) {
+            $('#doc-name').value = beforeName;
+            syncTabState();
+            updateDirty();
+            updateSaveStatus();
+          } else {
+            refreshTabs();
+          }
+          throw new Error('保存失败，未改名');
+        }
       } else {
         await store.renameProject(rec.id, next);
       }
@@ -2095,12 +2264,14 @@ function renderMoveDialog() {
   list.replaceChildren();
   const ids = moveDialogIds;
   const shared = ids.length === 1 ? getProjectLibraryMeta(ids[0]).category : null;
-  for (const cat of loadCategories()) {
+  const categories = loadCategories();
+  for (const cat of categories) {
     const btn = libEl('button', `library-move-item${shared === cat.id ? ' is-on' : ''}`);
     btn.type = 'button';
     btn.dataset.cat = cat.id;
-    btn.setAttribute('role', 'menuitemradio');
+    btn.setAttribute('role', 'radio');
     btn.setAttribute('aria-checked', String(shared === cat.id));
+    btn.tabIndex = -1;
     btn.append(libEl('span', 'ck', shared === cat.id ? '✓' : ''), libEl('span', '', cat.name));
     btn.onclick = () => {
       const count = moveDialogIds.length;
@@ -2111,6 +2282,22 @@ function renderMoveDialog() {
     };
     list.appendChild(btn);
   }
+  const radios = [...list.querySelectorAll('.library-move-item')];
+  const initial = radios.find((item) => item.getAttribute('aria-checked') === 'true') || radios[0];
+  if (initial) initial.tabIndex = 0;
+  list.onkeydown = (event) => {
+    const at = radios.indexOf(document.activeElement);
+    if (at < 0) return;
+    let next = null;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (at + 1) % radios.length;
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (at - 1 + radios.length) % radios.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = radios.length - 1;
+    if (next == null) return;
+    event.preventDefault();
+    radios.forEach((item, index) => { item.tabIndex = index === next ? 0 : -1; });
+    radios[next].focus({ preventScroll: true });
+  };
 }
 
 function openMoveDialog(ids) {
@@ -2124,8 +2311,6 @@ function openMoveDialog(ids) {
   renderMoveDialog();
   const dialog = $('#library-move-dialog');
   if (dialog) dialog.hidden = false;
-  const first = dialog?.querySelector('.library-move-item');
-  if (first) first.focus();
 }
 
 function openNewCategoryDialog(assignIds = null) {
@@ -2200,10 +2385,19 @@ function confirmDeleteProjects(ids) {
   });
 }
 
-function closeLibraryMenu() {
+let libraryMenuTrigger = null;
+function closeLibraryMenu({ restoreFocus = false } = {}) {
   const menu = $('#library-menu');
   if (menu) menu.hidden = true;
+  document.querySelectorAll(LIB_MENU_TRIGGERS).forEach((trigger) => {
+    trigger.setAttribute('aria-expanded', 'false');
+  });
+  const trigger = libraryMenuTrigger;
+  libraryMenuTrigger = null;
   libraryMenuKey = '';
+  if (restoreFocus && trigger && trigger.getClientRects().length) {
+    trigger.focus({ preventScroll: true });
+  }
 }
 
 function libraryMenuItem(action, label, current = false, icon = '') {
@@ -2273,12 +2467,38 @@ function openLibraryMenu(kind, anchor) {
   if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
+  libraryMenuTrigger = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
   menu.querySelector('.menu-item, .menu-dir')?.focus();
 }
 
 function wireLibraryMenuOnce() {
   const menu = $('#library-menu');
   if (!menu) return;
+  menu.addEventListener('keydown', (event) => {
+    if (menu.hidden) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeLibraryMenu({ restoreFocus: true });
+      return;
+    }
+    if (event.key === 'Tab') {
+      closeLibraryMenu();
+      return;
+    }
+    const items = [...menu.querySelectorAll('[role="menuitem"], [role="menuitemradio"]')];
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement);
+    let next = null;
+    if (event.key === 'ArrowDown') next = (at + 1 + items.length) % items.length;
+    else if (event.key === 'ArrowUp') next = (at - 1 + items.length) % items.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    if (next == null) return;
+    event.preventDefault();
+    items[next].focus({ preventScroll: true });
+  });
   menu.addEventListener('click', (event) => {
     const item = event.target.closest('[data-libact]');
     if (!item) return;
@@ -2286,7 +2506,7 @@ function wireLibraryMenuOnce() {
     if (action.startsWith('lsort:')) {
       const [, key, dir] = action.split(':');
       setLibrarySort({ key, dir });
-      closeLibraryMenu();
+      closeLibraryMenu({ restoreFocus: true });
     } else if (action === 'select') {
       closeLibraryMenu();
       enterSelection();
@@ -2332,6 +2552,24 @@ function wireHomeLibraryControls() {
   if (sort) sort.onclick = () => openLibraryMenu('sort', sort);
   const more = $('#libMore');
   if (more) more.onclick = () => openLibraryMenu('more', more);
+  const chipHost = $('#libChips');
+  if (chipHost) {
+    chipHost.addEventListener('keydown', (event) => {
+      const chips = [...chipHost.querySelectorAll('.lchip')];
+      if (!chips.length) return;
+      const at = chips.indexOf(document.activeElement);
+      if (at < 0) return;
+      let next = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (at + 1) % chips.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (at - 1 + chips.length) % chips.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = chips.length - 1;
+      if (next == null) return;
+      event.preventDefault();
+      chips.forEach((chip, index) => { chip.tabIndex = index === next ? 0 : -1; });
+      chips[next].focus({ preventScroll: true });
+    });
+  }
   const chipAdd = $('#chipAdd');
   if (chipAdd) chipAdd.onclick = () => openNewCategoryDialog(null);
   const selAll = $('#selAll');
@@ -2381,7 +2619,7 @@ function wireHomeLibraryControls() {
     if (event.key !== 'Escape') return;
     const menu = $('#library-menu');
     if (menu && !menu.hidden) {
-      closeLibraryMenu();
+      closeLibraryMenu({ restoreFocus: true });
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -2602,7 +2840,6 @@ export function showRecovery(snap, message) {
         allowDirty: true,
       })
     ) {
-      bar.hidden = true;
       const doc = activeDoc();
       // The snapshot may be pre-v5 (no id); keep the identity adoptSession
       // preserved instead of clearing it.
@@ -2619,9 +2856,16 @@ export function showRecovery(snap, message) {
       updateDirty();
       updateSaveStatus();
       refreshTabs();
-      clearDraft();
-      toast(`已恢复 ${formatStamp(snap.savedAt)} 的快照`);
-      await autosave();
+      const saved = await autosave();
+      if (saved) {
+        bar.hidden = true;
+        clearDraft();
+        toast(`已恢复 ${formatStamp(snap.savedAt)} 的快照`);
+      } else {
+        // Keep the recovery bar and draft so the user can retry instead of
+        // losing the entry point after a failed save.
+        toast('恢复快照后保存到本机失败，请重试保存');
+      }
     }
   };
   $('#recovery-discard').onclick = async () => {
@@ -3469,6 +3713,10 @@ export async function runExport() {
       };
     }
     if (packageIt) {
+      const reservedClash = deliveryReservedName(outputs.map((item) => item.name));
+      if (reservedClash) {
+        throw new Error(`导出文件名 ${reservedClash} 与交付档案保留文件名冲突，请更换工程名后重试`);
+      }
       const projectFile = projectMeta.file;
       const payload = [
         { name: projectFile, bytes: projectBytes, kind: 'project' },
@@ -3610,24 +3858,35 @@ export async function backupAllProjects() {
   const entries = [];
   const manifest = [];
   const used = new Set();
+  const unreadable = [];
+  let projectBytes = 0;
   for (const record of projects) {
     let full;
     try {
       full = await store.loadProject(record.id);
     } catch {
+      unreadable.push(record.name || record.id);
       continue;
     }
-    if (!full) continue;
-    let file = `${safeBaseName(record.name, 'project')}.pxproj`;
-    if (used.has(file)) file = `${safeBaseName(record.name, 'project')}-${record.id}.pxproj`;
-    used.add(file);
+    if (!full || !(full.bytes instanceof Uint8Array)) {
+      unreadable.push(record.name || record.id);
+      continue;
+    }
+    // Share the importer's naming rules so every backup we write is one we can read.
+    const file = uniqueBackupFileName(record.name, 'project', used);
     entries.push({ name: file, data: full.bytes });
+    projectBytes += full.bytes.byteLength;
     manifest.push({
       id: record.id,
       name: record.name,
       file,
       updatedAt: record.updatedAt,
     });
+  }
+  if (unreadable.length) {
+    diagError('backup.failed', new Error('unreadable projects'), { nums: { count: unreadable.length } });
+    toast(`备份失败：${unreadable.length} 个工程读取失败（${unreadable.slice(0, 3).join('、')}${unreadable.length > 3 ? ' 等' : ''}），未生成备份`);
+    return;
   }
   const noteManifest = [];
   for (const note of localNotes) {
@@ -3657,22 +3916,23 @@ export async function backupAllProjects() {
     return;
   }
   const encoder = new TextEncoder();
-  const manifestJson = JSON.stringify({
-    format: BACKUP_FORMAT,
-    kind: BACKUP_KIND,
-    version: BACKUP_VERSION,
-    exportedAt: Date.now(),
-    projects: manifest,
-    notes: noteManifest,
-  }, null, 2);
-  if (encoder.encode(manifestJson).byteLength > MAX_BACKUP_MANIFEST_BYTES) {
-    diag('backup.failed', { enums: { error: 'range' }, nums: { count: entries.length } });
-    toast('备份失败：backup.json 超过大小上限，未生成备份');
-    return;
-  }
-  entries.push({ name: 'backup.json', data: encoder.encode(manifestJson) });
   const stamp = new Date().toISOString().slice(0, 10);
   try {
+    const manifestBytes = encoder.encode(JSON.stringify({
+      format: BACKUP_FORMAT,
+      kind: BACKUP_KIND,
+      version: BACKUP_VERSION,
+      exportedAt: Date.now(),
+      projects: manifest,
+      notes: noteManifest,
+    }, null, 2));
+    entries.push({ name: 'backup.json', data: manifestBytes });
+    assertBackupExportBounds({
+      projectCount: manifest.length,
+      entryCount: entries.length,
+      manifestBytes: manifestBytes.byteLength,
+      totalBytes: projectBytes + manifestBytes.byteLength,
+    });
     const zip = storeZip(entries);
     if (zip.byteLength > MAX_BACKUP_BYTES) throw new Error('备份文件超过 288 MiB 上限');
     if (!(await download(zip, `pixweft-backup-${stamp}.zip`, 'application/zip'))) return;

@@ -717,12 +717,53 @@ fn with_history(session: &Session, mut payload: Value) -> Value {
     payload
 }
 
+fn selection_int(args: &Map<String, Value>, key: &str, default: i32) -> Result<i32, Value> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => value
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())
+            .ok_or_else(|| invalid_selection(format!("{key} must be a 32-bit integer"))),
+    }
+}
+
+fn selection_size(args: &Map<String, Value>, key: &str, default: u32) -> Result<u32, Value> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => value
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or_else(|| invalid_selection(format!("{key} must be a 32-bit unsigned integer"))),
+    }
+}
+
+fn invalid_selection(message: impl Into<String>) -> Value {
+    json!({
+        "ok": false,
+        "error": { "code": "invalid", "message": message.into() }
+    })
+}
+
 fn make_selection(session: &Session, args: &Map<String, Value>, kind: &str) -> Value {
     let doc = session.editor.document();
-    let x = args.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
-    let y = args.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
-    let width = args.get("width").and_then(Value::as_u64).unwrap_or(1) as u32;
-    let height = args.get("height").and_then(Value::as_u64).unwrap_or(1) as u32;
+    let parsed = (
+        selection_int(args, "x", 0),
+        selection_int(args, "y", 0),
+        selection_size(args, "width", 1),
+        selection_size(args, "height", 1),
+    );
+    let (x, y, width, height) = match parsed {
+        (Ok(x), Ok(y), Ok(width), Ok(height)) => (x, y, width, height),
+        (Err(error), _, _, _)
+        | (_, Err(error), _, _)
+        | (_, _, Err(error), _)
+        | (_, _, _, Err(error)) => return error,
+    };
+    if i64::from(x) + i64::from(width) > i64::from(i32::MAX)
+        || i64::from(y) + i64::from(height) > i64::from(i32::MAX)
+    {
+        return invalid_selection("selection rectangle is out of range");
+    }
     let rect = IRect::new(x, y, width, height);
     let mask = if kind == "ellipse" {
         SelectionMask::ellipse(rect)

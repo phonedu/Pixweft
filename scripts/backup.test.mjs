@@ -5,9 +5,16 @@ import {
   BACKUP_FORMAT,
   BACKUP_KIND,
   BACKUP_VERSION,
+  MAX_BACKUP_BYTES,
+  MAX_BACKUP_ENTRIES,
+  MAX_BACKUP_MANIFEST_BYTES,
+  MAX_BACKUP_PROJECTS,
+  assertBackupExportBounds,
+  backupProjectFileName,
   isBackupArchive,
   isZipBytes,
   parseBackupArchive,
+  uniqueBackupFileName,
 } from '../src/web/backup.js';
 import { readStoredZip, storeZip } from '../src/web/zip.js';
 
@@ -265,4 +272,53 @@ test('backup archive parser enforces manifest size, project count and kind bound
   );
   const empty = parseBackupArchive(backupZip({ version: 1, projects: [] }, []));
   assert.deepEqual(empty.projects, []);
+});
+
+test('backup export names stay importable and export bounds match the importer', () => {
+  assert.equal(backupProjectFileName('v1..v2'), 'v1.v2.pxproj');
+  assert.equal(backupProjectFileName('a/b\\c:d'), 'a_b_c_d.pxproj');
+  assert.equal(backupProjectFileName('...'), 'project.pxproj');
+  assert.equal(backupProjectFileName(''), 'project.pxproj');
+  const used = new Set();
+  assert.equal(uniqueBackupFileName('hero', 'project', used), 'hero.pxproj');
+  assert.equal(uniqueBackupFileName('hero', 'project', used), 'hero-2.pxproj');
+  assert.equal(uniqueBackupFileName('HERO', 'project', used), 'HERO-3.pxproj');
+  for (const name of ['v1..v2', 'a..b', 'x/../y']) {
+    assert.ok(!backupProjectFileName(name).includes('..'), name);
+  }
+  const file = backupProjectFileName('v1..v2');
+  const archive = backupZip(
+    { format: BACKUP_FORMAT, kind: BACKUP_KIND, version: BACKUP_VERSION, projects: [{ id: 'p1', name: 'v1..v2', file, updatedAt: 1 }], notes: [] },
+    [[file, enc('project-bytes')]],
+  );
+  const parsed = parseBackupArchive(archive);
+  assert.equal(parsed.projects[0].file, 'v1.v2.pxproj');
+
+  assert.throws(() => assertBackupExportBounds({ projectCount: MAX_BACKUP_PROJECTS + 1 }), /工程数量超过上限/);
+  assert.throws(() => assertBackupExportBounds({ entryCount: MAX_BACKUP_ENTRIES + 1 }), /条目超过上限/);
+  assert.throws(() => assertBackupExportBounds({ manifestBytes: MAX_BACKUP_MANIFEST_BYTES + 1 }), /backup\.json 超过大小上限/);
+  assert.throws(() => assertBackupExportBounds({ totalBytes: MAX_BACKUP_BYTES + 1 }), /288 MiB/);
+  assert.doesNotThrow(() => assertBackupExportBounds({ projectCount: 1, entryCount: 2, manifestBytes: 100, totalBytes: 100 }));
+
+  // Trailing spaces/dots, control characters, and long names stay importable.
+  assert.equal(backupProjectFileName('v1. '), 'v1.pxproj');
+  assert.equal(backupProjectFileName(' . '), 'project.pxproj');
+  assert.equal(backupProjectFileName('a\u0000b'), 'ab.pxproj');
+  const longName = 'n'.repeat(400);
+  const longFile = backupProjectFileName(longName);
+  assert.ok(longFile.endsWith('.pxproj') && longFile.length <= 255, `long name: ${longFile.length}`);
+  const longUsed = new Set();
+  const second = uniqueBackupFileName(longName, 'project', longUsed);
+  const third = uniqueBackupFileName(longName, 'project', longUsed);
+  assert.equal(second, longFile);
+  assert.ok(third.endsWith('-2.pxproj') && third.length <= 255, `suffixed: ${third.length}`);
+  for (const bad of ['v1. ', ' . ', 'a\u0000b', '...', longName]) {
+    const file = backupProjectFileName(bad);
+    assert.ok(!file.includes('..') && !file.includes('\u0000') && file.length <= 255, `unsafe name: ${bad}`);
+    const zip = backupZip(
+      { format: BACKUP_FORMAT, kind: BACKUP_KIND, version: BACKUP_VERSION, projects: [{ id: 'p1', name: bad, file, updatedAt: 1 }], notes: [] },
+      [[file, enc('x')]],
+    );
+    assert.doesNotThrow(() => parseBackupArchive(zip), `importer rejected export name for ${JSON.stringify(bad)}`);
+  }
 });

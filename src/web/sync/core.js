@@ -13,6 +13,11 @@ const PROJECT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const NOTE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH_RE = /^[0-9a-f]{8,64}$/;
 
+/** True when `value` is a valid project id / ordinary remote key. */
+export function isProjectKey(value) {
+  return PROJECT_ID_RE.test(String(value || ''));
+}
+
 /** Deterministic remote key for a conflict copy; never a normal project key. */
 export function conflictRemoteKey(projectId, contentHash) {
   if (!PROJECT_ID_RE.test(projectId || '')) {
@@ -313,9 +318,13 @@ export function planNotesBackendSync({
 export function planBackendSync({ localProjects = [], remoteFiles = [], baselines = {} } = {}) {
   const remoteByKey = new Map();
   const conflictFiles = [];
+  const invalidRemoteFiles = [];
   for (const file of remoteFiles) {
     if (isConflictRemoteKey(file.key)) conflictFiles.push(file);
-    else remoteByKey.set(file.key, file);
+    else if (PROJECT_ID_RE.test(String(file.key || ''))) remoteByKey.set(file.key, file);
+    // A remote file whose key is not a valid project id (too long, illegal
+    // characters) must never abort the whole library sync: report and skip it.
+    else invalidRemoteFiles.push(file);
   }
   const plans = [];
   const claimed = new Set();
@@ -349,5 +358,5 @@ export function planBackendSync({ localProjects = [], remoteFiles = [], baseline
       remoteKey: key,
     }));
   }
-  return { plans, conflictFiles };
+  return { plans, conflictFiles, invalidRemoteFiles };
 }

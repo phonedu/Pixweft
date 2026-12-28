@@ -961,6 +961,18 @@ fn selection_mask_expected_revision_and_no_path_arguments() {
     assert!(is_error);
     assert_eq!(extra["error"]["code"], "invalid");
 
+    // Extreme coordinates/sizes are tool errors, never an i32 overflow panic.
+    for extreme in [
+        json!({ "kind": "ellipse", "x": 2147483647, "y": 0, "width": 2, "height": 2 }),
+        json!({ "kind": "ellipse", "x": 0, "y": 0, "width": 3000000000u64, "height": 2 }),
+        json!({ "kind": "rect", "x": 2147483640, "y": 0, "width": 20, "height": 2 }),
+        json!({ "kind": "rect", "x": 0, "y": 0, "width": 2147483648u64, "height": 1 }),
+    ] {
+        let (is_error, extreme) = tool(&server, "selection.mask", extreme.clone());
+        assert!(is_error, "extreme selection accepted: {extreme}");
+        assert_eq!(extreme["error"]["code"], "invalid");
+    }
+
     // expectedRevision mismatch rejects without changing the hash.
     let (is_error, conflict) = tool(
         &server,

@@ -78,6 +78,19 @@ function viewInsets() {
         left = Math.max(0, rect.right - view.left + 12);
       }
     }
+  } else {
+    const panels = document.querySelector('#panels');
+    const panelW = panels ? panels.getBoundingClientRect().width : 0;
+    const tools = document.querySelector('#tools');
+    const toolsW = tools ? tools.getBoundingClientRect().width : 0;
+    const margin = 32;
+    if (railSide() === 'right') {
+      left = panelW + margin;
+      right = toolsW + margin;
+    } else {
+      left = toolsW + margin;
+      right = panelW + margin;
+    }
   }
   const timeline = document.querySelector('#timeline');
   if (timeline?.classList.contains('open')) {

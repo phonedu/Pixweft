@@ -5,7 +5,7 @@ import { state, ui, BRUSH_SIZES, BRUSH_MIN, BRUSH_MAX, BUILD, layerIndex } from 
 import { $ } from './dom.js';
 import { hexToRgba, rgbaToHex, rgbaToPacked, rgbToHsv, hsvToRgb } from './color.js';
 import { draw, fitView, refreshCanvas } from './render.js';
-import { narrowScreen, placeBeside } from './layout.js';
+import { handSide, narrowScreen, placeBeside } from './layout.js';
 import { PREF_KEYS, getJSON, getString, setJSON, setString } from './prefs.js';
 import { toast, notifyEdit, setEditHandler, setTimelineHost } from './bridge.js';
 import { ICONS, LAYER_COLORS, svg } from './glyphs.js';
@@ -172,6 +172,7 @@ export function refreshLayerThumbnails() {
 
 let layerMenu = null;
 let layerMenuBackdrop = null;
+let layerMenuKeyHandler = null;
 
 /// The backdrop's pointerdown closes the menu before the gesture's click lands
 /// on the same "more" button; swallow only that one click so it cannot reopen.
@@ -189,6 +190,10 @@ function suppressNextOwnerMoreClick(owner) {
 }
 
 function closeLayerMenu() {
+  if (layerMenuKeyHandler) {
+    document.removeEventListener('keydown', layerMenuKeyHandler, true);
+    layerMenuKeyHandler = null;
+  }
   layerMenu?.remove();
   layerMenu = null;
   layerMenuBackdrop?.remove();
@@ -410,6 +415,18 @@ function openLayerMenu(layers, layer, index, anchor) {
   menu.style.top = `${Math.max(8, y)}px`;
   layerMenu = menu;
   layerMenuBackdrop = backdrop;
+  layerMenuKeyHandler = (event) => {
+    if (event.key !== 'Escape' || !layerMenu) return;
+    const owner = layerMenu.dataset.layerId;
+    const ownerMore = owner
+      ? document.querySelector(`.layer-row[data-id="${CSS.escape(owner)}"] .more`)
+      : null;
+    event.preventDefault();
+    event.stopPropagation();
+    closeLayerMenu();
+    ownerMore?.focus({ preventScroll: true });
+  };
+  document.addEventListener('keydown', layerMenuKeyHandler, true);
 }
 
 function beginLayerRename(layers, index, nameNode) {
@@ -668,6 +685,10 @@ export function refreshLayers() {
 function updateLayerInspector(layers) {
   const active = layers.find((layer) => layer.id === ui.layerId) || layers[layers.length - 1];
   if (!active) return;
+  const layerName = $('#prop-layer-name');
+  if (layerName) layerName.textContent = active.name || '未命名';
+  const layerKind = $('#prop-layer-kind');
+  if (layerKind) layerKind.textContent = active.isGroup ? '图层组' : '像素图层';
   const inGroup = active.isGroup || !!active.group;
   const add = $('#layer-add');
   if (add) add.title = inGroup ? '在当前组内新增图层' : '新增图层';
@@ -924,23 +945,293 @@ export function refreshPalette() {
 /** Right-hand panel registry: adding a tab = one record + one pane. */
 export const PANEL_REGISTRY = [
   { id: 'layers', label: '图层', title: '图层', icon: 'layers' },
+  { id: 'props', label: '属性', title: '属性', icon: 'sliders' },
   { id: 'color', label: '颜色', title: '颜色', icon: 'palette' },
   { id: 'reference', label: '参考', title: '参考图', icon: 'image' },
 ];
 
+const PANEL_WIDTHS = [216, 264, 288];
+const PANEL_DEFAULT_WIDTH = 264;
+const PANEL_WIDTH_MIN = PANEL_WIDTHS[0];
+const PANEL_WIDTH_MAX = PANEL_WIDTHS[PANEL_WIDTHS.length - 1];
+
 let activePanelTab = 'layers';
 let panelTabsReady = false;
+let hiddenPanelTabs = new Set();
+let panelWidth = PANEL_DEFAULT_WIDTH;
+let panelShiftFrame = 0;
+
+function visiblePanelTabs() {
+  return PANEL_REGISTRY.filter((tab) => !hiddenPanelTabs.has(tab.id));
+}
+
+function normalizeHiddenPanelTabs(value) {
+  if (!Array.isArray(value)) return new Set();
+  const known = new Set(PANEL_REGISTRY.map((tab) => tab.id));
+  const hidden = new Set(value.filter((id) => known.has(id)));
+  if (hidden.size >= PANEL_REGISTRY.length) hidden.clear();
+  return hidden;
+}
+
+function persistHiddenPanelTabs() {
+  setJSON(PREF_KEYS.panelTabsHidden, [...hiddenPanelTabs]);
+}
+
+function syncPanelTabButtons() {
+  const panels = $('#panels');
+  if (!panels) return;
+  panels.querySelectorAll('[data-panel-tab]').forEach((tab) => {
+    tab.hidden = hiddenPanelTabs.has(tab.dataset.panelTab);
+  });
+}
+
+function ensurePanelTabVisible() {
+  const visible = visiblePanelTabs();
+  if (!visible.some((tab) => tab.id === activePanelTab)) activePanelTab = visible[0].id;
+  return activePanelTab;
+}
+
+function renderPanelTabsMenu() {
+  const menu = $('#panel-tabs-menu');
+  if (!menu) return;
+  const onlyOne = visiblePanelTabs().length <= 1;
+  menu.innerHTML = '<div class="menu-label">面板页签 · 勾选控制显隐</div>' + PANEL_REGISTRY.map((tab) => {
+    const on = !hiddenPanelTabs.has(tab.id);
+    const locked = on && onlyOne;
+    return `<button type="button" class="menu-item" role="menuitemcheckbox" data-panel-toggle="${tab.id}"
+      aria-checked="${on}"${locked ? ' aria-disabled="true" title="至少保留一个页签"' : ''}>
+      <span class="pt-check">${on ? svg(ICONS.check, 14) : ''}</span><span>${tab.label}</span>
+    </button>`;
+  }).join('');
+}
+
+function panelTabsMenuOpen() {
+  const menu = $('#panel-tabs-menu');
+  return Boolean(menu && !menu.hidden);
+}
+
+function positionPanelTabsMenu() {
+  const menu = $('#panel-tabs-menu');
+  const anchor = $('#panel-tabs-manage');
+  if (!menu || !anchor || menu.hidden) return;
+  const rect = anchor.getBoundingClientRect();
+  const pad = 8;
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
+  let left = rect.right - width;
+  left = Math.min(Math.max(pad, left), Math.max(pad, window.innerWidth - width - pad));
+  let top = rect.bottom + 6;
+  if (top + height > window.innerHeight - pad) top = Math.max(pad, rect.top - height - 6);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function closePanelTabsMenu({ restoreFocus = false } = {}) {
+  const menu = $('#panel-tabs-menu');
+  const trigger = $('#panel-tabs-manage');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  trigger?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) trigger?.focus({ preventScroll: true });
+}
+
+function openPanelTabsMenu() {
+  const menu = $('#panel-tabs-menu');
+  const trigger = $('#panel-tabs-manage');
+  if (!menu || !trigger) return;
+  renderPanelTabsMenu();
+  menu.hidden = false;
+  trigger.setAttribute('aria-expanded', 'true');
+  positionPanelTabsMenu();
+  const first = menu.querySelector('[role="menuitemcheckbox"]:not([aria-disabled="true"])')
+    || menu.querySelector('[role="menuitemcheckbox"]');
+  first?.focus({ preventScroll: true });
+}
+
+function togglePanelTab(id) {
+  if (!PANEL_REGISTRY.some((tab) => tab.id === id)) return;
+  if (hiddenPanelTabs.has(id)) {
+    hiddenPanelTabs.delete(id);
+  } else {
+    if (visiblePanelTabs().length <= 1) return;
+    hiddenPanelTabs.add(id);
+  }
+  persistHiddenPanelTabs();
+  syncPanelTabButtons();
+  setPanelTab(ensurePanelTabVisible());
+  if (panelTabsMenuOpen()) {
+    renderPanelTabsMenu();
+    const item = $(`#panel-tabs-menu [data-panel-toggle="${id}"]`);
+    const target = item && item.getAttribute('aria-disabled') !== 'true'
+      ? item
+      : $('#panel-tabs-menu [role="menuitemcheckbox"]:not([aria-disabled="true"])');
+    target?.focus({ preventScroll: true });
+  }
+}
+
+function snapPanelWidth(value) {
+  const numeric = Number.isFinite(value) ? value : PANEL_DEFAULT_WIDTH;
+  return PANEL_WIDTHS.reduce(
+    (best, candidate) => (Math.abs(candidate - numeric) < Math.abs(best - numeric) ? candidate : best),
+    PANEL_WIDTHS[0]
+  );
+}
+
+function syncPanelCompactTabs() {
+  const panels = $('#panels');
+  const list = $('#panel-tablist');
+  if (!panels || !list) return;
+  const width = panels.getBoundingClientRect().width;
+  if (width <= 0) return;
+  const actions = panels.querySelector('.panel-tab-actions');
+  const groups = [...panels.querySelectorAll('[data-panel-actions]')];
+  const hiddenStates = groups.map((group) => group.hidden);
+  // Reserve the widest action group among visible tabs so switching tabs
+  // never makes the tab row jump between labels and icon-only density.
+  let reserve = 0;
+  for (const tab of visiblePanelTabs()) {
+    groups.forEach((group) => { group.hidden = group.dataset.panelActions !== tab.id; });
+    reserve = Math.max(reserve, actions?.getBoundingClientRect().width || 0);
+  }
+  groups.forEach((group, index) => { group.hidden = hiddenStates[index]; });
+  const row = panels.querySelector('.panel-tabs');
+  const rowStyle = row ? getComputedStyle(row) : null;
+  const pad = rowStyle ? (parseFloat(rowStyle.paddingLeft) || 0) + (parseFloat(rowStyle.paddingRight) || 0) : 0;
+  const gap = rowStyle ? (parseFloat(rowStyle.columnGap) || 0) : 0;
+  const available = width - pad - reserve - gap;
+  if (available <= 0) return;
+  panels.dataset.compactTabs = '0';
+  panels.dataset.compactTabs = list.scrollWidth > available + 0.5 ? '1' : '0';
+}
+
+function applyPanelWidth(value, { persist = false } = {}) {
+  const numeric = Number.isFinite(value) ? value : PANEL_DEFAULT_WIDTH;
+  const clamped = Math.round(Math.min(PANEL_WIDTH_MAX, Math.max(PANEL_WIDTH_MIN, numeric)));
+  document.documentElement.style.setProperty('--panels-w', `${clamped}px`);
+  const handle = $('#panel-resize');
+  if (handle) {
+    handle.setAttribute('aria-valuenow', String(clamped));
+    handle.setAttribute('aria-valuetext', `${clamped} 像素`);
+  }
+  if (persist) setString(PREF_KEYS.panelWidth, String(clamped));
+  panelWidth = clamped;
+  syncPanelCompactTabs();
+  return clamped;
+}
+
+function shiftCanvasForPanelWidth(previousWidth, nextWidth) {
+  if (!Number.isFinite(previousWidth) || previousWidth === nextWidth) return;
+  const delta = nextWidth - previousWidth;
+  ui.panX += handSide() === 'left' ? delta / 2 : -delta / 2;
+  if (panelShiftFrame) return;
+  panelShiftFrame = requestAnimationFrame(() => {
+    panelShiftFrame = 0;
+    refreshCanvas();
+  });
+}
+
+function setSnappedPanelWidth(nextWidth) {
+  const previous = panelWidth;
+  applyPanelWidth(nextWidth, { persist: true });
+  shiftCanvasForPanelWidth(previous, panelWidth);
+}
+
+function initPanelResize() {
+  const handle = $('#panel-resize');
+  if (!handle || handle.dataset.ready === '1') return;
+  handle.dataset.ready = '1';
+  const storedRaw = getString(PREF_KEYS.panelWidth, '');
+  const stored = storedRaw === '' ? PANEL_DEFAULT_WIDTH : snapPanelWidth(Number(storedRaw));
+  applyPanelWidth(Number.isFinite(stored) ? stored : PANEL_DEFAULT_WIDTH);
+
+  let drag = null;
+  const finish = (event) => {
+    if (!drag) return;
+    if (event?.pointerId !== undefined && drag.pointerId !== event.pointerId) return;
+    const pointerId = drag.pointerId;
+    drag = null;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    window.removeEventListener('blur', cancel);
+    handle.removeEventListener('lostpointercapture', finish);
+    handle.classList.remove('is-drag');
+    document.body.classList.remove('panel-resizing');
+    const snapped = snapPanelWidth(panelWidth);
+    const previous = panelWidth;
+    applyPanelWidth(snapped, { persist: true });
+    shiftCanvasForPanelWidth(previous, snapped);
+    try {
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    } catch { /* synthetic pointer */ }
+  };
+  const cancel = () => {
+    if (!drag) return;
+    finish({ pointerId: drag.pointerId });
+  };
+  const move = (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+      finish(event);
+      return;
+    }
+    const delta = event.clientX - drag.startX;
+    const next = drag.leftHand ? drag.startWidth + delta : drag.startWidth - delta;
+    const previous = panelWidth;
+    const applied = applyPanelWidth(next);
+    shiftCanvasForPanelWidth(previous, applied);
+  };
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || drag || narrowScreen()) return;
+    event.preventDefault();
+    drag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: panelWidth,
+      leftHand: handSide() === 'left',
+    };
+    try { handle.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+    handle.classList.add('is-drag');
+    document.body.classList.add('panel-resizing');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('blur', cancel);
+    handle.addEventListener('lostpointercapture', finish);
+  });
+  handle.addEventListener('dblclick', () => setSnappedPanelWidth(PANEL_DEFAULT_WIDTH));
+  handle.addEventListener('keydown', (event) => {
+    if (narrowScreen()) return;
+    const index = PANEL_WIDTHS.indexOf(snapPanelWidth(panelWidth));
+    const leftHand = handSide() === 'left';
+    let next = null;
+    if (event.key === 'ArrowLeft') {
+      next = PANEL_WIDTHS[Math.max(0, index + (leftHand ? -1 : 1))];
+    } else if (event.key === 'ArrowRight') {
+      next = PANEL_WIDTHS[Math.min(PANEL_WIDTHS.length - 1, index + (leftHand ? 1 : -1))];
+    } else if (event.key === 'Home') {
+      next = PANEL_WIDTH_MIN;
+    } else if (event.key === 'End') {
+      next = PANEL_WIDTH_MAX;
+    }
+    if (next == null) return;
+    event.preventDefault();
+    setSnappedPanelWidth(next);
+  });
+}
 
 export function initPanelTabs() {
   const list = $('#panel-tablist');
   if (!list || panelTabsReady) return;
   panelTabsReady = true;
-  list.innerHTML = PANEL_REGISTRY.map((tab, index) => `
+  hiddenPanelTabs = normalizeHiddenPanelTabs(getJSON(PREF_KEYS.panelTabsHidden, []));
+  list.innerHTML = PANEL_REGISTRY.map((tab) => `
     <button type="button" class="panel-tab" id="panel-tab-${tab.id}" role="tab"
       data-panel-tab="${tab.id}" title="${tab.title}" aria-label="${tab.title}"
-      aria-controls="panel-${tab.id}" aria-selected="${index === 0}" tabindex="${index === 0 ? '0' : '-1'}">
+      aria-controls="panel-${tab.id}" aria-selected="false" tabindex="-1">
       ${svg(ICONS[tab.icon], 14)}<span>${tab.label}</span>
     </button>`).join('');
+  syncPanelTabButtons();
   list.addEventListener('click', (event) => {
     const tab = event.target.closest('[data-panel-tab]');
     if (tab) setPanelTab(tab.dataset.panelTab);
@@ -948,8 +1239,9 @@ export function initPanelTabs() {
   list.addEventListener('keydown', (event) => {
     const current = event.target.closest('[data-panel-tab]');
     if (!current) return;
-    const ids = PANEL_REGISTRY.map((tab) => tab.id);
+    const ids = visiblePanelTabs().map((tab) => tab.id);
     const at = ids.indexOf(current.dataset.panelTab);
+    if (at < 0) return;
     let next = null;
     if (event.key === 'ArrowRight') next = ids[(at + 1) % ids.length];
     else if (event.key === 'ArrowLeft') next = ids[(at - 1 + ids.length) % ids.length];
@@ -959,7 +1251,62 @@ export function initPanelTabs() {
     event.preventDefault();
     setPanelTab(next, { focus: true });
   });
-  setPanelTab(activePanelTab);
+  setPanelTab(ensurePanelTabVisible());
+  initPanelResize();
+
+  const trigger = $('#panel-tabs-manage');
+  const menu = $('#panel-tabs-menu');
+  trigger?.addEventListener('click', () => {
+    if (panelTabsMenuOpen()) closePanelTabsMenu({ restoreFocus: true });
+    else openPanelTabsMenu();
+  });
+  trigger?.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' && !panelTabsMenuOpen()) {
+      event.preventDefault();
+      openPanelTabsMenu();
+    }
+  });
+  menu?.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-panel-toggle]');
+    if (!item || item.getAttribute('aria-disabled') === 'true') return;
+    togglePanelTab(item.dataset.panelToggle);
+  });
+  menu?.addEventListener('keydown', (event) => {
+    const items = [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
+    if (!items.length) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanelTabsMenu({ restoreFocus: true });
+      return;
+    }
+    if (event.key === 'Tab') {
+      closePanelTabsMenu();
+      return;
+    }
+    const current = items.indexOf(document.activeElement);
+    let next = null;
+    if (event.key === 'ArrowDown') next = (current + 1) % items.length;
+    else if (event.key === 'ArrowUp') next = (current - 1 + items.length) % items.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    if (next == null) return;
+    event.preventDefault();
+    items[next].focus({ preventScroll: true });
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!panelTabsMenuOpen()) return;
+    if (event.target.closest('#panel-tabs-menu') || event.target.closest('#panel-tabs-manage')) return;
+    closePanelTabsMenu();
+  }, true);
+  window.addEventListener('resize', () => {
+    closePanelTabsMenu();
+    syncPanelCompactTabs();
+  });
+  window.addEventListener('layoutchange', () => {
+    closePanelTabsMenu();
+    syncPanelCompactTabs();
+  });
 }
 
 export function currentPanelTab() {
@@ -967,7 +1314,7 @@ export function currentPanelTab() {
 }
 
 export function setPanelTab(id, { focus = false } = {}) {
-  if (!PANEL_REGISTRY.some((tab) => tab.id === id)) return;
+  if (!PANEL_REGISTRY.some((tab) => tab.id === id) || hiddenPanelTabs.has(id)) return;
   activePanelTab = id;
   const panels = $('#panels');
   if (!panels) return;
@@ -990,10 +1337,17 @@ export function setPanelTab(id, { focus = false } = {}) {
     $('#color-more')?.setAttribute('aria-expanded', 'false');
   }
   syncPanelIndicators();
+  syncPanelCompactTabs();
 }
 
 export function openPanelTab(id, options = {}) {
   if (!PANEL_REGISTRY.some((tab) => tab.id === id)) return;
+  if (hiddenPanelTabs.has(id)) {
+    hiddenPanelTabs.delete(id);
+    persistHiddenPanelTabs();
+    syncPanelTabButtons();
+    if (panelTabsMenuOpen()) renderPanelTabsMenu();
+  }
   setPanelTab(id, options);
   setPanelsOpen(true);
 }
@@ -1288,6 +1642,24 @@ export function hideSaveNotice() {
   if (el) el.hidden = true;
 }
 
+function updateSelectionInspector() {
+  const empty = $('#prop-selection-empty');
+  const grid = $('#prop-selection');
+  if (!empty || !grid) return;
+  const s = ui.selection;
+  empty.hidden = Boolean(s);
+  grid.hidden = !s;
+  const status = $('#prop-selection-state');
+  if (status) status.textContent = s ? '只读' : '无选区';
+  if (!s) return;
+  const pos = $('#prop-sel-pos');
+  const size = $('#prop-sel-size');
+  const range = $('#prop-sel-range');
+  if (pos) pos.textContent = `x ${s.x} · y ${s.y}`;
+  if (size) size.textContent = `${s.w} × ${s.h} px`;
+  if (range) range.textContent = `x ${s.x}–${s.x + s.w - 1} · y ${s.y}–${s.y + s.h - 1}`;
+}
+
 export function updateStatus() {
   const names = {
     pencil: '铅笔', eraser: '橡皮', fill: '填充', eyedropper: '取色', select: '矩形选区',
@@ -1315,6 +1687,7 @@ export function updateStatus() {
       selectionButton.title = '取消选区 (Esc / Ctrl+D)';
     }
   }
+  updateSelectionInspector();
   const hasSelection = Boolean(ui.selection);
   for (const id of ['#btn-copy', '#btn-cut', '#btn-delete-selection']) {
     const el = $(id);
@@ -1750,14 +2123,22 @@ export function setMoreOpen(open) {
   $('#btn-more').setAttribute('aria-expanded', String(open));
 }
 
-export function setPanelsOpen(open) {
+export function setPanelsOpen(open, { restoreFocus = false } = {}) {
   const panels = $('#panels');
+  if (!open) closePanelTabsMenu();
   if (narrowScreen()) panels.classList.toggle('open', open);
   else panels.classList.toggle('collapsed', !open);
+  const hadFocus = panels.contains(document.activeElement);
+  panels.inert = !open;
+  if (open) panels.removeAttribute('aria-hidden');
+  else panels.setAttribute('aria-hidden', 'true');
   const scrim = $('#panel-scrim');
   if (scrim) scrim.hidden = !(narrowScreen() && open);
   $('#btn-menu').setAttribute('aria-expanded', String(open));
   $('#btn-menu').title = open ? '隐藏面板' : '显示面板';
+  if (!open && (restoreFocus || hadFocus)) {
+    $('#btn-menu')?.focus({ preventScroll: true });
+  }
   syncPanelIndicators();
 }
 

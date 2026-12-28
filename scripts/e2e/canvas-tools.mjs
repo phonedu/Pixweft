@@ -546,15 +546,15 @@ export async function run(ctx) {
           panes: [...document.querySelectorAll("[data-panel-pane]")].map((pane) => pane.id),
         };
       });
-      assert(JSON.stringify(tabs.ids) === JSON.stringify(["layers", "color", "reference"]),
+      assert(JSON.stringify(tabs.ids) === JSON.stringify(["layers", "props", "color", "reference"]),
         `panel registry tabs are wrong: ${JSON.stringify(tabs.ids)}`);
-      assert(JSON.stringify(tabs.labels) === JSON.stringify(["图层", "颜色", "参考"]),
+      assert(JSON.stringify(tabs.labels) === JSON.stringify(["图层", "属性", "颜色", "参考"]),
         `panel tab labels are wrong: ${JSON.stringify(tabs.labels)}`);
       assert(tabs.controls.every((id) => tabs.panes.includes(id)),
         `panel tab aria-controls points at missing panes: ${JSON.stringify(tabs.controls)}`);
       assert(JSON.stringify(tabs.selected) === JSON.stringify(["layers"]),
         "layers tab should be selected first");
-      assert(await page.locator("#panel-color").isHidden() && await page.locator("#panel-reference").isHidden(),
+      assert(await page.locator("#panel-props").isHidden() && await page.locator("#panel-color").isHidden() && await page.locator("#panel-reference").isHidden(),
         "only the layers pane should show first");
       assert(await page.locator("#layer-add").isVisible() && (await page.locator("#color-more").isHidden()),
         "layers tab actions are wrong");
@@ -568,9 +568,10 @@ export async function run(ctx) {
       );
       await page.keyboard.press("ArrowLeft");
       await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowLeft");
       assert(
         (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "layers",
-        "ArrowLeft did not wrap to the layers tab"
+        "ArrowLeft did not walk back to the layers tab"
       );
       await page.keyboard.press("End");
       assert(

@@ -334,3 +334,10 @@ test('publish naming helpers cover grid, single files and package name', () => {
   assert.equal(formatBytes(1536), '1.5 KB');
   assert.equal(formatBytes(2 * 1024 * 1024), '2.00 MB');
 });
+test('publish min-only preset rejects output beyond the publish size caps', () => {
+  const layout = publishLayout(preset('bilibili'), 16, 16);
+  assert.equal(layout.width, 432);
+  assert.equal(layout.height, 432);
+  assert.throws(() => publishLayout(preset('bilibili'), 1, 1024), /超过发布预处理上限/);
+  assert.throws(() => publishLayout(preset('bilibili'), 16, 1024), /超过发布预处理上限/);
+});

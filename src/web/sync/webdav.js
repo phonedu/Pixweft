@@ -107,7 +107,6 @@ export function parseWebDavList(xml, baseUrl, ext = '.pxproj') {
     }
     if (!name.endsWith(ext) || name === SYNC_LIBRARY_META_FILE) continue;
     const key = name.slice(0, -ext.length);
-    if (!ID_RE.test(key)) continue;
     const sha = normalizeEtag(firstTag(block, 'getetag'));
     if (!sha) continue;
     const size = Number(firstTag(block, 'getcontentlength')) || 0;

@@ -16,13 +16,14 @@ export function buildImportCopiesReport(imported, failed, {
   sourceLabel,
   sourceKind,
   opened = null,
+  docLimitReached = false,
   total = imported.length + failed.length,
 }) {
   const lines = [];
   for (const item of imported) lines.push(`已导入：${item.label}`);
   for (const item of failed) lines.push(`失败：${item.label}（${item.error}）`);
   const hint = imported.length
-    ? `已从${sourceLabel}导入 ${imported.length} 个工程${failed.length ? `，${failed.length} 个失败` : ''}${opened ? `；已打开「${opened}」` : ''}。工程已复制到本机工程库，删除来源${sourceKind}不影响。`
+    ? `已从${sourceLabel}导入 ${imported.length} 个工程${failed.length ? `，${failed.length} 个失败` : ''}${opened ? `；已打开「${opened}」` : docLimitReached ? '；标签已满，未打开' : ''}。工程已复制到本机工程库，删除来源${sourceKind}不影响。`
     : `没有工程导入成功（${failed.length} 个失败）。`;
   const toastText = failed.length
     ? `已导入 ${imported.length}/${total} 个工程`
@@ -55,7 +56,8 @@ export async function importProjectCopies(items, meta, deps) {
     }
   }
   let opened = null;
-  if (imported.length && deps.openDocuments().length < deps.maxDocs) {
+  const docLimitReached = imported.length > 0 && deps.openDocuments().length >= deps.maxDocs;
+  if (imported.length && !docLimitReached) {
     await deps.openStoredProject(imported[0].id);
     const doc = deps.activeDocument();
     if (doc && doc.projectId === imported[0].id) opened = imported[0].name;
@@ -63,6 +65,7 @@ export async function importProjectCopies(items, meta, deps) {
   const report = buildImportCopiesReport(imported, failed, {
     ...meta,
     opened,
+    docLimitReached,
     total: list.length,
   });
   await deps.showReport(meta.title, report.hint, report.lines);

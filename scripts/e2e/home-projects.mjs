@@ -1788,8 +1788,15 @@ export async function run(ctx) {
 
         const writesBefore = requests.filter((r) => r.method !== "GET").length;
         await page.locator(".cloud-row button").click();
+        // The baseline is seeded only after the forced local save succeeds, so
+        // wait for both the open tab and the seeded baseline.
         await page.waitForFunction(
-          (expected) => window.__pt.session().project_id() === expected,
+          (expected) => {
+            if (window.__pt.session().project_id() !== expected) return false;
+            const raw = JSON.parse(localStorage.getItem("pixeltool:sync:v2:state") || "{}");
+            const backend = raw.backends?.[raw.activeBackendId];
+            return Boolean(backend?.baselines?.[expected]);
+          },
           id,
           { timeout: 15000 }
         );

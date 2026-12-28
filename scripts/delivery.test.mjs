@@ -11,6 +11,7 @@ import {
   deliveryAuthor,
   deliveryFileList,
   deliveryPackageName,
+  deliveryReservedName,
 } from '../src/web/delivery.js';
 
 const AUTHOR = {
@@ -262,4 +263,11 @@ test('manifest omits trace id unless traced and normalizes missing fields', () =
   assert.equal(manifest.export.traceId, undefined);
   assert.equal(manifest.export.sheet, undefined);
   assert.deepEqual(manifest.files, []);
+});
+test('delivery packaging detects reserved file name collisions', () => {
+  assert.equal(deliveryReservedName([]), null);
+  assert.equal(deliveryReservedName(['hero.png', 'hero.json']), null);
+  assert.equal(deliveryReservedName(['hero.png', 'manifest.json']), 'manifest.json');
+  assert.equal(deliveryReservedName(['README.md']), 'README.md');
+  assert.equal(deliveryReservedName(['License.TXT']), 'License.TXT');
 });

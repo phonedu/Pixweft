@@ -353,6 +353,27 @@ fn export_refuses_to_overwrite_without_flag() {
     );
 }
 
+#[test]
+fn export_refuses_to_overwrite_the_input_project() {
+    let dir = temp_dir();
+    let path = save_project(&dir, "hero.pxproj");
+    let before = fs::read(&path).unwrap();
+
+    let out = run(&[
+        "export",
+        path.to_str().unwrap(),
+        "--output",
+        path.to_str().unwrap(),
+        "--overwrite",
+    ]);
+    assert_eq!(out.code, 4, "stdout: {} stderr: {}", out.stdout, out.stderr);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        before,
+        "input project was overwritten"
+    );
+}
+
 // ---- error paths ----------------------------------------------------------
 
 #[test]

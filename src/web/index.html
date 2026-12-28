@@ -109,6 +109,11 @@
       <span>显示时间轴</span>
     </button>
     <div class="menu-sep" role="separator"></div>
+    <div class="menu-label" role="presentation">工程</div>
+    <button id="btn-project-info" role="menuitem" title="查看当前工程的只读信息">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+      <span>项目信息…</span>
+    </button>
     <button id="btn-delete-project" class="menu-danger" role="menuitem" title="删除当前工程的本地记录与快照">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
       <span>删除工程…</span>
@@ -188,6 +193,7 @@
   </div>
 
   <aside id="panels" aria-label="右侧面板">
+    <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="vertical" aria-label="调整面板宽度" aria-valuemin="216" aria-valuemax="288" aria-valuenow="264" tabindex="0"></div>
     <div class="panel-tabs">
       <div id="panel-tablist" class="panel-tablist" role="tablist" aria-label="右侧面板页签"></div>
       <div class="panel-tab-actions">
@@ -202,28 +208,46 @@
             <button id="palette-export" type="button" role="menuitem" title="导出当前调色板为 GIMP .gpl">导出 .gpl</button>
           </div>
         </div>
+        <button id="panel-tabs-manage" class="mini" type="button" title="管理面板页签" aria-label="管理面板页签" aria-haspopup="menu" aria-controls="panel-tabs-menu" aria-expanded="false">+</button>
         <button id="panels-close" class="mini" type="button" title="收起面板" aria-label="收起面板">×</button>
       </div>
     </div>
     <div class="panel-panes">
       <section class="panel panel-pane" id="panel-layers" data-panel-pane="layers" role="tabpanel" aria-labelledby="panel-tab-layers">
         <ul id="layer-list"></ul>
-        <div class="layer-inspector">
-          <label class="layer-opacity">
-            <span>图层不透明度</span>
-            <input id="layer-opacity" type="range" min="0" max="255" step="1" value="255" aria-label="图层不透明度">
-            <span id="layer-opacity-value">255</span>
-          </label>
-          <label class="layer-parent">
-            <span>父组</span>
-            <select id="layer-parent" aria-label="父组"></select>
-          </label>
-          <label class="layer-blend">
-            <span>混合</span>
-            <select id="layer-blend" aria-label="图层混合模式"></select>
-          </label>
+        <div class="layer-reference">
           <p class="layer-reference-hint">参考图不是图层，图层不透明度不会作用于它。</p>
           <button id="layer-reference-open" type="button" class="layer-reference-open" aria-label="打开参考图面板（参考图不是图层）" aria-controls="panel-reference">参考图设置…</button>
+        </div>
+      </section>
+      <section class="panel-pane props-pane" id="panel-props" data-panel-pane="props" role="tabpanel" aria-labelledby="panel-tab-props" hidden>
+        <div class="prop-section">
+          <div class="prop-heading"><span>图层</span><small id="prop-layer-kind">像素图层</small></div>
+          <div class="prop-layer-name" id="prop-layer-name">图层 1</div>
+          <div class="layer-inspector">
+            <label class="layer-opacity">
+              <span>图层不透明度</span>
+              <input id="layer-opacity" type="range" min="0" max="255" step="1" value="255" aria-label="图层不透明度">
+              <span id="layer-opacity-value">255</span>
+            </label>
+            <label class="layer-parent">
+              <span>父组</span>
+              <select id="layer-parent" aria-label="父组"></select>
+            </label>
+            <label class="layer-blend">
+              <span>混合</span>
+              <select id="layer-blend" aria-label="图层混合模式"></select>
+            </label>
+          </div>
+        </div>
+        <div class="prop-section">
+          <div class="prop-heading"><span>选区</span><small id="prop-selection-state">无选区</small></div>
+          <p id="prop-selection-empty" class="prop-empty">当前没有选区。使用矩形、椭圆、套索或魔棒工具圈选后，在这里查看位置与尺寸。</p>
+          <dl id="prop-selection" class="prop-grid" hidden>
+            <div class="prop-row"><dt>位置</dt><dd id="prop-sel-pos">—</dd></div>
+            <div class="prop-row"><dt>尺寸</dt><dd id="prop-sel-size">—</dd></div>
+            <div class="prop-row"><dt>范围</dt><dd id="prop-sel-range">—</dd></div>
+          </dl>
         </div>
       </section>
       <section class="panel-pane color-pane" id="panel-color" data-panel-pane="color" role="tabpanel" aria-labelledby="panel-tab-color" hidden>
@@ -289,6 +313,7 @@
     </div>
   </aside>
   <div id="panel-scrim" class="panel-scrim" hidden></div>
+  <div id="panel-tabs-menu" class="panel-tabs-menu" role="menu" aria-label="面板页签" hidden></div>
 
   <div id="tool-popover" class="tool-popover tool-options-popover" hidden role="dialog" aria-label="工具选项" tabindex="-1">
     <h2 id="tool-popover-title">铅笔</h2>
@@ -737,6 +762,27 @@
   </div>
 </div>
 
+<div id="project-info-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="project-info-title">
+  <div class="dialog project-info-shell">
+    <header class="project-info-head">
+      <h2 id="project-info-title">项目信息</h2>
+      <button id="project-info-close" type="button" class="icon" title="关闭" aria-label="关闭项目信息">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </header>
+    <dl class="project-info-grid">
+      <div class="project-info-row"><dt>名称</dt><dd id="project-info-name">—</dd></div>
+      <div class="project-info-row"><dt>画布</dt><dd id="project-info-canvas">—</dd></div>
+      <div class="project-info-row"><dt>帧数 / 帧率</dt><dd id="project-info-frames">—</dd></div>
+      <div class="project-info-row"><dt>色板</dt><dd id="project-info-palette">—</dd></div>
+      <div class="project-info-row"><dt>图层</dt><dd id="project-info-layers">—</dd></div>
+      <div class="project-info-row"><dt>文件</dt><dd id="project-info-file">—</dd></div>
+      <div class="project-info-row"><dt>修改时间</dt><dd id="project-info-modified">—</dd></div>
+      <div class="project-info-row"><dt>笔记引用</dt><dd id="project-info-notes" class="project-info-pending" aria-disabled="true">笔记功能接入后显示 ›</dd></div>
+    </dl>
+    <p id="project-info-autosave" class="project-info-foot">自动保存：编辑后自动写入本机工程库（最快约 1 秒一次），切换或关闭标签、退出前再保存一次。</p>
+  </div>
+</div>
 <div id="export-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="export-title">
   <div class="dialog">
     <h2 id="export-title">导出</h2>
@@ -976,8 +1022,8 @@
           <button id="selAll" class="lib-selall" type="button" hidden>全选</button>
         </div>
         <div class="lib-tools">
-          <button id="libSort" class="lib-sort" type="button" title="排序：编辑时间 新→旧"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">编辑时间 新→旧</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-          <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
+          <button id="libSort" class="lib-sort" type="button" title="排序：编辑时间 新→旧" aria-haspopup="menu" aria-expanded="false" aria-controls="library-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">编辑时间 新→旧</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="library-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
           <button id="projects-new" class="home-new lib-new" type="button">+ 新建</button>
         </div>
       </div>
@@ -1451,7 +1497,7 @@
               <label class="settings-switch"><input id="settings-timeline" type="checkbox"> 打开工程时显示</label>
             </div>
           </div>
-          <p class="settings-note">这些是默认值，不会改动已经打开的工程。</p>
+          <p class="settings-note">网格立即应用到当前画布；时间轴开关只影响之后打开的工程，当前工程可在编辑器里切换。</p>
         </section>
 
         <section class="settings-panel" data-settings-panel="author">

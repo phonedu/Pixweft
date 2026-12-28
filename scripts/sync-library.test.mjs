@@ -374,3 +374,33 @@ test('syncLibraryMeta can sync categories without touching project files', async
   assert.deepEqual(server.keys(repo), [LIBRARY_META_KEY]);
   assert.equal(remoteLibraryMeta().projects['P-1'].archived, true);
 });
+
+test('remote files with invalid project ids are skipped and left untouched, not fatal', async () => {
+  const storage = device();
+  const projects = [await project('P-1', 'One', 'one')];
+  const longKey = 'x'.repeat(70);
+  const oddKey = 'bad key!';
+  const hugeKey = 'y'.repeat(100);
+  server.putFile(repo, longKey, enc('legacy'));
+  server.putFile(repo, oddKey, enc('odd'));
+  server.putFile(repo, hugeKey, enc('huge'));
+
+  const preview = await run(storage, projects, false);
+  assert.equal(preview.action, 'preview');
+  assert.equal(preview.skipped.length, 3, 'preview must list invalid remote files');
+  assert.equal(preview.summary.skip, 3);
+  assert.equal(preview.remoteCount, 3);
+  assert.ok(preview.preview.some((row) => row.kind === 'skip' && row.projectId === longKey));
+
+  const out = await run(storage, projects, true);
+  assert.equal(out.action, 'synced');
+  assert.deepEqual(out.uploaded.map((item) => item.projectId), ['P-1']);
+  const skippedKeys = out.skipped
+    .filter((row) => row.code === 'invalid-remote-key')
+    .map((row) => row.projectId)
+    .sort();
+  assert.deepEqual(skippedKeys, [hugeKey, longKey, oddKey].sort());
+  for (const key of [longKey, oddKey, hugeKey]) {
+    assert.ok(server.keys(repo).includes(key), `invalid remote file must be left untouched: ${key}`);
+  }
+});

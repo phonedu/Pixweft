@@ -120,6 +120,9 @@ function positiveInt(value, label) {
  * Source pixels are never resampled to a non-integer scale; overflow is
  * centre-cropped and spare space is centred padding.
  */
+export const MAX_PUBLISH_SIDE = 8192;
+export const MAX_PUBLISH_PIXELS = 4096 * 4096;
+
 export function publishLayout(preset, srcWidth, srcHeight) {
   const width = positiveInt(srcWidth, '源图宽');
   const height = positiveInt(srcHeight, '源图高');
@@ -128,6 +131,17 @@ export function publishLayout(preset, srcWidth, srcHeight) {
     const scale = Math.max(1, Math.ceil(Number(preset.minSide) / minSide));
     const outWidth = width * scale;
     const outHeight = height * scale;
+    // Extreme aspect ratios can multiply the short side far past any canvas
+    // budget; refuse before allocating the target RGBA buffer.
+    if (
+      outWidth > MAX_PUBLISH_SIDE
+      || outHeight > MAX_PUBLISH_SIDE
+      || outWidth * outHeight > MAX_PUBLISH_PIXELS
+    ) {
+      throw new Error(
+        `输出尺寸 ${outWidth}×${outHeight} 超过发布预处理上限（单边 ≤${MAX_PUBLISH_SIDE}、总像素 ≤${MAX_PUBLISH_PIXELS}）`
+      );
+    }
     return {
       width: outWidth,
       height: outHeight,
