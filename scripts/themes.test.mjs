@@ -9,6 +9,7 @@ import {
   themeDetailText,
   themeMetaText,
   validateTheme,
+  withAlpha,
 } from "../src/web/themes.js";
 
 const COLORS = {
@@ -68,7 +69,12 @@ test("contrast rows pass for a complete 26-token dark theme and fail on low cont
   const valid = validateTheme(theme());
   assert.equal(Object.keys(valid.colors).length, CORE_TOKENS.length);
   assert.deepEqual(contrastFailures(valid), []);
-  assert.equal(contrastRows(valid).length, 8);
+  const rows = contrastRows(valid);
+  assert.equal(rows.length, 10);
+  assert.deepEqual(rows.map((row) => row.key), [
+    "primary", "secondary", "tertiary", "brand",
+    "danger", "success", "warning", "info", "button", "danger-button",
+  ]);
 
   const low = theme();
   low.colors["surface-desk"] = "#777777";
@@ -152,6 +158,34 @@ test("custom themes derive floating material tokens from semantic colours", () =
   assert.notEqual(vars["--material-float-bg"], vars["--material-float-strong-bg"]);
 });
 
+test("custom themes derive status groups and button states without new core fields", () => {
+  const valid = validateTheme(theme());
+  assert.equal(Object.keys(valid.colors).length, 26);
+  const dark = buildThemeVars({ base: "dark", colors: COLORS, options: {} });
+  assert.equal(dark["--status-success-bg"], withAlpha(COLORS["status-success"], 0.10));
+  assert.equal(dark["--status-success-border"], withAlpha(COLORS["status-success"], 0.36));
+  assert.equal(dark["--status-warning-bg"], withAlpha(COLORS["status-warning"], 0.10));
+  assert.equal(dark["--status-danger-bg"], withAlpha(COLORS["status-danger"], 0.10));
+  assert.equal(dark["--status-danger-border"], withAlpha(COLORS["status-danger"], 0.36));
+  assert.equal(dark["--status-info-border"], withAlpha(COLORS["status-info"], 0.36));
+  assert.equal(dark["--status-success-text"], COLORS["status-success"]);
+  assert.equal(dark["--status-warning-text"], COLORS["status-warning"]);
+  assert.equal(dark["--status-info-text"], COLORS["status-info"]);
+  assert.equal(dark["--status-danger-text"], COLORS["status-danger-text"]);
+  assert.ok(dark["--status-danger-fill-hover"] && dark["--status-danger-fill-active"]);
+  assert.notEqual(dark["--status-danger-fill-hover"], COLORS["status-danger-fill"]);
+  assert.notEqual(dark["--status-danger-fill-active"], dark["--status-danger-fill-hover"]);
+  const light = buildThemeVars({ base: "light", colors: COLORS, options: {} });
+  assert.equal(light["--status-success-bg"], withAlpha(COLORS["status-success"], 0.06));
+  assert.equal(light["--status-success-border"], withAlpha(COLORS["status-success"], 0.32));
+  const hc = buildThemeVars({ base: "hc", colors: COLORS, options: {} });
+  assert.equal(hc["--status-success-bg"], withAlpha(COLORS["status-success"], 0.16));
+  assert.equal(hc["--status-success-border"], withAlpha(COLORS["status-success"], 0.58));
+
+  // Old theme JSON (26 core fields only) still validates and gets derived groups.
+  assert.deepEqual(validateTheme(theme()).colors, valid.colors);
+});
+
 test("custom themes derive layered shadows for light/dark/hc and scale strength", () => {
   const layers = (value) => (value.match(/rgba?\(/g) || []).length;
   for (const base of ["light", "dark", "hc"]) {
@@ -171,3 +205,4 @@ test("custom themes derive layered shadows for light/dark/hc and scale strength"
   assert.notEqual(light["--shadow-settings-card"], dark["--shadow-settings-card"]);
   assert.notEqual(light["--shadow-settings-dialog"], dark["--shadow-settings-dialog"]);
 });
+

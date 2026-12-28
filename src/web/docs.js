@@ -107,6 +107,7 @@ export function activateDoc(doc, { fresh = false } = {}) {
     applyView(doc.view);
     ui.reference = doc.reference || null;
   }
+  document.dispatchEvent(new CustomEvent('pixeltool:docchange', { detail: { docId: doc.id } }));
 }
 
 /** Remove a doc; returns the doc to activate when the removed one was active. */

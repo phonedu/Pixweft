@@ -77,8 +77,8 @@ import {
   setForeground,
   setBackground,
   updateColorEditor,
-  closeColorPopover,
-  toggleColorPopover,
+  initPanelTabs,
+  openPanelTab,
   closeToolPopover,
   toggleToolPopover,
   toolHasOptions,
@@ -2390,7 +2390,7 @@ function renderThemeContrast() {
   }
   const note = document.createElement('p');
   note.className = 'te-contrast-note';
-  note.textContent = `门槛：正文/次级/按钮/状态 ≥4.5:1${themeDraft.base === 'hc' ? '；高对比正文 ≥7:1' : ''}。文字行取五个表面里最差的一对；保存、导入与导出不接受低于门槛的主题。`;
+  note.textContent = `门槛：正文/次级/按钮/状态 ≥4.5:1${themeDraft.base === 'hc' ? '；高对比正文 ≥7:1' : ''}。文字行取五个表面里最差的一对，状态文字同时校验自身浅底，按钮行校验 hover/active 三态；保存、导入与导出不接受低于门槛的主题。`;
   box.appendChild(note);
   return rows;
 }
@@ -3394,7 +3394,6 @@ function openToolsMore() {
   if (!pop || !more) return;
   if (!pop.hidden) { closeToolsMore(); return; }
   closeToolPopover();
-  closeColorPopover();
   closeOnionPopover();
   toolsMoreEdit = false;
   toolVisible = toolVisible || loadToolVisible();
@@ -3486,7 +3485,6 @@ function wire() {
       }
       setTool(b.dataset.tool);
       closeToolPopover();
-      closeColorPopover();
     });
     if (b.dataset.tool === 'pencil' || b.dataset.tool === 'eraser') {
       b.addEventListener('dblclick', (event) => {
@@ -4004,20 +4002,22 @@ function wire() {
       updateColorEditor();
     }
   });
-  $('#color-pin').addEventListener('click', toggleColorPopover);
+  $('#color-pin').addEventListener('click', () => {
+    closeToolPopover();
+    closeOnionPopover();
+    openPanelTab('color');
+    updateColorEditor();
+  });
   document.addEventListener('pointerdown', (event) => {
-    const color = $('#color-popover');
     const tool = $('#tool-popover');
     const onion = $('#onion-popover');
-    const colorOpen = color && !color.hidden;
     const toolOpen = tool && !tool.hidden;
     const onionOpen = onion && !onion.hidden;
-    if (!colorOpen && !toolOpen && !onionOpen) return;
+    if (!toolOpen && !onionOpen) return;
     if (event.target instanceof Element) {
-      if (color?.contains(event.target) || tool?.contains(event.target) || onion?.contains(event.target)) return;
-      if (event.target.closest('#color-pin') || event.target.closest('.tool[data-tool]') || event.target.closest('#btn-onion')) return;
+      if (tool?.contains(event.target) || onion?.contains(event.target)) return;
+      if (event.target.closest('.tool[data-tool]') || event.target.closest('#btn-onion')) return;
     }
-    closeColorPopover();
     closeToolPopover();
     closeOnionPopover();
   }, true);
@@ -4031,21 +4031,19 @@ function wire() {
       event.stopPropagation();
       return;
     }
-    const color = $('#color-popover');
     const tool = $('#tool-popover');
     const onion = $('#onion-popover');
-    if ((!color || color.hidden) && (!tool || tool.hidden) && (!onion || onion.hidden)) return;
-    closeColorPopover();
+    if ((!tool || tool.hidden) && (!onion || onion.hidden)) return;
     closeToolPopover();
     closeOnionPopover();
     event.preventDefault();
     event.stopPropagation();
   }, true);
   window.addEventListener('resize', () => {
-    closeColorPopover();
     closeToolPopover();
     closeOnionPopover();
   });
+  document.addEventListener('pixeltool:docchange', () => syncReferenceControls());
 
   function moveSwatch(delta) {
     if (!state.session) return;
@@ -4540,12 +4538,10 @@ function wire() {
   }
 
   function openReferencePanel() {
-    openCanvasDialog();
-    const details = $('#reference-details');
-    if (details) {
-      details.open = true;
-      details.scrollIntoView({ block: 'nearest' });
-    }
+    closeToolPopover();
+    closeOnionPopover();
+    openPanelTab('reference');
+    syncReferenceControls();
     const target = ui.reference ? $('#reference-opacity') : $('#reference-choose');
     target?.focus({ preventScroll: true });
   }
@@ -4709,11 +4705,13 @@ function wire() {
   });
 
   $('#btn-save').addEventListener('click', saveNow);
+  initPanelTabs();
   setTool(ui.tool);
   setBrush(ui.brush, false);
   updateContextBar();
   loadRecentColors();
   updateColorEditor();
+  syncReferenceControls();
   $('#status-save').addEventListener('click', saveNow);
   $('#topbar-save-state').addEventListener('click', saveNow);
   $('#btn-home').addEventListener('click', () => openProjectsDialog({ home: true }));
@@ -4983,7 +4981,9 @@ function wire() {
     }
   }, true);
   window.addEventListener('resize', closeSettingsHelp);
-  $('.settings-content')?.addEventListener('scroll', closeSettingsHelp, { passive: true });
+  $('.settings-content')?.addEventListener('scroll', () => {
+    if (openHelpButton) positionSettingsHelp(openHelpButton);
+  }, { passive: true });
   $('#gallery-settings').addEventListener('click', () => openSettings());
   $('#home-sync').addEventListener('click', () => openSettings('sync', { detail: true }));
   // The capsule is the mobile navigation bar: it floats above Home and the

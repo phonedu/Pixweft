@@ -74,13 +74,24 @@ export async function run(ctx) {
       });
       await openMore(page);
       await page.locator("#btn-canvas").click();
-      await page.locator(".canvas-reference summary").click();
       const grid = page.locator("#canvas-grid");
       assert(await grid.isChecked(), "pixel grid should default on");
       await grid.uncheck();
       assert(!(await page.evaluate(() => window.__pt.ui.grid)), "grid checkbox did not turn off");
       await grid.check();
       assert(await page.evaluate(() => window.__pt.ui.grid), "grid checkbox did not turn on");
+      await page.locator("#canvas-cancel").click();
+      await page.locator("#layer-reference-open").click();
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
+        "reference shortcut did not select the reference tab"
+      );
+      assert(await page.locator("#panel-reference").isVisible(), "reference pane is hidden");
+      assert(await page.locator("#canvas-dialog").isHidden(), "reference shortcut still opens canvas dialog");
+      assert(
+        (await page.evaluate(() => document.activeElement?.id)) === "reference-choose",
+        "empty reference shortcut should focus the choose-image button"
+      );
 
       const pixels = Buffer.alloc(2 * 2 * 4);
       for (let i = 0; i < pixels.length; i += 4) {
@@ -111,7 +122,6 @@ export async function run(ctx) {
       );
       const refDocId = await page.evaluate(() => window.__pt.activeDocId());
       const refProjectId = await page.evaluate(() => window.__pt.session().project_id());
-      await page.locator("#canvas-cancel").click();
       await page.locator("#layer-opacity").evaluate((el) => {
         el.value = "128";
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -124,10 +134,14 @@ export async function run(ctx) {
         el.dispatchEvent(new Event("input", { bubbles: true }));
         el.dispatchEvent(new Event("change", { bubbles: true }));
       });
+      await page.locator("#panel-tab-layers").click();
       await page.locator("#layer-reference-open").click();
-      assert(await page.locator("#canvas-dialog").isVisible(), "reference shortcut did not open canvas dialog");
-      assert(await page.locator("#reference-details").evaluate((el) => el.open),
-        "reference shortcut did not expand the reference section");
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
+        "reference shortcut did not switch back to the reference tab"
+      );
+      assert(await page.locator("#panel-reference").isVisible(), "reference pane is hidden after shortcut");
+      assert(await page.locator("#canvas-dialog").isHidden(), "reference shortcut reopened the canvas dialog");
       assert((await page.evaluate(() => document.activeElement?.id)) === "reference-opacity",
         "reference shortcut did not focus the reference opacity slider");
       await page.locator("#reference-opacity").evaluate((el) => {
@@ -140,7 +154,6 @@ export async function run(ctx) {
         el.value = "40";
         el.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      await page.locator("#canvas-cancel").click();
       await page.locator("#doc-new-tab").click();
       await page.waitForFunction((id) => window.__pt.activeDocId() !== id && window.__pt.docs().length === 2, refDocId);
       assert(
@@ -162,8 +175,14 @@ export async function run(ctx) {
       );
       await page.locator("#doc-tab-list .doc-tab").nth(1).locator(".doc-tab-close").click();
       await page.waitForFunction((id) => window.__pt.activeDocId() === id && window.__pt.docs().length === 1, refDocId);
-      await openMore(page);
-      await page.locator("#btn-canvas").click();
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
+        "switching documents left the reference pane"
+      );
+      assert(
+        /reference\.png/.test(await page.locator("#reference-hint").textContent()),
+        "reference tab did not refresh after switching documents"
+      );
       await page.locator("#reference-visible").uncheck();
       assert(
         !(await page.evaluate(() => window.__pt.ui.reference.visible)),
@@ -188,6 +207,9 @@ export async function run(ctx) {
       );
 
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(180);
+      await openMore(page);
+      await page.locator("#btn-canvas").click();
       const dialog = await page.locator("#canvas-dialog .dialog").boundingBox();
       assert(
         dialog.x >= 0 && dialog.x + dialog.width <= 390 + 1
@@ -195,11 +217,11 @@ export async function run(ctx) {
         `canvas dialog overflows 390×844: ${JSON.stringify(dialog)}`
       );
       await page.locator("#canvas-cancel").click();
-      await page.setViewportSize({ width: 390, height: 844 });
       if (await page.evaluate(() => !document.querySelector("#panels").classList.contains("open"))) {
         await page.locator("#btn-menu").click();
         await page.waitForTimeout(260);
       }
+      await page.locator("#panel-tab-layers").click();
       const referenceShortcut = await page.locator("#layer-reference-open").boundingBox();
       assert(
         referenceShortcut
@@ -208,18 +230,20 @@ export async function run(ctx) {
         `reference shortcut is not reachable at 390×844: ${JSON.stringify(referenceShortcut)}`
       );
       await page.locator("#layer-reference-open").click();
-      assert(await page.locator("#canvas-dialog").isVisible(), "390 shortcut did not open canvas dialog");
-      assert(await page.locator("#reference-details").evaluate((el) => el.open),
-        "390 shortcut did not expand reference details");
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
+        "390 shortcut did not switch to the reference tab"
+      );
+      assert(await page.locator("#panel-reference").isVisible(), "390 reference pane is hidden");
+      assert(await page.locator("#canvas-dialog").isHidden(), "390 shortcut opened canvas dialog");
       assert((await page.evaluate(() => document.activeElement?.id)) === "reference-choose",
         "empty reference shortcut should focus the choose-image button");
-      const narrowDialog = await page.locator("#canvas-dialog .dialog").boundingBox();
+      const narrowPanel = await page.locator("#panels").boundingBox();
       assert(
-        narrowDialog.x >= 0 && narrowDialog.x + narrowDialog.width <= 390 + 1
-          && narrowDialog.y >= 0 && narrowDialog.y + narrowDialog.height <= 844 + 1,
-        `canvas dialog overflows 390×844: ${JSON.stringify(narrowDialog)}`
+        narrowPanel.x >= 0 && narrowPanel.x + narrowPanel.width <= 390 + 1
+          && narrowPanel.y >= 0 && narrowPanel.y + narrowPanel.height <= 844 + 1,
+        `reference panel overflows 390×844: ${JSON.stringify(narrowPanel)}`
       );
-      await page.locator("#canvas-cancel").click();
       await page.locator("#panels-close").click();
       await page.setViewportSize({ width: 1280, height: 800 });
     });
@@ -476,29 +500,130 @@ export async function run(ctx) {
         await page.keyboard.press("Escape");
       }
     });
-    await runStep("tool and colour flyouts are mutually exclusive", async () => {
+    await runStep("tool flyout and colour tab stay independent", async () => {
       await newCanvas(page, 16, 16, "flyouts");
       await page.locator('[data-tool="pencil"]').click();
       assert(await page.locator("#tool-popover").isVisible(), "tool flyout missing");
       await page.locator("#color-pin").click();
-      assert(await page.locator("#color-popover").isVisible(), "colour flyout missing");
-      assert(await page.locator("#tool-popover").isHidden(), "colour flyout kept the tool flyout");
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "color",
+        "colour pin did not select the colour tab"
+      );
+      assert(await page.locator("#panel-color").isVisible(), "colour pane is hidden");
+      assert(await page.locator("#tool-popover").isHidden(), "opening colours kept the tool flyout");
       await page.locator('[data-tool="pencil"]').click();
       assert(await page.locator("#tool-popover").isVisible(), "tool flyout did not come back");
-      assert(await page.locator("#color-popover").isHidden(), "tool flyout kept colours");
-      await page.locator('[data-tool="pencil"]').click();
-      await page.locator('[data-tool="pencil"]').click();
-      assert(await page.locator("#tool-popover").isVisible(), "tool flyout missing before shortcut");
+      assert(await page.locator("#panel-color").isVisible(), "tool flyout hid the colour pane");
       await page.keyboard.press("r");
       assert(await page.locator("#tool-popover").isHidden(), "keyboard tool switch kept the flyout");
       assert(
         (await page.locator('[data-tool="select"]').getAttribute("aria-expanded")) === "false",
         "tool switch left aria-expanded stale"
       );
-      await page.locator('[data-tool="pencil"]').click();
-      await page.locator('[data-tool="pencil"]').click();
+      assert(await page.locator("#panel-color").isVisible(), "keyboard tool switch closed the colour pane");
       await page.keyboard.press("Escape");
-      assert(await page.locator("#tool-popover").isHidden(), "Escape did not close the flyout");
+      assert(await page.locator("#panel-color").isVisible(), "Escape closed the docked colour pane");
+      await page.locator("#panel-tab-layers").click();
+      assert(await page.locator("#panel-layers").isVisible(), "layer tab did not switch back");
+      assert(await page.locator("#panel-color").isHidden(), "inactive colour pane stayed visible");
+      // Later scenarios assume the default pencil tool is active again.
+      await page.locator('[data-tool="pencil"]').click();
+    });
+    await runStep("panel registry tabs switch panes and stay usable on phones", async () => {
+      await newCanvas(page, 16, 16, "tabs");
+      if (await page.evaluate(() => document.querySelector("#panels").classList.contains("collapsed"))) {
+        await page.locator("#btn-menu").click();
+        await page.waitForTimeout(220);
+      }
+      const tabs = await page.evaluate(() => {
+        const list = document.querySelector("#panel-tablist");
+        return {
+          ids: [...list.querySelectorAll('[role="tab"]')].map((tab) => tab.dataset.panelTab),
+          labels: [...list.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent.trim()),
+          controls: [...list.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute("aria-controls")),
+          selected: [...list.querySelectorAll('[role="tab"]')].filter((tab) => tab.getAttribute("aria-selected") === "true")
+            .map((tab) => tab.dataset.panelTab),
+          panes: [...document.querySelectorAll("[data-panel-pane]")].map((pane) => pane.id),
+        };
+      });
+      assert(JSON.stringify(tabs.ids) === JSON.stringify(["layers", "color", "reference"]),
+        `panel registry tabs are wrong: ${JSON.stringify(tabs.ids)}`);
+      assert(JSON.stringify(tabs.labels) === JSON.stringify(["图层", "颜色", "参考"]),
+        `panel tab labels are wrong: ${JSON.stringify(tabs.labels)}`);
+      assert(tabs.controls.every((id) => tabs.panes.includes(id)),
+        `panel tab aria-controls points at missing panes: ${JSON.stringify(tabs.controls)}`);
+      assert(JSON.stringify(tabs.selected) === JSON.stringify(["layers"]),
+        "layers tab should be selected first");
+      assert(await page.locator("#panel-color").isHidden() && await page.locator("#panel-reference").isHidden(),
+        "only the layers pane should show first");
+      assert(await page.locator("#layer-add").isVisible() && (await page.locator("#color-more").isHidden()),
+        "layers tab actions are wrong");
+
+      await page.locator("#panel-tab-color").focus();
+      await page.keyboard.press("ArrowRight");
+      assert(
+        (await page.evaluate(() => document.activeElement?.id)) === "panel-tab-reference"
+          && (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
+        "ArrowRight did not move to the reference tab"
+      );
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowLeft");
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "layers",
+        "ArrowLeft did not wrap to the layers tab"
+      );
+      await page.keyboard.press("End");
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference"
+          && await page.locator("#panel-reference").isVisible()
+          && await page.locator("#panel-layers").isHidden(),
+        "End did not select the reference tab"
+      );
+      assert(await page.locator("#reference-choose").isVisible()
+        && await page.locator("#reference-opacity").isVisible()
+        && await page.locator("#reference-visible").isVisible(),
+      "reference controls are missing from the reference tab");
+      assert(await page.locator("#layer-add").isHidden() && await page.locator("#color-more").isHidden(),
+        "reference tab shows actions that belong to another tab");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(220);
+      if (!(await page.evaluate(() => document.querySelector("#panels").classList.contains("open")))) {
+        await page.locator("#btn-menu").click();
+        await page.waitForTimeout(260);
+      }
+      await page.locator("#panel-tab-color").click();
+      await page.waitForTimeout(120);
+      const phone = await page.evaluate(() => {
+        const panel = document.querySelector("#panels");
+        const tabsRow = panel.querySelector(".panel-tabs");
+        const pane = document.querySelector("#panel-color");
+        const rect = panel.getBoundingClientRect();
+        return {
+          h: rect.height, bottom: rect.bottom,
+          tabsOverflow: tabsRow.scrollWidth - tabsRow.clientWidth,
+          paneOverflow: getComputedStyle(pane).overflowY,
+          paneScroll: pane.scrollHeight, paneClient: pane.clientHeight,
+          colorVisible: !pane.hidden,
+          active: panel.dataset.activeTab,
+        };
+      });
+      assert(phone.colorVisible && phone.active === "color", "phone colour tab did not activate");
+      assert(phone.h >= 292 - 1 && phone.h <= 437 + 1, `phone colour panel height out of range: ${phone.h}`);
+      assert(phone.tabsOverflow <= 0, `phone panel tabs overflow horizontally: ${phone.tabsOverflow}`);
+      assert(phone.paneOverflow === "auto" && phone.paneScroll >= phone.paneClient,
+        "phone colour pane is not scrollable");
+      await page.locator("#panel-tab-reference").click();
+      await page.waitForTimeout(120);
+      const refH = await page.evaluate(() => document.querySelector("#panels").getBoundingClientRect().height);
+      assert(refH >= 292 - 1 && refH <= 437 + 1, `phone reference panel height out of range: ${refH}`);
+      await page.locator("#panel-tab-layers").click();
+      await page.waitForTimeout(120);
+      const layerH = await page.evaluate(() => document.querySelector("#panels").getBoundingClientRect().height);
+      assert(Math.abs(layerH - 292.3) <= 2, `one-layer phone panel height regressed: ${layerH}`);
+      await page.locator("#panels-close").click();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.waitForTimeout(180);
     });
     await runStep("fill tolerance/global and eyedropper source options", async () => {
       await newCanvas(page, 32, 32, "fillopts");
@@ -651,17 +776,29 @@ export async function run(ctx) {
         el.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await page.locator("#color-pin").click();
-      assert(await page.locator("#color-popover").isVisible(), "colour flyout did not open");
-      assert(await page.locator("#color-hex").isVisible(), "color editor is not in the flyout");
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "color",
+        "colour pin did not select the colour tab"
+      );
+      assert(await page.locator("#panel-color").isVisible(), "colour pane did not open");
+      assert(await page.locator("#color-hex").isVisible(), "color editor is not in the panel");
       const colorGeo = await page.evaluate(() => {
-        const pin = document.querySelector("#color-pin").getBoundingClientRect();
-        const pop = document.querySelector("#color-popover").getBoundingClientRect();
+        const panel = document.querySelector("#panels").getBoundingClientRect();
+        const pane = document.querySelector("#panel-color").getBoundingClientRect();
         const top = document.querySelector("#topbar").getBoundingClientRect();
-        return { pinRight: pin.right, left: pop.left, right: pop.right, top: pop.top, topbar: top.bottom, w: innerWidth };
+        return {
+          left: panel.left, right: panel.right, top: panel.top,
+          paneTop: pane.top, paneBottom: pane.bottom, topbar: top.bottom, w: innerWidth, h: innerHeight,
+        };
       });
-      assert(colorGeo.left >= colorGeo.pinRight - 1, "colour flyout is not beside the pin");
-      assert(colorGeo.right <= colorGeo.w + 1, "colour flyout leaves the viewport");
-      assert(colorGeo.top >= colorGeo.topbar - 1, "colour flyout covers the topbar");
+      assert(colorGeo.top >= colorGeo.topbar - 1, "colour panel covers the topbar");
+      assert(colorGeo.left >= 0 && colorGeo.right <= colorGeo.w + 1, "colour panel leaves the viewport");
+      assert(colorGeo.paneTop >= colorGeo.top && colorGeo.paneBottom <= colorGeo.h + 1,
+        "colour pane leaves the viewport");
+      assert(
+        (await page.locator("#color-pin").getAttribute("aria-expanded")) === "true",
+        "colour pin did not reflect the open colour tab"
+      );
 
       await page.locator("#color-hex").evaluate((el) => {
         el.value = "#3366cc";
@@ -673,7 +810,6 @@ export async function run(ctx) {
         "HEX edit did not reach the canvas"
       );
 
-      await page.locator("#color-pin").click();
       await page.locator("#color-h").evaluate((el) => {
         el.value = "0";
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -707,7 +843,6 @@ export async function run(ctx) {
         parseInt(preservedHex.slice(5, 7), 16) > 200,
         `hue 200 did not survive to blue (${preservedHex})`
       );
-      await page.locator("#color-pin").click();
       await page.locator("#color-sv").focus();
       await page.keyboard.press("ArrowLeft");
       const keyboardHex = await page.locator("#color-hex").inputValue();
@@ -753,7 +888,6 @@ export async function run(ctx) {
       });
       assert((await page.locator("#color-g").inputValue()) === "0", "negative RGB was not clamped");
 
-      await page.locator("#color-pin").click();
       await page.locator("#color-swap").click();
       assert(
         (await page.locator("#color-hex").inputValue()).toLowerCase() === "#ffffff",
@@ -802,7 +936,6 @@ export async function run(ctx) {
         "preset replacement was not one undo step"
       );
 
-      await page.locator("#color-pin").click();
       await page.locator("#fg-chip").click();
       await page.locator("#color-hex").evaluate((el) => {
         el.value = "#112233";
@@ -831,7 +964,7 @@ export async function run(ctx) {
       );
       await page.keyboard.press("Escape");
       assert(await page.locator("#color-more-menu").isHidden(), "Escape did not close the menu");
-      assert(await page.locator("#color-popover").isVisible(), "Escape closed the whole flyout");
+      assert(await page.locator("#panel-color").isVisible(), "Escape closed the colour pane");
       assert(
         (await page.evaluate(() => document.activeElement?.id)) === "color-more",
         "Escape did not return focus to the trigger"
@@ -849,37 +982,70 @@ export async function run(ctx) {
       assert(gplText.split("\n").length >= 20, "export lost palette entries");
 
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.waitForFunction(() => document.querySelector("#color-popover").hidden);
+      await page.waitForTimeout(220);
+      assert(
+        !(await page.evaluate(() => document.querySelector("#panels").classList.contains("open"))),
+        "phone drawer should start closed after resize"
+      );
       await page.locator("#color-pin").click();
-      assert(await page.locator("#color-popover").isVisible(), "colour pin did not open the flyout");
+      await page.waitForTimeout(260);
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "color",
+        "colour pin did not select the colour tab on phone"
+      );
+      assert(await page.locator("#panel-color").isVisible(), "colour pane did not open on phone");
       assert(await page.locator("#color-hex").isVisible(), "colour editor missing on mobile");
+      const phoneColor = await page.evaluate(() => {
+        const panel = document.querySelector("#panels").getBoundingClientRect();
+        const pane = document.querySelector("#panel-color");
+        const rect = pane.getBoundingClientRect();
+        return {
+          x: panel.x, right: panel.right, bottom: panel.bottom,
+          paneRight: rect.right, paneOverflow: getComputedStyle(pane).overflowY,
+          width: innerWidth, height: innerHeight,
+        };
+      });
+      assert(phoneColor.x >= 0 && phoneColor.right <= phoneColor.width + 1
+        && phoneColor.bottom <= phoneColor.height + 1,
+      `phone colour panel overflows the viewport: ${JSON.stringify(phoneColor)}`);
+      assert(phoneColor.paneOverflow === "auto", "phone colour pane is not scrollable");
 
       await page.setViewportSize({ width: 844, height: 390 });
-      await page.waitForFunction(() => document.querySelector("#color-popover").hidden);
-      await page.locator("#color-pin").click();
+      await page.waitForTimeout(220);
       const landscape = await page.evaluate(() => {
         const tools = document.querySelector("#tools").getBoundingClientRect();
-        const pop = document.querySelector("#color-popover").getBoundingClientRect();
-        return { toolsRight: tools.right, popLeft: pop.left, popRight: pop.right, width: innerWidth };
+        const panel = document.querySelector("#panels").getBoundingClientRect();
+        const pane = document.querySelector("#panel-color");
+        return {
+          toolsRight: tools.right, panelLeft: panel.left, panelRight: panel.right,
+          panelBottom: panel.bottom, paneTop: pane.getBoundingClientRect().top,
+          paneOverflow: getComputedStyle(pane).overflowY,
+          activeTab: document.querySelector("#panels").dataset.activeTab,
+          width: innerWidth, height: innerHeight,
+        };
       });
+      assert(landscape.activeTab === "color", "landscape resize lost the active colour tab");
       assert(
-        landscape.popLeft >= landscape.toolsRight + 8,
-        `landscape colour flyout touches the tool rail: ${JSON.stringify(landscape)}`
+        landscape.panelLeft >= landscape.toolsRight + 8,
+        `landscape colour panel touches the tool rail: ${JSON.stringify(landscape)}`
       );
-      assert(landscape.popRight <= landscape.width + 1, "landscape colour flyout leaves the viewport");
-      await page.keyboard.press("Escape");
+      assert(landscape.panelRight <= landscape.width + 1
+        && landscape.panelBottom <= landscape.height + 1,
+      "landscape colour panel leaves the viewport");
+      assert(landscape.paneOverflow === "auto", "landscape colour pane is not scrollable");
       await page.setViewportSize({ width: 1280, height: 800 });
     });
-    await runStep("colour flyout fits and scrolls with a full palette", async () => {
+    await runStep("colour tab fits and scrolls with a full palette", async () => {
       await newCanvas(page, 16, 16, "colorfit");
       const measure = async () => {
-        // Fit is asserted on the settled flyout: the entry rise shifts it by up to 4px.
         await page.evaluate(() => Promise.all(
           document.getAnimations().map((a) => a.finished.catch(() => {}))
         ));
         return page.evaluate(() => {
-          const pop = document.querySelector("#color-popover");
-          const rect = pop.getBoundingClientRect();
+          const panel = document.querySelector("#panels");
+          const pane = document.querySelector("#panel-color");
+          const rect = panel.getBoundingClientRect();
+          const paneRect = pane.getBoundingClientRect();
           const actions = ["#palette-add", "#palette-remove", "#palette-left", "#palette-right"]
             .map((id) => document.querySelector(id));
           const preset = document.querySelector("#palette-preset");
@@ -887,37 +1053,39 @@ export async function run(ctx) {
             bottom: rect.bottom,
             top: rect.top,
             viewH: innerHeight,
-            scrollH: pop.scrollHeight,
-            clientH: pop.clientHeight,
-            overflow: getComputedStyle(pop).overflowY,
+            paneBottom: paneRect.bottom,
+            scrollH: pane.scrollHeight,
+            clientH: pane.clientHeight,
+            overflow: getComputedStyle(pane).overflowY,
             actionTops: actions.map((el) => Math.round(el.getBoundingClientRect().top)),
             actionWidths: actions.map((el) => Math.round(el.getBoundingClientRect().width)),
             presetTop: Math.round(preset.getBoundingClientRect().top),
             presetWidth: Math.round(preset.getBoundingClientRect().width),
-            popWidth: Math.round(rect.width),
+            paneWidth: Math.round(paneRect.width),
           };
         });
       };
 
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(220);
       await page.locator("#color-pin").click();
+      await page.waitForTimeout(260);
       for (let i = 0; i < 16; i += 1) await page.locator("#palette-add").click();
       let box = await measure();
-      assert(box.bottom <= box.viewH - 15, `phone colour flyout bottom ${box.bottom}/${box.viewH}`);
+      assert(box.top >= 0 && box.bottom <= box.viewH + 1, `phone colour panel bottom ${box.bottom}/${box.viewH}`);
+      assert(box.overflow === "auto" && box.scrollH > box.clientH, "phone colour pane is not scrollable");
       assert(new Set(box.actionTops).size === 1, `phone palette actions wrapped: ${box.actionTops}`);
       assert(box.presetTop < Math.min(...box.actionTops), "phone palette preset is not on its own row");
-      assert(box.presetWidth >= box.popWidth - 28, `phone palette preset is too narrow: ${box.presetWidth}/${box.popWidth}`);
+      assert(box.presetWidth >= box.paneWidth - 28, `phone palette preset is too narrow: ${box.presetWidth}/${box.paneWidth}`);
       assert(Math.min(...box.actionWidths) >= 48, `phone palette actions are too narrow: ${box.actionWidths}`);
-      await page.keyboard.press("Escape");
 
       await page.setViewportSize({ width: 844, height: 390 });
-      await page.locator("#color-pin").click();
+      await page.waitForTimeout(220);
       box = await measure();
-      assert(box.bottom <= box.viewH - 15, `landscape colour flyout bottom ${box.bottom}/${box.viewH}`);
-      assert(box.overflow === "auto" && box.scrollH > box.clientH, "landscape colour flyout is not scrollable");
+      assert(box.top >= 0 && box.bottom <= box.viewH + 1, `landscape colour panel bottom ${box.bottom}/${box.viewH}`);
+      assert(box.overflow === "auto" && box.scrollH > box.clientH, "landscape colour pane is not scrollable");
       assert(new Set(box.actionTops).size === 1, `landscape palette actions wrapped: ${box.actionTops}`);
       assert(box.presetTop < Math.min(...box.actionTops), "landscape palette preset is not on its own row");
-      await page.keyboard.press("Escape");
       await page.setViewportSize({ width: 1280, height: 800 });
     });
     await runStep("portrait selection status stays clear of the tool rail", async () => {
@@ -962,11 +1130,12 @@ export async function run(ctx) {
       await page.reload();
       await waitSession(page);
       await page.locator("#color-pin").click();
+      assert(await page.locator("#panel-color").isVisible(), "colour pin did not open the colour tab after reload");
       assert(
         (await page.locator("#recent-colors .recent-swatch").count()) > 0,
         "recent colours did not survive reload"
       );
-      await page.keyboard.press("Escape");
+      await page.locator("#panel-tab-layers").click();
     });
     await runStep("tool rail keeps common tools and promotes hidden tools", async () => {
       await page.setViewportSize({ width: 1280, height: 800 });

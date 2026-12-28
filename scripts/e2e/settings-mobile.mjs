@@ -65,7 +65,7 @@ export async function run(ctx) {
       });
       assert(list.detail === "0" && list.layout === "narrow" && list.title === "设置",
         `mobile settings list state wrong: ${JSON.stringify(list)}`);
-      assert(list.titleSize === 17 && list.titleWeight === 600 && list.titleAlign === "start" && Math.abs(list.headHeight - 60) <= 1,
+      assert(list.titleSize === 20 && list.titleWeight === 600 && list.titleAlign === "start" && Math.abs(list.headHeight - 60) <= 1,
         `mobile list title/head mismatch: ${JSON.stringify(list)}`);
       assert(list.close === "none" && list.back === "none", `mobile list still shows close/back: ${JSON.stringify(list)}`);
       assert(list.navPad >= 104 && list.contentInert === true && list.navInert === false,
@@ -157,6 +157,7 @@ export async function run(ctx) {
           title: document.querySelector("#settings-title").textContent.trim(),
           headHeight: head.height,
           headRight: head.right,
+          titleSize: parseFloat(titleCs.fontSize),
           titleAlign: titleCs.textAlign,
           back: {
             display: getComputedStyle(document.querySelector("#settings-back")).display,
@@ -197,7 +198,7 @@ export async function run(ctx) {
         };
       });
       assert(detail.detail === "1" && detail.title === "Gitee 同步" && Math.abs(detail.headHeight - 52) <= 1
-        && detail.titleAlign === "center", `mobile detail header mismatch: ${JSON.stringify(detail)}`);
+        && detail.titleSize === 20 && detail.titleAlign === "center", `mobile detail header mismatch: ${JSON.stringify(detail)}`);
       assert(detail.back.display !== "none" && detail.back.w === 48 && detail.back.h === 48
         && detail.close === "none", `mobile detail back/close mismatch: ${JSON.stringify(detail)}`);
       assert(detail.syncSwitch.hidden === false && detail.syncSwitch.display !== "none"

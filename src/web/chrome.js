@@ -918,58 +918,95 @@ export function refreshPalette() {
   if (left) left.disabled = ui.swatch <= 0;
   if (right) right.disabled = ui.swatch >= colors.length - 1;
   updateColorPin();
-  placeColorPopover();
   document.dispatchEvent(new CustomEvent('palettechange', { detail: { colors } }));
 }
 
-/** Close the drawing-colour flyout. */
-export function closeColorPopover() {
-  const pop = $('#color-popover');
-  if (pop) pop.hidden = true;
-  const pin = $('#color-pin');
-  if (pin) pin.setAttribute('aria-expanded', 'false');
-  const menu = $('#color-more-menu');
-  if (menu) menu.hidden = true;
-  const more = $('#color-more');
-  if (more) more.setAttribute('aria-expanded', 'false');
+/** Right-hand panel registry: adding a tab = one record + one pane. */
+export const PANEL_REGISTRY = [
+  { id: 'layers', label: '图层', title: '图层', icon: 'layers' },
+  { id: 'color', label: '颜色', title: '颜色', icon: 'palette' },
+  { id: 'reference', label: '参考', title: '参考图', icon: 'image' },
+];
+
+let activePanelTab = 'layers';
+let panelTabsReady = false;
+
+export function initPanelTabs() {
+  const list = $('#panel-tablist');
+  if (!list || panelTabsReady) return;
+  panelTabsReady = true;
+  list.innerHTML = PANEL_REGISTRY.map((tab, index) => `
+    <button type="button" class="panel-tab" id="panel-tab-${tab.id}" role="tab"
+      data-panel-tab="${tab.id}" title="${tab.title}" aria-label="${tab.title}"
+      aria-controls="panel-${tab.id}" aria-selected="${index === 0}" tabindex="${index === 0 ? '0' : '-1'}">
+      ${svg(ICONS[tab.icon], 14)}<span>${tab.label}</span>
+    </button>`).join('');
+  list.addEventListener('click', (event) => {
+    const tab = event.target.closest('[data-panel-tab]');
+    if (tab) setPanelTab(tab.dataset.panelTab);
+  });
+  list.addEventListener('keydown', (event) => {
+    const current = event.target.closest('[data-panel-tab]');
+    if (!current) return;
+    const ids = PANEL_REGISTRY.map((tab) => tab.id);
+    const at = ids.indexOf(current.dataset.panelTab);
+    let next = null;
+    if (event.key === 'ArrowRight') next = ids[(at + 1) % ids.length];
+    else if (event.key === 'ArrowLeft') next = ids[(at - 1 + ids.length) % ids.length];
+    else if (event.key === 'Home') next = ids[0];
+    else if (event.key === 'End') next = ids[ids.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    setPanelTab(next, { focus: true });
+  });
+  setPanelTab(activePanelTab);
 }
 
-/** Toggle the colour flyout next to the left colour pin. */
-/** Place the colour flyout so it always fits and scrolls inside the viewport. */
-function placeColorPopover() {
-  const pop = $('#color-popover');
-  const pin = $('#color-pin');
-  if (!pop || !pin || pop.hidden) return;
-  const topbar = $('#topbar')?.getBoundingClientRect();
-  const minTop = (topbar?.bottom ?? 0) + 8;
-  const maxBottom = window.innerHeight - 16;
-  placeBeside(pop, $('#tools') || pin, { topAnchor: pin, gap: 10 });
-  // Measure at full available height first, then clamp the top to the box.
-  pop.style.maxHeight = `${Math.max(120, maxBottom - minTop)}px`;
-  const box = pop.getBoundingClientRect();
-  const top = Math.min(
-    Math.max(minTop, box.top),
-    Math.max(minTop, maxBottom - box.height)
-  );
-  pop.style.top = `${Math.round(top)}px`;
-  pop.style.maxHeight = `${Math.max(120, maxBottom - top)}px`;
+export function currentPanelTab() {
+  return activePanelTab;
 }
 
-export function toggleColorPopover() {
-  const pop = $('#color-popover');
-  const pin = $('#color-pin');
-  if (!pop || !pin) return;
-  if (!pop.hidden) {
-    closeColorPopover();
-    return;
+export function setPanelTab(id, { focus = false } = {}) {
+  if (!PANEL_REGISTRY.some((tab) => tab.id === id)) return;
+  activePanelTab = id;
+  const panels = $('#panels');
+  if (!panels) return;
+  panels.dataset.activeTab = id;
+  panels.querySelectorAll('[data-panel-tab]').forEach((tab) => {
+    const on = tab.dataset.panelTab === id;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+    if (on && focus) tab.focus({ preventScroll: true });
+  });
+  panels.querySelectorAll('[data-panel-pane]').forEach((pane) => {
+    pane.hidden = pane.dataset.panelPane !== id;
+  });
+  panels.querySelectorAll('[data-panel-actions]').forEach((group) => {
+    group.hidden = group.dataset.panelActions !== id;
+  });
+  if (id !== 'color') {
+    const menu = $('#color-more-menu');
+    if (menu) menu.hidden = true;
+    $('#color-more')?.setAttribute('aria-expanded', 'false');
   }
-  closeToolPopover();
-  pop.hidden = false;
-  pop.scrollTop = 0;
-  pin.setAttribute('aria-expanded', 'true');
-  updateColorEditor();
-  placeColorPopover();
-  pop.focus({ preventScroll: true });
+  syncPanelIndicators();
+}
+
+export function openPanelTab(id, options = {}) {
+  if (!PANEL_REGISTRY.some((tab) => tab.id === id)) return;
+  setPanelTab(id, options);
+  setPanelsOpen(true);
+}
+
+function panelIsOpen() {
+  const panels = $('#panels');
+  if (!panels) return false;
+  return narrowScreen() ? panels.classList.contains('open') : !panels.classList.contains('collapsed');
+}
+
+function syncPanelIndicators() {
+  const pin = $('#color-pin');
+  if (pin) pin.setAttribute('aria-expanded', String(panelIsOpen() && activePanelTab === 'color'));
 }
 
 /** Keep the always-visible colour pin in sync with the current colours. */
@@ -1341,7 +1378,6 @@ export function setTool(tool) {
   ui.selectionDraft = null;
   ui.transform = null;
   closeToolPopover();
-  closeColorPopover();
   document.querySelectorAll('.tool').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === tool);
   });
@@ -1483,7 +1519,6 @@ export function toggleToolPopover(anchorEl) {
     return;
   }
   if (!toolHasOptions(ui.tool)) return;
-  closeColorPopover();
   updateContextBar();
   pop.hidden = false;
   const rail = $('#tools');
@@ -1723,6 +1758,7 @@ export function setPanelsOpen(open) {
   if (scrim) scrim.hidden = !(narrowScreen() && open);
   $('#btn-menu').setAttribute('aria-expanded', String(open));
   $('#btn-menu').title = open ? '隐藏面板' : '显示面板';
+  syncPanelIndicators();
 }
 
 /** Toggle the side panel using the same narrow/desktop rules. */
