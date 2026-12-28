@@ -5,7 +5,7 @@
 `npm run check`（静态与单元门禁）：
 
 - `check:docs`：公开文档存在性、相对链接与基本结构。
-- `check:privacy`：扫描 git 追踪文件路径/内容与提交历史中的个人路径、设备/密钥等敏感模式；精确私密词表通过环境变量 `PIXWEFT_PRIVACY_EXTRA` 注入（JSON 数组 `[{re, why}]`）；无自豁免。
+- `check:privacy`：扫描已追踪与未忽略工作区文件路径/内容及提交历史中的个人路径、设备/密钥等敏感模式；精确私密词表通过环境变量 `PIXWEFT_PRIVACY_EXTRA` 注入（JSON 数组 `[{re, why}]`）；无自豁免。
 - `check:public-face`：禁止内部流程词、内部编号、私有文档路径、旧品牌/设备型号与代码注释中的过程日期。
 - `check:web`：JS/CSS 语法、manifest/图标/主题色、Service Worker 资产清单、HTML 引用与新增模块登记。
 - `check:desktop:static`：桌面壳配置/CSP/capability/文件命令桥接与目录选择/窗口标题静态检查（无编译）。

@@ -701,9 +701,12 @@ export async function run(ctx) {
       await page.locator('[data-te-mode="background"]').click();
       const helpButton = page.locator(".settings-panel.on .settings-help-btn").first();
       await helpButton.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(60);
+      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+      await page.waitForTimeout(120);
       const groupBefore = await page.locator("#te-bg-empty").boundingBox();
       await helpButton.click();
+      await page.waitForFunction(() => !document.querySelector("#settings-help-popover").hidden);
+      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
       assert(await page.locator("#settings-help-popover").isVisible(), "help popover did not open");
       assert((await helpButton.getAttribute("aria-expanded")) === "true", "help button aria-expanded not set");
       const pop = await page.locator("#settings-help-popover").boundingBox();

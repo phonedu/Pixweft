@@ -7,7 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
-const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
+// Include untracked non-ignored files so a new source/test file is checked
+// before it is staged or committed (CI failures only after commit are late).
+const tracked = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" })
   .split(/\r?\n/).filter(Boolean);
 const errors = [];
 
@@ -64,4 +66,4 @@ if (errors.length) {
   for (const error of errors) console.error(`public-face: ${error}`);
   process.exit(1);
 }
-console.log(`public-face ok (${tracked.length} tracked files)`);
+console.log(`public-face ok (${tracked.length} tracked/untracked files)`);
