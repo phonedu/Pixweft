@@ -815,7 +815,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       revision: 1,
       createdAt: now,
       updatedAt: now,
-      blocks: newBlocks.length ? newBlocks : [{ id: crypto.randomUUID(), type: 'text', text: '' }],
+      blocks: newBlocks.length ? newBlocks : [{ id: crypto.randomUUID(), type: 'text', runs: [] }],
       refs: newRefs,
     };
     let normalized;
@@ -908,11 +908,24 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.readonlyView.replaceChildren();
     for (const block of doc.blocks || []) {
       if (!block) continue;
-      if (block.type === 'text') {
-        const p = el('p', 'notes-readonly-p', block.text || '');
+      if (Array.isArray(block.runs)) {
+        const text = block.runs.map((run) => (run && typeof run.text === 'string' ? run.text : '')).join('');
+        const p = el('p', 'notes-readonly-p', text);
+        dom.readonlyView.appendChild(p);
+      } else if (block.type === 'text' && typeof block.text === 'string') {
+        const p = el('p', 'notes-readonly-p', block.text);
+        dom.readonlyView.appendChild(p);
+      } else if (block.type === 'code' && typeof block.text === 'string') {
+        const p = el('p', 'notes-readonly-p', block.text);
+        dom.readonlyView.appendChild(p);
+      } else if (block.type === 'divider') {
+        const p = el('p', 'notes-readonly-ref', '[分割线]');
         dom.readonlyView.appendChild(p);
       } else if (block.type === 'snapshot') {
         const p = el('p', 'notes-readonly-ref', '[快照引用]');
+        dom.readonlyView.appendChild(p);
+      } else if (block.type === 'image') {
+        const p = el('p', 'notes-readonly-ref', '[图片]');
         dom.readonlyView.appendChild(p);
       } else {
         const p = el('p', 'notes-readonly-ref', `[不支持的块：${block.type || '未知'}]`);

@@ -22,11 +22,21 @@ function docOf(rec) {
   return JSON.parse(rec.doc);
 }
 
+const TEXT_BLOCKS = new Set(["text", "heading", "list", "todo", "quote", "code"]);
+
+function blockPlain(block) {
+  if (!block || typeof block !== "object") return "";
+  if (Array.isArray(block.runs)) {
+    return block.runs.map((run) => (run && typeof run.text === "string" ? run.text : "")).join("");
+  }
+  return typeof block.text === "string" ? block.text : "";
+}
+
 function noteText(rec) {
   try {
     return docOf(rec)
-      .blocks.filter((block) => block && block.type === "text")
-      .map((block) => block.text || "")
+      .blocks.filter((block) => block && TEXT_BLOCKS.has(block.type))
+      .map(blockPlain)
       .join("\n");
   } catch {
     return "";
@@ -227,7 +237,7 @@ async function seedConflictCopy(page, { mainId, conflictKey, title, text, revisi
       title,
       revision,
       updatedAt,
-      blocks: [{ id: crypto.randomUUID(), type: "text", text }],
+      blocks: [{ id: crypto.randomUUID(), type: "text", runs: text ? [{ text }] : [] }],
       refs: [],
     };
     await new Promise((resolve, reject) => {
@@ -481,10 +491,10 @@ export async function run(ctx) {
       assert(UUID_RE.test(noteId), `note id should be UUID: ${noteId}`);
       let rec = db.notes[0];
       let doc = docOf(rec);
-      assert(doc.format === "pixweft-note" && doc.schemaVersion === 1 && doc.id === noteId,
+      assert(doc.format === "pixweft-note" && doc.schemaVersion === 2 && doc.id === noteId,
         "new note doc should carry canonical format/id/schemaVersion");
-      assert(doc.blocks.length === 1 && doc.blocks[0].type === "text" && UUID_RE.test(doc.blocks[0].id),
-        "new note should normalize to one text block with UUID block id");
+      assert(doc.blocks.length === 1 && doc.blocks[0].type === "text" && UUID_RE.test(doc.blocks[0].id)
+        && Array.isArray(doc.blocks[0].runs), "new note should normalize to one text block with UUID block id and runs");
       assert(Array.isArray(doc.refs) && doc.refs.length === 0, "new note starts with empty refs");
 
       await page.locator(".notes-title").fill("星点设定");
@@ -817,7 +827,7 @@ export async function run(ctx) {
       assert(singleDownload.suggestedFilename() === `${seeded.noteId}.json`,
         `single export filename mismatch: ${singleDownload.suggestedFilename()}`);
       const single = await parseDownload(singleDownload);
-      assert(single.format === "pixweft-note" && single.schemaVersion === 1 && single.id === seeded.noteId
+      assert(single.format === "pixweft-note" && single.schemaVersion === 2 && single.id === seeded.noteId
         && single.title === "星点设定·改" && Array.isArray(single.blocks) && single.refs.length === 2,
         "single export should be canonical NoteDoc JSON");
       assert(!("excerpt" in single) && !("fallbackTitle" in single), "single export must not leak record metadata");
@@ -1099,7 +1109,7 @@ export async function run(ctx) {
         };
         const futureId = crypto.randomUUID();
         const futureDoc = {
-          format: "pixweft-note", schemaVersion: 2, id: futureId, title: "未来版本", revision: 1,
+          format: "pixweft-note", schemaVersion: 3, id: futureId, title: "未来版本", revision: 1,
           createdAt: now, updatedAt: now + 10, futureField: { a: 1 },
           blocks: [{ id: crypto.randomUUID(), type: "text", text: "来自未来" }], refs: [],
         };
@@ -1181,7 +1191,7 @@ export async function run(ctx) {
       let unknownDoc = docOf(unknownRow);
       assert(unknownDoc.blocks.some((block) => block.type === "future-widget" && block.foo === 7),
         "saving note must preserve unknown block payload verbatim");
-      assert(unknownDoc.blocks.some((block) => block.type === "text" && block.text === "开头！"),
+      assert(unknownDoc.blocks.some((block) => block.type === "text" && blockPlain(block) === "开头！"),
         "known text block should still save alongside unknown block");
       assert(unknownDoc.blocks.some((block) => block.type === "text" && block.futureTextFlag === true),
         "known block unknown fields must survive save");
@@ -1192,7 +1202,7 @@ export async function run(ctx) {
       await seedPage.keyboard.type("？");
       db = await waitDb(seedPage, (data) => {
         const row = data.notes.find((item) => item.id === ids.unknownId);
-        return Boolean(row) && docOf(row).blocks.some((block) => block.type === "text" && block.text === "开头！？");
+        return Boolean(row) && docOf(row).blocks.some((block) => block.type === "text" && blockPlain(block) === "开头！？");
       }, "second save with unknown-block ref");
       unknownRow = db.notes.find((item) => item.id === ids.unknownId);
       unknownDoc = docOf(unknownRow);
@@ -1243,7 +1253,7 @@ export async function run(ctx) {
       await clickNoteByTitle(seedPage, "字节边界");
       await seedPage.waitForSelector(".note-editor-root p");
       const byteBefore = (await dbAll(seedPage)).notes.find((item) => item.id === ids.byteId);
-      assert(docOf(byteBefore).blocks[0].text.length === 245000, "byte fixture should load intact");
+      assert(blockPlain(docOf(byteBefore).blocks[0]).length === 245000, "byte fixture should load intact");
       await seedPage.locator(".note-editor-root p").first().click();
       await seedPage.keyboard.press("End");
       await seedPage.keyboard.insertText("b".repeat(25000));
@@ -1258,7 +1268,7 @@ export async function run(ctx) {
       assert(domLen === 270000, `byte overflow draft should remain in DOM (got ${domLen})`);
       await wait(300);
       const byteFailed = (await dbAll(seedPage)).notes.find((item) => item.id === ids.byteId);
-      assert(byteFailed.updatedAt === byteBefore.updatedAt && docOf(byteFailed).blocks[0].text.length === 245000,
+      assert(byteFailed.updatedAt === byteBefore.updatedAt && blockPlain(docOf(byteFailed).blocks[0]).length === 245000,
         "byte-overflow write must not reach IndexedDB");
       await seedPage.locator(".notes-back").click();
       await seedPage.waitForSelector("#project-action-dialog:not([hidden])");
@@ -1335,7 +1345,7 @@ export async function run(ctx) {
       const blockIds = doc.blocks.map((block) => block.id);
       assert(blockIds.every(Boolean) && new Set(blockIds).size === blockIds.length,
         `saved doc should have unique block ids: ${JSON.stringify(blockIds)}`);
-      assert(doc.blocks.filter((block) => block.type === "text").map((block) => block.text).join("|") === "甲!|乙",
+      assert(doc.blocks.filter((block) => block.type === "text").map(blockPlain).join("|") === "甲!|乙",
         "duplicate-pid paragraphs should both survive with distinct ids");
       assert(doc.blocks[0].id === ids.dupPid && doc.blocks[1].id !== ids.dupPid,
         "first block keeps its pid; duplicate occurrence gets a fresh id");
@@ -1685,7 +1695,7 @@ export async function run(ctx) {
         "conflict copies must never enter a full backup");
       const backedDoc = JSON.parse(Buffer.from(entries.find((entry) => entry.name === `notes/${mainId}.json`).data)
         .toString("utf8"));
-      assert(backedDoc.id === mainId && backedDoc.title === "冲突中的另一版" && backedDoc.blocks[0].text === "冲突正文",
+      assert(backedDoc.id === mainId && backedDoc.title === "冲突中的另一版" && blockPlain(backedDoc.blocks[0]) === "冲突正文",
         "backup note JSON should carry the canonical NoteDoc");
       await closeSettings(backupPage);
 
@@ -1784,7 +1794,7 @@ export async function run(ctx) {
       await closeSettings(syncAPage);
       const remoteDoc = JSON.parse(syncBackend.files.get(`notes/${noteId}.json`).bytes.toString("utf8"));
       assert(remoteDoc.id === noteId && remoteDoc.title === "同步笔记"
-        && remoteDoc.blocks[0].text === "云端同步正文", `remote note bytes mismatch: ${JSON.stringify(remoteDoc)}`);
+        && blockPlain(remoteDoc.blocks[0]) === "云端同步正文", `remote note bytes mismatch: ${JSON.stringify(remoteDoc)}`);
 
       // Second device imports from the same fake remote.
       await syncBPage.goto(`${ctx.base}/?debug=1`);
@@ -1807,7 +1817,7 @@ export async function run(ctx) {
       await syncAPage.evaluate(() => window.__openSettings("sync"));
       await syncAPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
       await clickSyncAllAndConfirm(syncAPage);
-      await waitForCondition(() => JSON.parse(syncBackend.files.get(`notes/${noteId}.json`).bytes.toString("utf8")).blocks[0].text === "云端同步正文A改",
+      await waitForCondition(() => blockPlain(JSON.parse(syncBackend.files.get(`notes/${noteId}.json`).bytes.toString("utf8")).blocks[0]) === "云端同步正文A改",
         "device A uploaded its edit", 8000);
 
       await showNotesHome(syncBPage);
@@ -1831,7 +1841,7 @@ export async function run(ctx) {
 
     await runStep("notes: app-level sync keeps future-version bytes read-only and tombstones never resurrect", async () => {
       const futureId = "00000000-0000-4000-8000-0000000000f2";
-      const futureRaw = `{"zebra":1,"schemaVersion":2,"format":"pixweft-note","id":"${futureId}","title":"未来笔记","revision":1,"createdAt":50,"updatedAt":100,"blocks":[],"refs":[]}`;
+      const futureRaw = `{"zebra":1,"schemaVersion":3,"format":"pixweft-note","id":"${futureId}","title":"未来笔记","revision":1,"createdAt":50,"updatedAt":100,"blocks":[],"refs":[]}`;
       syncBackend.files.set(`notes/${futureId}.json`, {
         bytes: Buffer.from(futureRaw, "utf8"), sha: "future-sha-1",
       });

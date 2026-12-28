@@ -350,6 +350,36 @@ for (const file of allWebJs) {
   }
 }
 
+// ---------- NoteDoc v2 contract: rule coverage manifest + golden fixtures ----------
+{
+  const CORE_RULES = [
+    "DM-01", "DM-01a", "DM-01b", "DM-10", "DM-11", "DM-12", "DM-13", "DM-14",
+    "DM-20", "DM-21", "DM-22", "DM-23", "DM-30", "DM-30a",
+    "IV-01", "IV-02", "IV-03", "IV-04", "IV-05", "IV-06", "IV-07", "IV-08",
+    "IV-09", "IV-10", "IV-11", "IV-12", "IV-13", "IV-14", "IV-15", "IV-16",
+    "IV-17", "IV-18",
+    "SER-01", "SER-02", "SER-03", "SER-04", "SER-05", "SER-06", "SER-07", "SER-08",
+    "MIG-01", "MIG-02", "MIG-03", "MIG-04", "MIG-05", "MIG-06",
+  ];
+  const crateAbs = path.join(ROOT, "src/crates/pixel-notes/src/lib.rs");
+  if (!existsSync(crateAbs)) {
+    fail("pixel-notes: src/lib.rs is missing");
+  } else {
+    const crate = read(crateAbs);
+    for (const rule of CORE_RULES) {
+      if (!new RegExp(`\\b${rule}\\b`).test(crate)) {
+        fail(`pixel-notes: contract rule ${rule} is missing from the rule coverage manifest`);
+      }
+    }
+    const fixtures = path.join(ROOT, "src/crates/pixel-notes/tests/fixtures/v2");
+    for (const kind of ["valid", "migrate", "degrade", "readonly"]) {
+      const dir = path.join(fixtures, kind);
+      const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
+      if (!files.length) fail(`pixel-notes: golden fixtures missing for ${kind}`);
+    }
+  }
+}
+
 if (errors.length) {
   for (const error of errors) console.error(`notes: ${error}`);
   process.exit(1);

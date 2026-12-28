@@ -379,7 +379,7 @@ function $hydrateDoc(root, doc, extras = null) {
   for (const child of root.getChildren()) child.remove();
   const blocks = Array.isArray(doc && doc.blocks) && doc.blocks.length
     ? doc.blocks
-    : [{ id: newId(), type: 'text', text: '' }];
+    : [{ id: newId(), type: 'text', runs: [] }];
   const seenPids = new Set();
   for (const block of blocks) {
     if (!block || typeof block !== 'object') continue;
@@ -390,14 +390,17 @@ function $hydrateDoc(root, doc, extras = null) {
       // Keep unknown fields on known blocks so a save writes them back.
       if (extras instanceof Map) {
         const extra = {};
+        const known = Array.isArray(block.runs) ? ['id', 'type', 'runs'] : ['id', 'type', 'text'];
         for (const key of Object.keys(block)) {
-          if (key !== 'id' && key !== 'type' && key !== 'text') extra[key] = block[key];
+          if (!known.includes(key)) extra[key] = block[key];
         }
         if (Object.keys(extra).length) extras.set(pid, extra);
       }
       const p = $createParagraphNode();
       $setPid(p, pid);
-      const text = typeof block.text === 'string' ? block.text : '';
+      const text = Array.isArray(block.runs)
+        ? block.runs.map((run) => (run && typeof run.text === 'string' ? run.text : '')).join('')
+        : (typeof block.text === 'string' ? block.text : '');
       const segments = text.split('\n');
       for (let i = 0; i < segments.length; i += 1) {
         if (segments[i]) p.append($createTextNode(segments[i]));
@@ -948,7 +951,8 @@ export async function createNoteEditor(container, doc, host) {
         if ($isParagraphNode(child)) {
           const parts = [];
           collectText(child, parts);
-          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', text: parts.join('') });
+          const text = parts.join('');
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', runs: text ? [{ text }] : [] });
         } else if (child instanceof SnapshotNode) {
           blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'snapshot', ref: child.getRefId() });
         } else if (child instanceof UnsupportedNode) {
@@ -958,18 +962,20 @@ export async function createNoteEditor(container, doc, host) {
             if (typeof raw.id === 'string' && raw.id) copy.id = pid;
             blocks.push(copy);
           } else {
-            blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', text: raw == null ? '' : String(raw) });
+            const text = raw == null ? '' : String(raw);
+            blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', runs: text ? [{ text }] : [] });
           }
         } else {
-          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', text: child.getTextContent() || '' });
+          const text = child.getTextContent() || '';
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', runs: text ? [{ text }] : [] });
         }
       }
     });
-    if (!blocks.length) blocks = [{ id: fallbackPidFor('root'), type: 'text', text: '' }];
+    if (!blocks.length) blocks = [{ id: fallbackPidFor('root'), type: 'text', runs: [] }];
     const meta = runtime && typeof runtime.getMeta === 'function' ? runtime.getMeta() : {};
     return {
       format: 'pixweft-note',
-      schemaVersion: 1,
+      schemaVersion: 2,
       id: meta.id || '',
       title: meta.title || '',
       revision: meta.revision || 1,
@@ -998,7 +1004,10 @@ export async function createNoteEditor(container, doc, host) {
       focusBlock(null, 'end');
       return;
     }
-    const onlySingleEmpty = doc.blocks.length === 1 && lastText.text === '';
+    const plain = Array.isArray(lastText.runs)
+      ? lastText.runs.map((run) => (run && typeof run.text === 'string' ? run.text : '')).join('')
+      : '';
+    const onlySingleEmpty = doc.blocks.length === 1 && plain === '';
     focusBlock(lastText.id, onlySingleEmpty ? 'start' : 'end');
   }
 

@@ -52,7 +52,7 @@ const host = { toast() {}, registerOverlay() { return null; }, refresh() {} };
 // rewrite the document.
 function normalize(text) {
   const doc = JSON.parse(text);
-  if ((Number(doc.schemaVersion) || 1) > 1) {
+  if ((Number(doc.schemaVersion) || 1) > 2) {
     const reordered = { schemaVersion: doc.schemaVersion, format: doc.format, ...doc };
     return { json: JSON.stringify(reordered), readOnly: true };
   }
@@ -62,7 +62,7 @@ function normalize(text) {
 initNotes({ store, normalize, host });
 
 function futureRaw(id, updatedAt = 100) {
-  return `{"zebra":1,"schemaVersion":2,"format":"pixweft-note","id":"${id}","title":"未来","revision":1,"createdAt":50,"updatedAt":${updatedAt},"blocks":[],"refs":[]}`;
+  return `{"zebra":1,"schemaVersion":3,"format":"pixweft-note","id":"${id}","title":"未来","revision":1,"createdAt":50,"updatedAt":${updatedAt},"blocks":[],"refs":[]}`;
 }
 
 const ID = '00000000-0000-4000-8000-0000000000aa';
@@ -101,7 +101,7 @@ test('read-only future bytes stay verbatim through conflict copy, remote apply, 
 
 test('future conflict copy without id can be kept and keeps its bytes', async () => {
   const linkId = '00000000-0000-4000-8000-0000000000ac';
-  const raw = '{"schemaVersion":2,"format":"pixweft-note","title":"无标识未来","revision":1,"createdAt":50,"updatedAt":100,"blocks":[],"refs":[]}';
+  const raw = '{"schemaVersion":3,"format":"pixweft-note","title":"无标识未来","revision":1,"createdAt":50,"updatedAt":100,"blocks":[],"refs":[]}';
   conflicts = new Map();
   const key = 'future-no-id-conflict';
   assert.equal(await notesSaveConflictCopy({ conflictKey: key, noteId: linkId, bytes: enc(raw) }), key);

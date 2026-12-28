@@ -20,12 +20,22 @@ function topLevelExtras(doc) {
   return out;
 }
 
+const TEXT_BLOCK_TYPES = new Set(['text', 'heading', 'list', 'todo', 'quote', 'code']);
+
+function blockPlainText(block) {
+  if (!block || typeof block !== 'object') return '';
+  if (Array.isArray(block.runs)) {
+    return block.runs.map((run) => (run && typeof run.text === 'string' ? run.text : '')).join('');
+  }
+  return typeof block.text === 'string' ? block.text : '';
+}
+
 /** Plain-text excerpt derived from normalized blocks (single source of truth). */
 export function deriveExcerpt(doc) {
   const blocks = Array.isArray(doc?.blocks) ? doc.blocks : [];
   const text = blocks
-    .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
-    .map((block) => block.text)
+    .filter((block) => block && TEXT_BLOCK_TYPES.has(block.type))
+    .map(blockPlainText)
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -36,24 +46,24 @@ export function deriveExcerpt(doc) {
 export function deriveFallbackTitle(doc) {
   const blocks = Array.isArray(doc?.blocks) ? doc.blocks : [];
   for (const block of blocks) {
-    if (!block || block.type !== 'text' || typeof block.text !== 'string') continue;
-    const text = block.text.trim();
+    if (!block || !TEXT_BLOCK_TYPES.has(block.type)) continue;
+    const text = blockPlainText(block).trim();
     if (text) return text.slice(0, NOTE_FALLBACK_TITLE_LIMIT);
   }
   return '';
 }
 
-/** Fresh NoteDoc v0 before normalization. Caller passes the host normalize port. */
+/** Fresh NoteDoc v2 before normalization. Caller passes the host normalize port. */
 export function createEmptyNoteDoc(now = Date.now()) {
   return {
     format: 'pixweft-note',
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: crypto.randomUUID(),
     title: '',
     revision: 1,
     createdAt: now,
     updatedAt: now,
-    blocks: [{ id: crypto.randomUUID(), type: 'text', text: '' }],
+    blocks: [{ id: crypto.randomUUID(), type: 'text', runs: [] }],
     refs: [],
   };
 }
