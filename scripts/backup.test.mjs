@@ -13,6 +13,7 @@ import { readStoredZip, storeZip } from '../src/web/zip.js';
 
 const enc = (text) => new TextEncoder().encode(text);
 const dec = (bytes) => new TextDecoder().decode(bytes);
+const NOTE_UUID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 function projectZip(name, bytes = name) {
   return storeZip([{ name: 'manifest.json', data: enc(JSON.stringify({ name })) }]);
@@ -135,23 +136,24 @@ test('backup archive parser accepts legacy and new project manifests', () => {
   assert.equal(parsedModern.projects[0].name, 'A');
   assert.deepEqual(parsedModern.notes, []);
 
+  const noteId = '11111111-1111-4111-8111-111111111111';
   const full = backupZip({
     format: BACKUP_FORMAT,
     kind: BACKUP_KIND,
     version: BACKUP_VERSION,
     exportedAt: 456,
     projects: [{ id: 'p1', name: 'A', file: 'A.pxproj', updatedAt: 1 }],
-    notes: [{ id: 'n1', title: '笔记一', file: 'notes/n1.json', updatedAt: 9 }],
-  }, [['A.pxproj', bytesA], ['notes/n1.json', enc('{"id":"n1"}')]]);
+    notes: [{ id: noteId, title: '笔记一', file: `notes/${noteId}.json`, updatedAt: 9 }],
+  }, [['A.pxproj', bytesA], [`notes/${noteId}.json`, enc(`{"id":"${noteId}"}`)]]);
   const parsedFull = parseBackupArchive(full);
   assert.equal(parsedFull.version, 2);
   assert.equal(parsedFull.kind, 'full');
   assert.equal(parsedFull.exportedAt, 456);
   assert.equal(parsedFull.projects.length, 1);
   assert.equal(parsedFull.notes.length, 1);
-  assert.equal(parsedFull.notes[0].id, 'n1');
+  assert.equal(parsedFull.notes[0].id, noteId);
   assert.equal(parsedFull.notes[0].title, '笔记一');
-  assert.equal(dec(parsedFull.notes[0].bytes), '{"id":"n1"}');
+  assert.equal(dec(parsedFull.notes[0].bytes), `{"id":"${noteId}"}`);
 
   const singleProject = projectZip('single');
   assert.equal(isBackupArchive(singleProject), false);
@@ -166,9 +168,10 @@ test('backup archive parser rejects malformed manifests and unsafe members', () 
     [{ kind: 'full', version: 1, projects: [] }, /全量应用备份/],
     [{ kind: 'projects', version: 2, projects: [] }, /不支持的备份类型/],
     [{ version: 2, kind: 'full', projects: [] }, /缺少笔记清单/],
-    [{ version: 2, kind: 'full', projects: [], notes: [{ id: 'n1', file: 'notes/../n1.json' }] }, /笔记文件名无效/],
-    [{ version: 2, kind: 'full', projects: [], notes: [{ id: 'n1', file: 'notes/n2.json' }] }, /笔记文件名无效/],
+    [{ version: 2, kind: 'full', projects: [], notes: [{ id: NOTE_UUID, file: `notes/../${NOTE_UUID}.json` }] }, /笔记文件名无效/],
+    [{ version: 2, kind: 'full', projects: [], notes: [{ id: NOTE_UUID, file: 'notes/22222222-2222-4222-8222-222222222222.json' }] }, /笔记文件名无效/],
     [{ version: 2, kind: 'full', projects: [], notes: [{ id: 'bad id', file: 'notes/bad id.json' }] }, /笔记 id 无效/],
+    [{ version: 2, kind: 'full', projects: [], notes: [{ id: 'note-1', file: 'notes/note-1.json' }] }, /笔记 id 无效/],
     [{ version: 1 }, /缺少工程清单/],
     [{ version: 1, projects: [{ file: '../A.pxproj', name: 'A' }] }, /文件名无效/],
     [{ version: 1, projects: [{ file: 'Missing.pxproj', name: 'A' }] }, /缺少工程文件/],
@@ -184,7 +187,7 @@ test('backup archive parser rejects malformed manifests and unsafe members', () 
     version: 2,
     kind: 'full',
     projects: [],
-    notes: [{ id: 'n1', file: 'notes/n1.json' }],
+    notes: [{ id: NOTE_UUID, file: `notes/${NOTE_UUID}.json` }],
   }, [])), /缺少笔记文件/);
   assert.throws(() => parseBackupArchive(storeZip([
     { name: 'backup.json', data: enc(JSON.stringify({
@@ -192,10 +195,13 @@ test('backup archive parser rejects malformed manifests and unsafe members', () 
       kind: 'full',
       version: 2,
       projects: [],
-      notes: [{ id: 'n1', file: 'notes/n1.json' }, { id: 'N1', file: 'notes/N1.json' }],
+      notes: [
+        { id: NOTE_UUID, file: `notes/${NOTE_UUID}.json` },
+        { id: NOTE_UUID.toUpperCase(), file: `notes/${NOTE_UUID.toUpperCase()}.json` },
+      ],
     })) },
-    { name: 'notes/n1.json', data: enc('{}') },
-    { name: 'notes/N1.json', data: enc('{}') },
+    { name: `notes/${NOTE_UUID}.json`, data: enc('{}') },
+    { name: `notes/${NOTE_UUID.toUpperCase()}.json`, data: enc('{}') },
   ])), /笔记文件名重复/);
   assert.throws(() => parseBackupArchive(backupZip({
     format: BACKUP_FORMAT,

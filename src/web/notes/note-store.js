@@ -6,6 +6,19 @@ export const NOTE_EXCERPT_LIMIT = 200;
 export const NOTE_FALLBACK_TITLE_LIMIT = 30;
 
 const MESSAGE_TOO_LARGE = '笔记过大，请拆分或删除部分内容';
+const NOTE_TOP_KEYS = new Set([
+  'format', 'schemaVersion', 'id', 'title', 'revision', 'createdAt', 'updatedAt', 'blocks', 'refs',
+]);
+
+/** Unknown top-level NoteDoc fields are preserved across editor saves. */
+function topLevelExtras(doc) {
+  const out = {};
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return out;
+  for (const [key, value] of Object.entries(doc)) {
+    if (!NOTE_TOP_KEYS.has(key)) out[key] = value;
+  }
+  return out;
+}
 
 /** Plain-text excerpt derived from normalized blocks (single source of truth). */
 export function deriveExcerpt(doc) {
@@ -100,6 +113,7 @@ export function createNoteStore({
     createdAt: Number(initialDoc.createdAt) || Date.now(),
     updatedAt: Number(initialRecord.updatedAt ?? initialDoc.updatedAt) || Date.now(),
     readOnly: Boolean(readOnly),
+    extra: topLevelExtras(initialDoc),
   };
 
   let dirty = false;
@@ -133,6 +147,7 @@ export function createNoteStore({
     setStatus('saving');
     const base = buildDoc();
     const raw = {
+      ...meta.extra,
       ...base,
       title: meta.title,
       revision: meta.revision + 1,
@@ -172,6 +187,7 @@ export function createNoteStore({
       refs: Array.isArray(doc.refs) ? doc.refs : [],
       doc: normalized.json,
     };
+    meta.extra = topLevelExtras(doc);
 
     try {
       const saved = await store.saveNote(record, meta.updatedAt);

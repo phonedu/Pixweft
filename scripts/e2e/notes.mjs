@@ -1110,6 +1110,156 @@ export async function run(ctx) {
       assert(byteAfter.updatedAt === byteBefore.updatedAt, "abandoning over-limit draft leaves stored note unchanged");
       await showNotesHome(seedPage);
     });
+
+    await runStep("notes: duplicate block ids repair, shared-ref block delete, top-level extras, status labels", async () => {
+      const now = Date.now();
+      const ids = await seedPage.evaluate(async (now) => {
+        const noteId = crypto.randomUUID();
+        const dupPid = crypto.randomUUID();
+        const snapA = crypto.randomUUID();
+        const snapB = crypto.randomUUID();
+        const refId = crypto.randomUUID();
+        const projectId = crypto.randomUUID();
+        const doc = {
+          format: "pixweft-note", schemaVersion: 1, id: noteId, title: "边界规则", revision: 1,
+          createdAt: now, updatedAt: now,
+          customTop: { keep: 1 }, customFlag: "yes",
+          blocks: [
+            { id: dupPid, type: "text", text: "甲" },
+            { id: dupPid, type: "text", text: "乙" },
+            { id: snapA, type: "snapshot", ref: refId },
+            { id: snapB, type: "snapshot", ref: refId },
+          ],
+          refs: [{
+            id: refId, kind: "snapshot", projectId, frameId: crypto.randomUUID(), frameIndex: 0,
+            layerId: null, canvasW: 32, canvasH: 32, labelSnapshot: "远端工程",
+          }],
+        };
+        const row = {
+          id: noteId, title: "边界规则", excerpt: "甲", fallbackTitle: "甲",
+          createdAt: now, updatedAt: now, refs: doc.refs, doc: JSON.stringify(doc),
+        };
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open("pixeltool");
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("notes", "readwrite");
+          tx.objectStore("notes").put(row);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.abort || tx.error);
+        });
+        db.close();
+        return { noteId, dupPid, snapA, snapB, refId, projectId };
+      }, now);
+      await seedPage.reload();
+      await waitSession(seedPage);
+      await showNotesHome(seedPage);
+      await clickNoteByTitle(seedPage, "边界规则");
+      await seedPage.waitForSelector(".note-editor-root p");
+      await seedPage.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2);
+      assert((await seedPage.locator(".note-editor-root p").count()) === 2, "duplicate-id paragraphs should both render");
+      const cardIds = await seedPage.locator(".notes-ref-card").evaluateAll((els) => els.map((el) => el.dataset.blockId));
+      assert(cardIds.length === 2 && cardIds.every(Boolean) && cardIds[0] !== cardIds[1],
+        `shared-ref cards should carry distinct block ids: ${JSON.stringify(cardIds)}`);
+
+      // Edit first paragraph -> save repairs duplicate pid and keeps top-level extras.
+      await seedPage.locator(".note-editor-root p").first().click();
+      await seedPage.keyboard.press("End");
+      await seedPage.keyboard.type("!");
+      await seedPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "saved");
+      await wait(220);
+      let db = await dbAll(seedPage);
+      let rec = db.notes.find((item) => item.id === ids.noteId);
+      let doc = docOf(rec);
+      const blockIds = doc.blocks.map((block) => block.id);
+      assert(blockIds.every(Boolean) && new Set(blockIds).size === blockIds.length,
+        `saved doc should have unique block ids: ${JSON.stringify(blockIds)}`);
+      assert(doc.blocks.filter((block) => block.type === "text").map((block) => block.text).join("|") === "甲!|乙",
+        "duplicate-pid paragraphs should both survive with distinct ids");
+      assert(doc.blocks[0].id === ids.dupPid && doc.blocks[1].id !== ids.dupPid,
+        "first block keeps its pid; duplicate occurrence gets a fresh id");
+      assert(JSON.stringify(doc.customTop) === JSON.stringify({ keep: 1 }) && doc.customFlag === "yes",
+        `top-level unknown fields must survive save: ${JSON.stringify(doc)}`);
+      assert(rec.updatedAt === doc.updatedAt, "row updatedAt must equal doc.updatedAt after note save");
+      assert(doc.refs.length === 1 && doc.blocks.filter((block) => block.type === "snapshot").length === 2,
+        "shared ref should stay single in refs while both snapshot blocks reference it");
+
+      // Focus second shared-ref card and Delete -> only that block disappears.
+      const secondCard = seedPage.locator(`.notes-ref-card[data-block-id="${ids.snapB}"]`);
+      await secondCard.focus();
+      await seedPage.keyboard.press("Delete");
+      await waitNote(seedPage, ids.noteId,
+        (item) => !docOf(item).blocks.some((block) => block.type === "snapshot" && block.id === ids.snapB),
+        "shared ref block delete saved");
+      db = await dbAll(seedPage);
+      rec = db.notes.find((item) => item.id === ids.noteId);
+      doc = docOf(rec);
+      const remainingSnaps = doc.blocks.filter((block) => block.type === "snapshot");
+      assert(remainingSnaps.length === 1 && remainingSnaps[0].id === ids.snapA,
+        `deleting focused shared-ref card should remove only that block: ${JSON.stringify(remainingSnaps)}`);
+      assert(doc.refs.length === 1 && doc.refs[0].id === ids.refId, "remaining block still resolves the shared ref");
+      await closeNote(seedPage);
+
+      // Status labels for not-here / deleted cards rendered by the editor module.
+      const labels = await seedPage.evaluate(async () => {
+        const mod = await import("/notes/note-editor.js");
+        const container = document.createElement("div");
+        container.style.cssText = "position:fixed;left:-9999px;top:0;width:400px;";
+        document.body.appendChild(container);
+        const rid1 = crypto.randomUUID();
+        const rid2 = crypto.randomUUID();
+        const refs = [
+          {
+            id: rid1, kind: "snapshot", projectId: crypto.randomUUID(), frameId: crypto.randomUUID(),
+            frameIndex: 0, layerId: null, canvasW: 32, canvasH: 32, labelSnapshot: "云端工程",
+          },
+          {
+            id: rid2, kind: "snapshot", projectId: crypto.randomUUID(), frameId: crypto.randomUUID(),
+            frameIndex: 0, layerId: null, canvasW: 32, canvasH: 32, labelSnapshot: "已删工程",
+          },
+        ];
+        const views = {
+          [rid1]: { status: "not-here", currentName: "", renamed: false, frameIndex: 0, canvasW: 32, canvasH: 32 },
+          [rid2]: { status: "deleted", currentName: "", renamed: false, frameIndex: 0, canvasW: 32, canvasH: 32 },
+        };
+        const now = Date.now();
+        const doc = {
+          format: "pixweft-note", schemaVersion: 1, id: crypto.randomUUID(), title: "状态", revision: 1,
+          createdAt: now, updatedAt: now,
+          blocks: [
+            { id: crypto.randomUUID(), type: "snapshot", ref: rid1 },
+            { id: crypto.randomUUID(), type: "snapshot", ref: rid2 },
+          ],
+          refs,
+        };
+        const editor = await mod.createNoteEditor(container, doc, {
+          getRefs: () => refs,
+          getRefView: (id) => views[id] || null,
+          onChange() {},
+          onActiveBlockChange() {},
+          loadThumbnail() {},
+        });
+        const cards = [...container.querySelectorAll(".notes-ref-card")];
+        const out = cards.map((card) => ({
+          status: card.dataset.status,
+          badge: card.querySelector(".notes-ref-badge")?.textContent || "",
+          sub: card.querySelector(".notes-ref-sub")?.textContent || "",
+          aria: card.getAttribute("aria-label") || "",
+        }));
+        editor.destroy();
+        container.remove();
+        return out;
+      });
+      assert(labels.length === 2 && labels[0].status === "not-here" && labels[0].badge === "未在此设备"
+        && labels[0].sub === "未在此设备" && labels[0].aria.includes("未在此设备"),
+        `not-here card labels mismatch: ${JSON.stringify(labels[0])}`);
+      assert(labels[1].status === "deleted" && labels[1].badge === "已删除"
+        && labels[1].sub === "工程已删除" && labels[1].aria.includes("已删除"),
+        `deleted card labels mismatch: ${JSON.stringify(labels[1])}`);
+    });
   } finally {
     await seedContext.close();
   }

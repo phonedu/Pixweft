@@ -144,8 +144,8 @@ function recordFromDoc(doc, docJson) {
     title: typeof doc.title === 'string' ? doc.title : '',
     excerpt: deriveExcerpt(doc),
     fallbackTitle: deriveFallbackTitle(doc),
-    createdAt: Number(doc.createdAt) || Date.now(),
-    updatedAt: Number(doc.updatedAt) || Date.now(),
+    createdAt: Number(doc.createdAt),
+    updatedAt: Number(doc.updatedAt),
     refs: Array.isArray(doc.refs) ? doc.refs : [],
     doc: docJson,
   };
@@ -219,7 +219,20 @@ export async function notesApplyRemoteNote({ noteId, bytes, doc } = {}) {
   }
   if (parsed.doc.id !== noteId) return { ok: false, reason: 'id-mismatch' };
   const existing = await deps.store.loadNote(noteId);
-  const record = recordFromDoc(parsed.doc, parsed.normalized.json);
+  let effective = parsed;
+  if (existing && parsed.doc.updatedAt <= (Number(existing.updatedAt) || 0)) {
+    // Keep the row stamp and NoteDoc.updatedAt identical even when a remote
+    // clock is behind or both versions share a millisecond; saveNote's row
+    // lock token must not drift away from the canonical JSON.
+    const bumped = { ...parsed.doc, updatedAt: (Number(existing.updatedAt) || 0) + 1 };
+    try {
+      const normalized = deps.normalize(JSON.stringify(bumped));
+      effective = { doc: JSON.parse(normalized.json), normalized };
+    } catch {
+      return { ok: false, reason: 'invalid' };
+    }
+  }
+  const record = recordFromDoc(effective.doc, effective.normalized.json);
   try {
     const updatedAt = await deps.store.saveNote(record, existing ? existing.updatedAt : null);
     if (home) void home.refresh();
@@ -303,12 +316,13 @@ export async function notesKeepConflictCopy(conflictId) {
     } catch { /* use conflict copy values */ }
   }
   const now = Date.now();
+  const existingStamp = existingMain ? (Number(existingMain.updatedAt) || 0) : 0;
   const nextDoc = {
     ...parsed.doc,
     id: originalId,
     revision: Math.max(mainRevision, Number(parsed.doc.revision) || 1) + 1,
     createdAt: mainCreatedAt || parsed.doc.createdAt,
-    updatedAt: now,
+    updatedAt: Math.max(now, existingStamp + 1),
   };
   let normalized;
   try {

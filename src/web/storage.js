@@ -655,8 +655,9 @@ export async function saveNote(record, expectedUpdatedAt = null) {
         return;
       }
       const previous = existing?.updatedAt || 0;
-      // Trust the caller's monotonic timestamp so `record.updatedAt` matches
-      // `doc.updatedAt` written inside the normalized JSON.
+      // Notes callers normalize `doc.updatedAt` to at least `previous + 1`
+      // before saving, so the row stamp and the canonical JSON timestamp stay
+      // identical. The max() is only a defensive monotonic fallback.
       updatedAt = Math.max(Number(record.updatedAt) || 0, previous + 1);
       const createdAt = existing?.createdAt ?? record.createdAt ?? updatedAt;
       const refs = Array.isArray(record.refs) ? record.refs : [];

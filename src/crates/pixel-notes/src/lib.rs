@@ -19,6 +19,10 @@
 //! 6. Limits: normalized compact JSON <= 256 KiB and <= 500 blocks; errors use
 //!    stable codes (`invalid_json`, `invalid_schema`, `too_large`,
 //!    `too_many_blocks`).
+//! 7. Identity fields are UUIDs: top-level `id`, `blocks[].id` and `refs[].id`
+//!    accept the canonical 8-4-4-4-12 hex form only. Blocks/refs with a bad id
+//!    are treated as damaged and dropped (top-level bad id rejects the note).
+//!    `createdAt` / `updatedAt` are required positive millisecond integers.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -250,11 +254,11 @@ pub fn normalize_value(value: Value) -> Result<NormalizedNote, NoteError> {
         ));
     }
 
-    let id = required_non_empty_str(obj, "id")?;
+    let id = required_uuid(obj, "id")?;
     let title = optional_string(obj, "title")?.unwrap_or_default();
     let revision = optional_positive_int(obj, "revision")?.unwrap_or(1);
-    let created_at = optional_i64(obj, "createdAt")?.unwrap_or(0);
-    let updated_at = optional_i64(obj, "updatedAt")?.unwrap_or(0);
+    let created_at = required_positive_i64(obj, "createdAt")?;
+    let updated_at = required_positive_i64(obj, "updatedAt")?;
 
     let raw_blocks = match obj.get("blocks") {
         None | Some(Value::Null) => &Vec::new(),
@@ -351,12 +355,30 @@ fn canonical_string(value: &Value) -> Result<String, NoteError> {
         .map_err(|e| NoteError::new("invalid_json", format!("cannot serialize note: {e}")))
 }
 
-fn required_non_empty_str(obj: &Map<String, Value>, key: &str) -> Result<String, NoteError> {
+fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (index, byte) in bytes.iter().enumerate() {
+        let allowed_hyphen = matches!(index, 8 | 13 | 18 | 23);
+        if allowed_hyphen {
+            if *byte != b'-' {
+                return false;
+            }
+        } else if !byte.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+fn required_uuid(obj: &Map<String, Value>, key: &str) -> Result<String, NoteError> {
     match obj.get(key) {
-        Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
+        Some(Value::String(s)) if is_uuid(s) => Ok(s.clone()),
         _ => Err(NoteError::new(
             "invalid_schema",
-            format!("{key} must be a non-empty string"),
+            format!("{key} must be a UUID string"),
         )),
     }
 }
@@ -372,16 +394,18 @@ fn optional_string(obj: &Map<String, Value>, key: &str) -> Result<Option<String>
     }
 }
 
-fn optional_i64(obj: &Map<String, Value>, key: &str) -> Result<Option<i64>, NoteError> {
+fn required_positive_i64(obj: &Map<String, Value>, key: &str) -> Result<i64, NoteError> {
     match obj.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .map(Some)
-            .ok_or_else(|| NoteError::new("invalid_schema", format!("{key} must be an integer"))),
-        Some(_) => Err(NoteError::new(
+        Some(Value::Number(n)) => match n.as_i64() {
+            Some(value) if value >= 1 => Ok(value),
+            _ => Err(NoteError::new(
+                "invalid_schema",
+                format!("{key} must be a positive integer"),
+            )),
+        },
+        _ => Err(NoteError::new(
             "invalid_schema",
-            format!("{key} must be an integer"),
+            format!("{key} must be a positive integer"),
         )),
     }
 }
@@ -418,7 +442,7 @@ fn parse_block(value: &Value) -> Option<NoteBlock> {
     let id = obj
         .get("id")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?
+        .filter(|s| is_uuid(s))?
         .to_string();
     let block_type = obj
         .get("type")
@@ -466,7 +490,7 @@ fn parse_ref(value: &Value) -> Option<NoteRef> {
     let id = obj
         .get("id")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?
+        .filter(|s| is_uuid(s))?
         .to_string();
     let kind = obj
         .get("kind")
@@ -611,23 +635,27 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn uid(n: u64) -> String {
+        format!("00000000-0000-4000-8000-{n:012x}")
+    }
+
     fn valid_doc() -> Value {
         json!({
             "format": "pixweft-note",
             "schemaVersion": 1,
-            "id": "note-1",
+            "id": uid(1),
             "title": "星点小鸟 · 设定",
             "revision": 7,
             "createdAt": 1798360000000i64,
             "updatedAt": 1798363600000i64,
             "blocks": [
-                { "id": "b1", "type": "text", "text": "第一段\n第二行" },
-                { "id": "b2", "type": "snapshot", "ref": "r1" },
-                { "id": "b3", "type": "text", "text": "" }
+                { "id": uid(101), "type": "text", "text": "第一段\n第二行" },
+                { "id": uid(102), "type": "snapshot", "ref": uid(201) },
+                { "id": uid(103), "type": "text", "text": "" }
             ],
             "refs": [
                 {
-                    "id": "r1",
+                    "id": uid(201),
                     "kind": "snapshot",
                     "projectId": "p1",
                     "frameId": "F3",
@@ -663,47 +691,47 @@ mod tests {
     fn refs_follow_blocks_and_drop_orphans_and_duplicates() {
         let mut doc = valid_doc();
         doc["refs"] = json!([
-            { "id": "r-orphan", "kind": "snapshot", "projectId": "p1", "frameIndex": 0, "canvasW": 1, "canvasH": 1, "labelSnapshot": "orphan" },
-            { "id": "r2", "kind": "snapshot", "projectId": "p1", "frameIndex": 1, "canvasW": 8, "canvasH": 8, "labelSnapshot": "two" },
-            { "id": "r1", "kind": "snapshot", "projectId": "p1", "frameIndex": 2, "canvasW": 32, "canvasH": 32, "labelSnapshot": "first" },
-            { "id": "r1", "kind": "snapshot", "projectId": "p1", "frameIndex": 9, "canvasW": 99, "canvasH": 99, "labelSnapshot": "duplicate" }
+            { "id": uid(202), "kind": "snapshot", "projectId": "p1", "frameIndex": 0, "canvasW": 1, "canvasH": 1, "labelSnapshot": "orphan" },
+            { "id": uid(204), "kind": "snapshot", "projectId": "p1", "frameIndex": 1, "canvasW": 8, "canvasH": 8, "labelSnapshot": "two" },
+            { "id": uid(203), "kind": "snapshot", "projectId": "p1", "frameIndex": 2, "canvasW": 32, "canvasH": 32, "labelSnapshot": "first" },
+            { "id": uid(203), "kind": "snapshot", "projectId": "p1", "frameIndex": 9, "canvasW": 99, "canvasH": 99, "labelSnapshot": "duplicate" }
         ]);
         doc["blocks"] = json!([
-            { "id": "b1", "type": "snapshot", "ref": "r1" },
-            { "id": "b2", "type": "text", "text": "middle" },
-            { "id": "b3", "type": "snapshot", "ref": "r1" },
-            { "id": "b4", "type": "snapshot", "ref": "r2" }
+            { "id": uid(101), "type": "snapshot", "ref": uid(203) },
+            { "id": uid(102), "type": "text", "text": "middle" },
+            { "id": uid(103), "type": "snapshot", "ref": uid(203) },
+            { "id": uid(104), "type": "snapshot", "ref": uid(204) }
         ]);
         let out = normalize_value_ok(doc);
         let refs = out["refs"].as_array().expect("refs");
         assert_eq!(refs.len(), 2);
-        assert_eq!(refs[0]["id"], "r1");
+        assert_eq!(refs[0]["id"], uid(203));
         assert_eq!(refs[0]["frameIndex"], 2);
-        assert_eq!(refs[1]["id"], "r2");
+        assert_eq!(refs[1]["id"], uid(204));
     }
 
     #[test]
     fn missing_or_damaged_ref_degrades_snapshot_in_place() {
         let mut doc = valid_doc();
         doc["blocks"] = json!([
-            { "id": "keep-1", "type": "text", "text": "before" },
-            { "id": "keep-2", "type": "snapshot", "ref": "gone" },
-            { "id": "keep-3", "type": "snapshot" },
-            { "id": "keep-4", "type": "text", "text": "after" }
+            { "id": uid(101), "type": "text", "text": "before" },
+            { "id": uid(102), "type": "snapshot", "ref": uid(299) },
+            { "id": uid(103), "type": "snapshot" },
+            { "id": uid(104), "type": "text", "text": "after" }
         ]);
         doc["refs"] = json!([
-            { "id": "bad", "kind": "snapshot", "projectId": "p1", "frameIndex": 0, "canvasW": 0, "canvasH": 1, "labelSnapshot": "bad" }
+            { "id": uid(201), "kind": "snapshot", "projectId": "p1", "frameIndex": 0, "canvasW": 0, "canvasH": 1, "labelSnapshot": "bad" }
         ]);
         let out = normalize_value_ok(doc);
         let blocks = out["blocks"].as_array().expect("blocks");
         assert_eq!(blocks.len(), 4);
         assert_eq!(
             blocks[1],
-            json!({ "id": "keep-2", "type": "text", "text": MISSING_SNAPSHOT_TEXT })
+            json!({ "id": uid(102), "type": "text", "text": MISSING_SNAPSHOT_TEXT })
         );
         assert_eq!(
             blocks[2],
-            json!({ "id": "keep-3", "type": "text", "text": MISSING_SNAPSHOT_TEXT })
+            json!({ "id": uid(103), "type": "text", "text": MISSING_SNAPSHOT_TEXT })
         );
         assert_eq!(blocks[3]["text"], "after");
         assert_eq!(out["refs"].as_array().map(Vec::len), Some(0));
@@ -714,15 +742,15 @@ mod tests {
         let mut doc = valid_doc();
         doc["futureTop"] = json!({ "x": 1 });
         doc["blocks"] = json!([
-            { "id": "u1", "type": "image", "ref": "a1", "width": 12, "nested": { "a": [1, 2] } },
-            { "id": "t1", "type": "text", "text": "hi", "extraText": true }
+            { "id": uid(301), "type": "image", "ref": uid(401), "width": 12, "nested": { "a": [1, 2] } },
+            { "id": uid(302), "type": "text", "text": "hi", "extraText": true }
         ]);
         doc["refs"] = json!([
             {
-                "id": "a1", "kind": "asset", "assetId": "sha", "future": { "k": "v" }
+                "id": uid(401), "kind": "asset", "assetId": "sha", "future": { "k": "v" }
             },
             {
-                "id": "r1", "kind": "snapshot", "projectId": "p1", "frameIndex": 2,
+                "id": uid(201), "kind": "snapshot", "projectId": "p1", "frameIndex": 2,
                 "canvasW": 32, "canvasH": 32, "labelSnapshot": "s", "extraRef": 7
             }
         ]);
@@ -730,14 +758,14 @@ mod tests {
         assert_eq!(out["futureTop"]["x"], 1);
         assert_eq!(
             out["blocks"][0],
-            json!({ "id": "u1", "type": "image", "ref": "a1", "width": 12, "nested": { "a": [1, 2] } })
+            json!({ "id": uid(301), "type": "image", "ref": uid(401), "width": 12, "nested": { "a": [1, 2] } })
         );
         assert_eq!(out["blocks"][1]["extraText"], true);
         let refs = out["refs"].as_array().expect("refs");
         assert_eq!(refs.len(), 1);
         assert_eq!(
             refs[0],
-            json!({ "id": "a1", "kind": "asset", "assetId": "sha", "future": { "k": "v" } })
+            json!({ "id": uid(401), "kind": "asset", "assetId": "sha", "future": { "k": "v" } })
         );
     }
 
@@ -755,18 +783,20 @@ mod tests {
         doc["blocks"] = json!([
             42,
             { "type": "text", "text": "missing id" },
-            { "id": "bad-text", "type": "text" },
-            { "id": "bad-snap-ref-kind", "type": "snapshot", "ref": 7 },
-            { "id": "ok", "type": "text", "text": "still here" }
+            { "id": "bad-text", "type": "text", "text": "bad id" },
+            { "id": uid(501), "type": "text" },
+            { "id": uid(502), "type": "snapshot", "ref": 7 },
+            { "id": uid(503), "type": "text", "text": "still here" }
         ]);
         doc["refs"] = json!([
             "oops",
-            { "id": "r1", "kind": "snapshot", "projectId": "p1", "frameIndex": "two", "canvasW": 2, "canvasH": 2, "labelSnapshot": "x" }
+            { "id": "bad-ref", "kind": "snapshot", "projectId": "p1", "frameIndex": 0, "canvasW": 2, "canvasH": 2, "labelSnapshot": "x" },
+            { "id": uid(601), "kind": "snapshot", "projectId": "p1", "frameIndex": "two", "canvasW": 2, "canvasH": 2, "labelSnapshot": "x" }
         ]);
         let out = normalize_value_ok(doc);
         let blocks = out["blocks"].as_array().expect("blocks");
         assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0]["id"], "bad-snap-ref-kind");
+        assert_eq!(blocks[0]["id"], uid(502));
         assert_eq!(blocks[0]["text"], MISSING_SNAPSHOT_TEXT);
         assert_eq!(blocks[1]["text"], "still here");
         assert_eq!(out["refs"].as_array().map(Vec::len), Some(0));
@@ -820,10 +850,47 @@ mod tests {
     }
 
     #[test]
+    fn uuid_and_timestamp_contract_is_enforced() {
+        let mut bad_note_id = valid_doc();
+        bad_note_id["id"] = json!("note-1");
+        assert_eq!(
+            normalize_value(bad_note_id).unwrap_err().code,
+            "invalid_schema"
+        );
+
+        let mut bad_block_id = valid_doc();
+        bad_block_id["blocks"][0]["id"] = json!("b1");
+        let out = normalize_value_ok(bad_block_id);
+        assert_eq!(out["blocks"].as_array().map(Vec::len), Some(2));
+        assert_eq!(out["blocks"][0]["id"], uid(102));
+        assert_eq!(out["blocks"][1]["id"], uid(103));
+
+        for (key, value) in [
+            ("createdAt", json!(0)),
+            ("createdAt", json!(-1)),
+            ("updatedAt", json!("1798363600000")),
+        ] {
+            let mut doc = valid_doc();
+            doc[key] = value;
+            assert_eq!(
+                normalize_value(doc).unwrap_err().code,
+                "invalid_schema",
+                "{key} should be validated"
+            );
+        }
+        let mut missing_time = valid_doc();
+        missing_time.as_object_mut().unwrap().remove("updatedAt");
+        assert_eq!(
+            normalize_value(missing_time).unwrap_err().code,
+            "invalid_schema"
+        );
+    }
+
+    #[test]
     fn limits_return_codes_without_truncation() {
         let mut too_many = valid_doc();
         let blocks = (0..501)
-            .map(|i| json!({ "id": format!("b{i}"), "type": "text", "text": "" }))
+            .map(|i| json!({ "id": uid(i + 1), "type": "text", "text": "" }))
             .collect::<Vec<_>>();
         too_many["blocks"] = Value::Array(blocks);
         too_many["refs"] = json!([]);
@@ -834,7 +901,7 @@ mod tests {
 
         let mut too_large = valid_doc();
         too_large["blocks"] = json!([
-            { "id": "b1", "type": "text", "text": "x".repeat(256 * 1024) }
+            { "id": uid(1), "type": "text", "text": "x".repeat(256 * 1024) }
         ]);
         too_large["refs"] = json!([]);
         assert_eq!(normalize_value(too_large).unwrap_err().code, "too_large");
@@ -845,7 +912,7 @@ mod tests {
         let mut doc = valid_doc();
         doc["blocks"] = Value::Array(
             (0..500)
-                .map(|i| json!({ "id": format!("b{i}"), "type": "text", "text": "x" }))
+                .map(|i| json!({ "id": uid(i + 1), "type": "text", "text": "x" }))
                 .collect(),
         );
         doc["refs"] = json!([]);

@@ -1686,12 +1686,14 @@ export async function syncNotes({
       if (id) noteById.set(id, note);
     }
     const names = Object.fromEntries(localNotes.map((note) => [note.noteId, note.title || note.noteId]));
-    const plans = planNotesBackendSync({
+    const planned = planNotesBackendSync({
       localNotes,
       remoteFiles,
       baselines,
       tombstones: tombstones || [],
-    }).plans;
+    });
+    const plans = planned.plans;
+    const invalidFiles = Array.isArray(planned.invalidFiles) ? planned.invalidFiles : [];
     const summary = summarizePlans(plans);
     const firstSync = !backend.notesInitialized && Object.keys(baselines).length === 0;
     const conflictPreview = conflictListed.map((file) => ({
@@ -1700,12 +1702,20 @@ export async function syncNotes({
       kind: LIBRARY_ACTION.CONFLICT,
       text: '云端冲突副本：导入为只读笔记',
     }));
+    const invalidPreview = invalidFiles.map((file) => ({
+      noteId: file.key || '（空）',
+      name: file.key || '（空）',
+      kind: LIBRARY_ACTION.SKIP,
+      code: 'invalid-note-id',
+      side: file.side,
+      text: '文件名或 ID 格式无效，已跳过',
+    }));
     if ((firstSync && !confirm) || previewOnly) {
       setStatus('preview', '首次同步需要确认');
       return {
         action: 'preview',
         kind: 'notes',
-        preview: [...previewNoteItems(plans, names), ...conflictPreview],
+        preview: [...previewNoteItems(plans, names), ...conflictPreview, ...invalidPreview],
         summary,
         localCount: localNotes.length,
         remoteCount: normalListed.length,
@@ -1717,7 +1727,14 @@ export async function syncNotes({
     const uploaded = [];
     const applied = [];
     const conflicts = [];
-    const skipped = [];
+    const skipped = invalidFiles.map((file) => ({
+      noteId: file.key || '（空）',
+      title: file.key || '（空）',
+      reason: '文件名或 ID 格式无效，已跳过',
+      action: 'skip',
+      code: 'invalid-note-id',
+      side: file.side,
+    }));
 
     for (const plan of plans) {
       const classified = classifyPlan(plan);

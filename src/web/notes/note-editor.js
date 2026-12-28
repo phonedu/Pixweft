@@ -69,12 +69,14 @@ function statusText(status) {
     case 'stale': return '已过期·尺寸已变';
     case 'missing': return '目标缺失';
     case 'project-missing': return '工程不在本机';
+    case 'not-here': return '未在此设备';
+    case 'deleted': return '已删除';
     case 'unsupported': return '不支持的引用';
     default: return '检查中';
   }
 }
 
-function buildSnapshotCard(refId) {
+function buildSnapshotCard(refId, blockId = '') {
   const host = runtime;
   const refs = host && typeof host.getRefs === 'function' ? host.getRefs() : [];
   const ref = refs.find((item) => item && item.id === refId) || null;
@@ -84,6 +86,7 @@ function buildSnapshotCard(refId) {
   btn.type = 'button';
   btn.className = 'notes-ref-card';
   btn.dataset.refId = refId || '';
+  btn.dataset.blockId = blockId || '';
   btn.setAttribute('contenteditable', 'false');
 
   if (!ref) {
@@ -124,6 +127,8 @@ function buildSnapshotCard(refId) {
   let subtitle = '';
   if (status === 'missing') subtitle = ref.layerId ? '帧 / 层不存在' : '帧不存在';
   else if (status === 'project-missing') subtitle = '工程不在本机';
+  else if (status === 'not-here') subtitle = '未在此设备';
+  else if (status === 'deleted') subtitle = '工程已删除';
   else if (status === 'unsupported') subtitle = '此版本不支持该引用类型';
   else if (status === 'pending') subtitle = '检查中…';
   else {
@@ -260,7 +265,8 @@ class SnapshotNode extends DecoratorNode {
   }
 
   decorate() {
-    return buildSnapshotCard(this.__refId);
+    const node = this.getLatest ? this.getLatest() : this;
+    return buildSnapshotCard(this.__refId, $pid(node));
   }
 
   getRefId() {
@@ -372,9 +378,12 @@ function $hydrateDoc(root, doc) {
   const blocks = Array.isArray(doc && doc.blocks) && doc.blocks.length
     ? doc.blocks
     : [{ id: newId(), type: 'text', text: '' }];
+  const seenPids = new Set();
   for (const block of blocks) {
     if (!block || typeof block !== 'object') continue;
-    const pid = typeof block.id === 'string' && block.id ? block.id : newId();
+    let pid = typeof block.id === 'string' && block.id ? block.id : '';
+    if (!pid || seenPids.has(pid)) pid = newId();
+    seenPids.add(pid);
     if (block.type === 'text') {
       const p = $createParagraphNode();
       $setPid(p, pid);
@@ -654,7 +663,9 @@ export async function createNoteEditor(container, doc, host) {
       if (card) {
         event.preventDefault();
         event.stopPropagation();
-        removeSnapshotByRefId(card.dataset.refId || '');
+        const targetBlockId = card.dataset.blockId || '';
+        if (targetBlockId) removeBlock(targetBlockId);
+        else removeSnapshotByRefId(card.dataset.refId || '');
       }
     }
   };
@@ -802,9 +813,14 @@ export async function createNoteEditor(container, doc, host) {
     const activeEl = document.activeElement;
     const focusedCard = activeEl && container.contains(activeEl) && typeof activeEl.closest === 'function'
       ? activeEl.closest('.notes-ref-card') : null;
-    if (focusedCard && focusedCard.dataset.refId) {
+    if (focusedCard && (focusedCard.dataset.blockId || focusedCard.dataset.refId)) {
       editor.getEditorState().read(() => {
-        const node = $nodesOfType(SnapshotNode).find((item) => item.getRefId() === focusedCard.dataset.refId);
+        let node = focusedCard.dataset.blockId
+          ? $findBlockByPid($getRoot(), focusedCard.dataset.blockId)
+          : null;
+        if (!(node instanceof SnapshotNode)) {
+          node = $nodesOfType(SnapshotNode).find((item) => item.getRefId() === focusedCard.dataset.refId) || null;
+        }
         if (!node) return;
         blockId = $pid(node) || null;
         const dom = editor.getElementByKey(node.getKey());
@@ -903,8 +919,11 @@ export async function createNoteEditor(container, doc, host) {
     let blocks = [];
     editor.getEditorState().read(() => {
       const root = $getRoot();
+      const usedPids = new Set();
       for (const child of root.getChildren()) {
-        const pid = $pid(child) || fallbackPidFor(child.getKey());
+        let pid = $pid(child) || '';
+        if (!pid || usedPids.has(pid)) pid = fallbackPidFor(child.getKey());
+        usedPids.add(pid);
         if ($isParagraphNode(child)) {
           const parts = [];
           collectText(child, parts);

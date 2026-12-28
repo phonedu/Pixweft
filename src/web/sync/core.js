@@ -8,7 +8,9 @@
 import { SYNC_ERROR, SyncError } from './provider.js';
 
 const PROJECT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const NOTE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+// Notes use bare UUIDs everywhere (note id, block id, ref id); conflict-copy
+// remote keys are a separate key suffix outside the NoteDoc id namespace.
+export const NOTE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH_RE = /^[0-9a-f]{8,64}$/;
 
 /** Deterministic remote key for a conflict copy; never a normal project key. */
@@ -259,28 +261,38 @@ export function planNotesBackendSync({
     if (tombstone && tombstone.noteId) tombstoneByNoteId.set(tombstone.noteId, tombstone);
   }
   const plans = [];
+  const invalidFiles = [];
   const claimed = new Set();
   const baselineByRemoteKey = new Map();
   for (const [noteId, baseline] of Object.entries(baselines || {})) {
     baselineByRemoteKey.set(baseline.remoteKey || noteId, baseline);
   }
   for (const note of localNotes) {
-    const base = baselines[note.noteId] || null;
-    const remoteKey = base?.remoteKey || note.remoteKey || note.noteId;
+    const noteId = note && (note.noteId || note.id);
+    if (!NOTE_ID_RE.test(noteId || '')) {
+      invalidFiles.push({ side: 'local', key: noteId || '', reason: 'invalid-note-id' });
+      continue;
+    }
+    const base = baselines[noteId] || null;
+    const remoteKey = base?.remoteKey || note.remoteKey || noteId;
     const remote = remoteByKey.get(remoteKey) || null;
     plans.push(planNoteSync({
-      noteId: note.noteId,
+      noteId,
       local: note,
       remote,
       base,
       remoteKey,
-      tombstone: tombstoneByNoteId.get(note.noteId) || null,
+      tombstone: tombstoneByNoteId.get(noteId) || null,
     }));
-    claimed.add(note.noteId);
+    claimed.add(noteId);
     claimed.add(remoteKey);
   }
   for (const [key, remote] of remoteByKey) {
     if (claimed.has(key)) continue;
+    if (!NOTE_ID_RE.test(key)) {
+      invalidFiles.push({ side: 'remote', key, reason: 'invalid-note-id' });
+      continue;
+    }
     plans.push(planNoteSync({
       noteId: key,
       local: null,
@@ -290,7 +302,7 @@ export function planNotesBackendSync({
       tombstone: tombstoneByNoteId.get(key) || null,
     }));
   }
-  return { plans, conflictFiles };
+  return { plans, conflictFiles, invalidFiles };
 }
 
 /**

@@ -77,25 +77,31 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
   let disposed = false;
 
   function setRefs(list) {
-    const next = Array.isArray(list) ? list : [];
+    const next = [];
     const keep = new Set();
-    for (const ref of next) {
+    for (const ref of Array.isArray(list) ? list : []) {
       if (!ref || typeof ref.id !== 'string' || !ref.id) continue;
+      if (keep.has(ref.id)) continue;
       keep.add(ref.id);
-      refs.set(ref.id, ref);
-      const prev = views.get(ref.id);
-      if (!prev || prev.ref !== ref) {
-        if (!prev) views.set(ref.id, makePendingView(ref));
-        else views.set(ref.id, { ...prev, ref });
-      }
+      next.push(ref);
     }
     for (const id of [...refs.keys()]) {
       if (!keep.has(id)) {
-        refs.delete(id);
-        views.delete(id);
         thumbInflight.delete(id);
         thumbCallbacks.delete(id);
       }
+    }
+    const nextViews = new Map();
+    for (const ref of next) {
+      const prev = views.get(ref.id);
+      const view = prev && prev.ref === ref ? prev : (prev ? { ...prev, ref } : makePendingView(ref));
+      nextViews.set(ref.id, view);
+    }
+    refs.clear();
+    views.clear();
+    for (const ref of next) {
+      refs.set(ref.id, ref);
+      views.set(ref.id, nextViews.get(ref.id));
     }
   }
 

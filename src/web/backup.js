@@ -28,7 +28,7 @@ export const MAX_BACKUP_NOTES = 512;
 export const MAX_BACKUP_NOTE_BYTES = 1024 * 1024;
 export const MAX_BACKUP_MANIFEST_BYTES = 1024 * 1024;
 
-const NOTE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const NOTE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isZipBytes(bytes) {
   return (
