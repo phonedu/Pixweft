@@ -23,7 +23,7 @@ export const DRAFT_KEY = 'pixeltool:draft';
 export const LAST_PROJECT_KEY = 'pixeltool:last';
 // Shown in the tab title so a stale cached build is obvious at a glance.
 export const APP_VERSION = '0.1.13';
-export const BUILD = '20261228.44';
+export const BUILD = '20261228.45';
 export const DEBUG = new URLSearchParams(location.search).has('debug');
 
 export const ui = {
@@ -37,7 +37,8 @@ export const ui = {
   fillGlobal: false,
   fillSampleComposite: true,
   sampleCurrentLayer: false,
-  symmetry: 'none', // none | vertical | horizontal | both (canvas centre)
+  symmetry: 'none', // none | vertical | horizontal | both
+  symmetryAxis: null, // {x, y, angle} canvas edge coords/degrees; display only
   grid: true, // pixel grid at >=400%; display only
   reference: null, // {image, url, name, opacity, visible}; per-project, session-only overlay
   fg: [0, 0, 0, 255],

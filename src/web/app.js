@@ -129,6 +129,7 @@ import {
   syncOnionLayer,
   loadViewPrefs,
   setSymmetry,
+  resetSymmetryAxis,
   setGrid,
   selectFrame,
   closeTagDialog,
@@ -3387,6 +3388,7 @@ function wire() {
   document.querySelectorAll('[data-symmetry]').forEach((b) => {
     b.addEventListener('click', () => setSymmetry(b.dataset.symmetry));
   });
+  $('#symmetry-reset')?.addEventListener('click', resetSymmetryAxis);
   const fillTolerance = $('#fill-tolerance');
   fillTolerance.addEventListener('input', () => setFillTolerance(Number(fillTolerance.value)));
   document.querySelectorAll('[data-fill-mode]').forEach((b) => {

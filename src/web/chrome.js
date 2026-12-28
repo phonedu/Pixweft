@@ -1790,11 +1790,23 @@ export function toolHasOptions(tool) {
 const VIEW_PREFS_KEY = PREF_KEYS.view;
 const SYMMETRY_MODES = ['none', 'vertical', 'horizontal', 'both'];
 
+function normalizeSymmetryAxis(value) {
+  if (!value || typeof value !== 'object') return null;
+  const x = Number(value.x);
+  const y = Number(value.y);
+  const angle = Number(value.angle);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(angle)) return null;
+  let a = angle % 360;
+  if (a < 0) a += 360;
+  return { x, y, angle: a };
+}
+
 /** Load display-only view preferences (symmetry, pixel grid) at boot. */
 export function loadViewPrefs() {
   try {
     const saved = getJSON(VIEW_PREFS_KEY, null);
     if (saved && SYMMETRY_MODES.includes(saved.symmetry)) ui.symmetry = saved.symmetry;
+    if (saved) ui.symmetryAxis = normalizeSymmetryAxis(saved.symmetryAxis);
     if (saved && typeof saved.grid === 'boolean') ui.grid = saved.grid;
   } catch {
     // A corrupt preference is not worth blocking the editor.
@@ -1805,6 +1817,7 @@ function saveViewPrefs() {
   try {
     setJSON(VIEW_PREFS_KEY, {
       symmetry: ui.symmetry,
+      symmetryAxis: ui.symmetryAxis,
       grid: ui.grid,
     });
   } catch {
@@ -1817,6 +1830,13 @@ export function pushSymmetry() {
   if (!state.session) return;
   try {
     state.session.set_symmetry(ui.symmetry);
+    if (ui.symmetryAxis && typeof state.session.set_symmetry_axis === 'function') {
+      const x = Math.min(state.cw, Math.max(0, ui.symmetryAxis.x));
+      const y = Math.min(state.ch, Math.max(0, ui.symmetryAxis.y));
+      state.session.set_symmetry_axis(x, y, ui.symmetryAxis.angle);
+    } else if (typeof state.session.reset_symmetry_axis === 'function') {
+      state.session.reset_symmetry_axis();
+    }
   } catch {
     // An old wasm build without symmetry should not break painting.
   }
@@ -1838,6 +1858,30 @@ export function setSymmetry(mode) {
   pushSymmetry();
   syncSymmetryControls();
   draw();
+}
+
+/** Move/rotate the display-only mirror axis; persist only on drag release. */
+export function setSymmetryAxis(x, y, angle, { persist = true } = {}) {
+  if (!state.session) return;
+  const cx = Math.min(state.cw, Math.max(0, Number.isFinite(x) ? x : state.cw / 2));
+  const cy = Math.min(state.ch, Math.max(0, Number.isFinite(y) ? y : state.ch / 2));
+  let a = Number.isFinite(angle) ? angle % 360 : 0;
+  if (a < 0) a += 360;
+  ui.symmetryAxis = { x: cx, y: cy, angle: a };
+  if (persist) saveViewPrefs();
+  pushSymmetry();
+  draw();
+}
+
+export function resetSymmetryAxis() {
+  ui.symmetryAxis = null;
+  saveViewPrefs();
+  pushSymmetry();
+  draw();
+}
+
+export function persistViewPrefs() {
+  saveViewPrefs();
 }
 
 /** Toggle the display-only pixel grid (shown from 400% zoom). */

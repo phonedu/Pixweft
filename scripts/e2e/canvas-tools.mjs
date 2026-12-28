@@ -54,6 +54,111 @@ export async function run(ctx) {
       );
       await page.keyboard.press("Escape");
     });
+    await runStep("symmetry axis can be moved, rotated, reset and stays display-only", async () => {
+      await newCanvas(page, 16, 16, "symmetry-axis");
+      await openTool(page, "line");
+      await page.locator('[data-tool="pencil"]').click();
+      await page.locator('[data-tool="pencil"]').click();
+      await page.locator("#brush-size").evaluate((el) => {
+        el.value = "1";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await page.locator("#brush-opacity").evaluate((el) => {
+        el.value = "255";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await page.locator('[data-shape="square"]').click();
+      await page.locator('[data-symmetry="vertical"]').click();
+      await setForegroundHex(page, "#ff0000");
+      const beforeHash = await page.evaluate(() => window.__pt.session().content_hash());
+      const handles = () => page.evaluate(() => {
+        const s = window.__pt;
+        const box = document.querySelector("#view").getBoundingClientRect();
+        const r = s.canvasRect();
+        const axis = s.ui.symmetryAxis || {
+          x: s.session().canvas_width() / 2,
+          y: s.session().canvas_height() / 2,
+          angle: 0,
+        };
+        const cx = box.left + r.x + axis.x * s.ui.zoom;
+        const cy = box.top + r.y + axis.y * s.ui.zoom;
+        const base = ((s.ui.symmetry === "horizontal" ? 0 : -90) + (axis.angle || 0)) * Math.PI / 180;
+        return {
+          center: { x: cx, y: cy },
+          rotate: { x: cx + Math.cos(base) * 28, y: cy + Math.sin(base) * 28 },
+          box: { left: box.left + r.x, top: box.top + r.y, zoom: s.ui.zoom },
+        };
+      });
+      let h = await handles();
+      const targetX = h.box.left + 4 * h.box.zoom;
+      await page.mouse.move(h.center.x, h.center.y);
+      await page.mouse.down();
+      await page.mouse.move(targetX, h.center.y, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(80);
+      const moved = await page.evaluate(() => ({
+        axis: window.__pt.ui.symmetryAxis,
+        session: JSON.parse(window.__pt.session().symmetry_axis_json()),
+        pref: JSON.parse(localStorage.getItem("pixeltool:view") || "{}").symmetryAxis,
+        hash: window.__pt.session().content_hash(),
+      }));
+      assert(Math.abs(moved.axis.x - 4) <= 0.51 && moved.session.custom === true
+        && Math.abs(moved.session.centerX - moved.axis.x) <= 0.01
+        && moved.pref && Math.abs(moved.pref.x - moved.axis.x) <= 0.01,
+        `symmetry center drag did not persist: ${JSON.stringify(moved)}`);
+      assert(moved.hash === beforeHash, "moving the symmetry axis changed the document hash");
+      await clickCanvasPixel(page, 1, 3);
+      for (const [x, y, expected] of [[1, 3, true], [6, 3, true], [14, 3, false]]) {
+        const painted = (await samplePixel(page, 0, x, y)) !== 0;
+        assert(painted === expected, `moved symmetry axis paint at ${x},${y} expected ${expected}`);
+      }
+      await page.locator("#btn-undo").click();
+
+      h = await handles();
+      const rotateTarget = { x: h.center.x + 28, y: h.center.y };
+      await page.mouse.move(h.rotate.x, h.rotate.y);
+      await page.mouse.down();
+      await page.mouse.move(rotateTarget.x, rotateTarget.y, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(80);
+      const rotated = await page.evaluate(() => ({
+        axis: window.__pt.ui.symmetryAxis,
+        session: JSON.parse(window.__pt.session().symmetry_axis_json()),
+      }));
+      assert(Math.abs(rotated.axis.angle - 90) <= 1.5 && Math.abs(rotated.session.angleDeg - rotated.axis.angle) <= 0.01,
+        `symmetry axis did not rotate to 90deg: ${JSON.stringify(rotated)}`);
+      await clickCanvasPixel(page, 1, 3);
+      for (const [x, y, expected] of [[1, 3, true], [1, 12, true], [6, 3, false]]) {
+        const painted = (await samplePixel(page, 0, x, y)) !== 0;
+        assert(painted === expected, `rotated symmetry axis paint at ${x},${y} expected ${expected}`);
+      }
+      await page.locator("#btn-undo").click();
+
+      if (await page.locator("#symmetry-controls").isHidden()) {
+        await page.locator('[data-tool="pencil"]').click();
+        await page.waitForSelector("#symmetry-controls:not([hidden])");
+      }
+      await page.locator("#symmetry-reset").click();
+      await page.waitForTimeout(60);
+      const resetState = await page.evaluate(() => ({
+        axis: window.__pt.ui.symmetryAxis,
+        session: JSON.parse(window.__pt.session().symmetry_axis_json()),
+      }));
+      assert(resetState.axis === null && resetState.session.custom === false
+        && resetState.session.centerX === 8 && resetState.session.angleDeg === 0,
+        `symmetry reset did not restore the canvas center: ${JSON.stringify(resetState)}`);
+      await clickCanvasPixel(page, 1, 2);
+      for (const [x, y, expected] of [[1, 2, true], [14, 2, true], [6, 2, false]]) {
+        const painted = (await samplePixel(page, 0, x, y)) !== 0;
+        assert(painted === expected, `reset symmetry paint at ${x},${y} expected ${expected}`);
+      }
+      if (await page.locator('[data-symmetry="none"]').isHidden()) {
+        await page.locator('[data-tool="pencil"]').click();
+        await page.waitForSelector('[data-symmetry="none"]:visible');
+      }
+      await page.locator('[data-symmetry="none"]').click();
+      await page.keyboard.press("Escape");
+    });
     await runStep("pixel grid and reference overlay stay out of the document", async () => {
       await newCanvas(page, 32, 32, "view-aids");
       if (await page.evaluate(() => document.querySelector("#panels").classList.contains("collapsed"))) {
