@@ -11,6 +11,9 @@ const {
   waitToast,
   frameIds,
   openMore,
+  openSettingsImport,
+  closeSettings,
+  readStoredZip,
 } = harness;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -202,6 +205,51 @@ async function seedRecords(page, payload) {
     });
     db.close();
   }, payload);
+}
+
+async function seedConflictCopy(page, { mainId, conflictKey, title, text, revision, updatedAt }) {
+  await page.evaluate(async ({ mainId, conflictKey, title, text, revision, updatedAt }) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("pixeltool");
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve(req.result);
+    });
+    const main = await new Promise((resolve, reject) => {
+      const req = db.transaction("notes", "readonly").objectStore("notes").get(mainId);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (!main || !main.doc) { db.close(); throw new Error("main note missing for conflict seed"); }
+    const mainDoc = JSON.parse(main.doc);
+    const doc = {
+      ...mainDoc,
+      id: mainId,
+      title,
+      revision,
+      updatedAt,
+      blocks: [{ id: crypto.randomUUID(), type: "text", text }],
+      refs: [],
+    };
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("notes", "readwrite");
+      tx.objectStore("notes").put({
+        id: conflictKey,
+        conflict: true,
+        conflictOf: mainId,
+        title,
+        excerpt: text,
+        fallbackTitle: text,
+        createdAt: mainDoc.createdAt || Date.now(),
+        updatedAt,
+        refs: [],
+        doc: JSON.stringify(doc),
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.abort || tx.error);
+    });
+    db.close();
+  }, { mainId, conflictKey, title, text, revision, updatedAt });
 }
 
 async function parseDownload(download) {
@@ -1215,6 +1263,172 @@ export async function run(ctx) {
     });
   } finally {
     await dbContext.close();
+  }
+
+  // --- Conflict copies + full backup round-trip ---
+  const backupContext = await makeContext(ctx);
+  const backupPage = await backupContext.newPage();
+  await attachPage(backupPage, ctx, "backup");
+  try {
+    await runStep("notes: conflict copies are read-only, keep/discard resolve, full backup v2 round-trips notes", async () => {
+      await backupPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(backupPage);
+      await goHome(backupPage);
+      await showNotesHome(backupPage);
+
+      await backupPage.locator("#projects-new").click();
+      await backupPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      const db0 = await waitDb(backupPage, (data) => data.notes.length === 1, "backup note created");
+      const mainId = db0.notes[0].id;
+      await backupPage.locator(".notes-title").fill("备份笔记");
+      await backupPage.locator(".note-editor-root").click();
+      await backupPage.keyboard.type("本地正文");
+      const savedMain = await waitNote(backupPage, mainId,
+        (rec) => rec.title === "备份笔记" && noteText(rec) === "本地正文", "backup note saved");
+      await closeNote(backupPage);
+      await backupPage.waitForSelector(".notes-card");
+      assert((await backupPage.locator(".notes-card").first().innerText()).includes("备份笔记"),
+        "saved note should appear on notes home");
+
+      // 1) Conflict copy: read-only page, then "保留此版" replaces the main note.
+      const conflict1 = `${mainId}-conflict-deadbeef`;
+      await seedConflictCopy(backupPage, {
+        mainId, conflictKey: conflict1, title: "冲突中的另一版", text: "冲突正文",
+        revision: 7, updatedAt: Date.now() + 5,
+      });
+      await backupPage.reload();
+      await waitSession(backupPage);
+      await showNotesHome(backupPage);
+      await backupPage.waitForSelector(".notes-card.is-conflict .notes-card-badge");
+      assert((await backupPage.locator(".notes-card.is-conflict .notes-card-badge").innerText()).trim() === "冲突副本",
+        "conflict row should show a 冲突副本 badge");
+      await backupPage.locator(".notes-card.is-conflict").click();
+      await backupPage.waitForSelector("#notesLayer:not([hidden]) .notes-conflict-bar:not([hidden])");
+      assert(await backupPage.locator(".notes-title").isDisabled(), "conflict copy title must stay read-only");
+      assert((await backupPage.locator(".notes-readonly-tip").innerText()).includes("只读：冲突副本"),
+        "conflict copy should explain read-only state");
+      assert((await backupPage.locator(".notes-readonly-view").innerText()).includes("冲突正文"),
+        "conflict copy should render its blocks read-only");
+      await backupPage.locator(".notes-conflict-keep").click();
+      await waitToast(backupPage, "已保留此版");
+      await backupPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      let db = await waitDb(backupPage, (data) => {
+        const main = data.notes.find((item) => item.id === mainId);
+        return Boolean(main) && main.title === "冲突中的另一版"
+          && !data.notes.some((item) => item.id === conflict1)
+          && data.tombstones.some((item) => item.noteId === conflict1);
+      }, "conflict copy kept as main note");
+      let mainRec = db.notes.find((item) => item.id === mainId);
+      assert(noteText(mainRec) === "冲突正文" && docOf(mainRec).revision === 8,
+        `kept conflict copy should replace main content/revision: ${mainRec.title}#${docOf(mainRec).revision}`);
+      assert(!db.tombstones.some((item) => item.noteId === mainId), "keeping a conflict copy clears the main tombstone");
+
+      // 2) Another conflict copy: "删除" removes only the copy and tombstones it.
+      const conflict2 = `${mainId}-conflict-cafebabe`;
+      await seedConflictCopy(backupPage, {
+        mainId, conflictKey: conflict2, title: "要丢弃的冲突版", text: "丢弃正文",
+        revision: 2, updatedAt: Date.now() + 9,
+      });
+      await backupPage.reload();
+      await waitSession(backupPage);
+      await showNotesHome(backupPage);
+      await backupPage.waitForSelector(".notes-card.is-conflict");
+      await backupPage.locator(".notes-card.is-conflict").click();
+      await backupPage.waitForSelector("#notesLayer:not([hidden]) .notes-conflict-bar:not([hidden])");
+      await backupPage.locator(".notes-conflict-discard").click();
+      await backupPage.waitForSelector("#project-action-dialog:not([hidden])");
+      assert((await backupPage.locator("#project-action-dialog").innerText()).includes("删除冲突副本"),
+        "discard should confirm deleting only the conflict copy");
+      await backupPage.locator("#project-action-ok").click();
+      await waitToast(backupPage, "已删除冲突副本");
+      await backupPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      db = await waitDb(backupPage, (data) => !data.notes.some((item) => item.id === conflict2)
+        && data.tombstones.some((item) => item.noteId === conflict2), "conflict copy discarded");
+      assert(db.notes.some((item) => item.id === mainId && item.title === "冲突中的另一版"),
+        "discarding a conflict copy must not touch the main note");
+
+      // 3) Export full backup v2: main notes only, conflict rows excluded.
+      const conflict3 = `${mainId}-conflict-feedface`;
+      await seedConflictCopy(backupPage, {
+        mainId, conflictKey: conflict3, title: "导出时忽略的冲突副本", text: "不应进备份",
+        revision: 3, updatedAt: Date.now() + 11,
+      });
+      await backupPage.reload();
+      await waitSession(backupPage);
+      await goHome(backupPage);
+      await backupPage.evaluate(() => window.__openSettings("storage"));
+      await backupPage.waitForSelector("#settings-dialog:not([hidden])");
+      const [download] = await Promise.all([
+        backupPage.waitForEvent("download"),
+        backupPage.locator("#settings-backup").click(),
+      ]);
+      const zipBytes = readFileSync(await download.path());
+      const entries = readStoredZip(zipBytes);
+      const manifestEntry = entries.find((entry) => entry.name === "backup.json");
+      assert(manifestEntry, "full backup manifest missing");
+      const manifest = JSON.parse(Buffer.from(manifestEntry.data).toString("utf8"));
+      assert(manifest.format === "pixweft-backup" && manifest.kind === "full" && manifest.version === 2,
+        "full backup manifest identity mismatch");
+      assert(Array.isArray(manifest.notes) && manifest.notes.length === 1 && manifest.notes[0].id === mainId,
+        `full backup should list only normal notes: ${JSON.stringify(manifest.notes)}`);
+      assert(manifest.notes[0].file === `notes/${mainId}.json`, "full backup note path mismatch");
+      assert(entries.some((entry) => entry.name === `notes/${mainId}.json`), "full backup note entry missing");
+      assert(!entries.some((entry) => entry.name.includes(conflict3) || entry.name.includes("conflict")),
+        "conflict copies must never enter a full backup");
+      const backedDoc = JSON.parse(Buffer.from(entries.find((entry) => entry.name === `notes/${mainId}.json`).data)
+        .toString("utf8"));
+      assert(backedDoc.id === mainId && backedDoc.title === "冲突中的另一版" && backedDoc.blocks[0].text === "冲突正文",
+        "backup note JSON should carry the canonical NoteDoc");
+      await closeSettings(backupPage);
+
+      // 4) Delete the main note, add a different note, then import the backup:
+      //    missing note is restored (tombstone cleared), existing note is kept.
+      await showNotesHome(backupPage);
+      await clickNoteByTitle(backupPage, "冲突中的另一版");
+      await backupPage.locator(".notes-more").click();
+      await backupPage.locator('.notes-more-item[data-action="delete"]').click();
+      await backupPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await backupPage.locator("#project-action-ok").click();
+      await waitToast(backupPage, "已删除笔记");
+      await backupPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      await waitDb(backupPage, (data) => !data.notes.some((item) => item.id === mainId)
+        && data.tombstones.some((item) => item.noteId === mainId), "main note deleted before restore");
+
+      await showNotesHome(backupPage);
+      await backupPage.locator("#projects-new").click();
+      await backupPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      const dbNew = await waitDb(backupPage, (data) => data.notes.some((item) => !item.conflict && item.id !== mainId),
+        "new note created before restore");
+      const newId = dbNew.notes.find((item) => !item.conflict && item.id !== mainId).id;
+      await backupPage.locator(".notes-title").fill("保留新笔记");
+      await backupPage.locator(".note-editor-root").click();
+      await backupPage.keyboard.type("不应被覆盖");
+      await waitNote(backupPage, newId, (rec) => rec.title === "保留新笔记" && noteText(rec) === "不应被覆盖",
+        "new note saved before restore");
+      await closeNote(backupPage);
+
+      await openSettingsImport(backupPage);
+      await backupPage.setInputFiles("#file-input", {
+        name: "pixweft-full-backup.zip",
+        mimeType: "application/zip",
+        buffer: zipBytes,
+      });
+      await waitToast(backupPage, "备份已恢复", 12000);
+      db = await waitDb(backupPage, (data) => data.notes.some((item) => item.id === mainId)
+        && !data.tombstones.some((item) => item.noteId === mainId), "full backup restored note and cleared tombstone", 12000);
+      mainRec = db.notes.find((item) => item.id === mainId);
+      assert(mainRec.title === "冲突中的另一版" && noteText(mainRec) === "冲突正文",
+        "restored note should match backed-up content");
+      const keptNew = db.notes.find((item) => item.id === newId);
+      assert(keptNew && keptNew.title === "保留新笔记" && noteText(keptNew) === "不应被覆盖",
+        "restore must never overwrite an existing note with the same/other id");
+      await showNotesHome(backupPage);
+      const cardsText = (await backupPage.locator("#notes-home-view").innerText()).replace(/\s+/g, " ");
+      assert(cardsText.includes("冲突中的另一版") && cardsText.includes("保留新笔记"),
+        "restored note and existing note should both show on notes home");
+    });
+  } finally {
+    await backupContext.close();
   }
 
   // --- Performance budgets ---

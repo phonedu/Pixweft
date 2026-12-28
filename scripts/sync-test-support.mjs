@@ -186,7 +186,7 @@ export function createMemoryProvider({ maxBytes = 2 * 1024 * 1024, files = {} } 
 }
 
 /** Fake Gitee Contents API server (shared by one or more simulated devices). */
-export function createFakeGiteeServer({ maxBytes = 2 * 1024 * 1024 } = {}) {
+export function createFakeGiteeServer({ maxBytes = 2 * 1024 * 1024, dir = 'projects', ext = '.pxproj' } = {}) {
   const files = new Map();
   const calls = [];
   let nextSha = 1;
@@ -208,7 +208,7 @@ export function createFakeGiteeServer({ maxBytes = 2 * 1024 * 1024 } = {}) {
     const reposAt = pathname.indexOf('/repos/');
     const repo = decodeURIComponent(pathname.slice(reposAt + '/repos/'.length, at));
     const rest = decodeURIComponent(pathname.slice(at + marker.length));
-    if (rest === 'projects') {
+    if (rest === dir) {
       if (method !== 'GET') return fail(405, 'method not allowed');
       const rows = [];
       for (const [mapKey, entry] of files) {
@@ -217,15 +217,15 @@ export function createFakeGiteeServer({ maxBytes = 2 * 1024 * 1024 } = {}) {
         if (key === SYNC_LIBRARY_META_FILE) continue;
         rows.push({
           type: 'file',
-          name: `${key}.pxproj`,
+          name: `${key}${ext}`,
           sha: entry.sha,
           size: entry.bytes.length,
         });
       }
       return jsonResponse(200, rows);
     }
-    const inDir = rest.startsWith('projects/') ? rest.slice('projects/'.length) : rest;
-    const key = inDir.endsWith('.pxproj') ? inDir.slice(0, -'.pxproj'.length) : inDir;
+    const inDir = rest.startsWith(`${dir}/`) ? rest.slice(dir.length + 1) : rest;
+    const key = inDir.endsWith(ext) ? inDir.slice(0, -ext.length) : inDir;
     if (!key || key.includes('/')) return fail(404, 'not found');
     const mapKey = keyOf(repo, key);
     if (method === 'GET') {

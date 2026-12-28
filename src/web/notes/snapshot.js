@@ -1,7 +1,9 @@
 // Application service: snapshot refs (four states), sourceStamp and thumbnail
 // cache. Depends only on injected NoteStore / HostPort; no DOM or editor code.
 
-export const REF_STATUSES = ['pending', 'ok', 'stale', 'missing', 'project-missing', 'unsupported'];
+export const REF_STATUSES = [
+  'pending', 'ok', 'stale', 'missing', 'project-missing', 'not-here', 'deleted', 'unsupported',
+];
 
 export function newId() {
   return crypto.randomUUID();
@@ -40,6 +42,8 @@ export function statusLabel(status) {
     case 'stale': return '已过期';
     case 'missing': return '目标缺失';
     case 'project-missing': return '工程不在本机';
+    case 'not-here': return '未在此设备';
+    case 'deleted': return '已删除';
     case 'unsupported': return '不支持的引用';
     default: return '检查中';
   }
@@ -165,7 +169,10 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
       status,
       currentName,
       labelSnapshot,
-      renamed: Boolean(labelSnapshot && currentName && currentName !== labelSnapshot && status !== 'project-missing'),
+      renamed: Boolean(
+        labelSnapshot && currentName && currentName !== labelSnapshot
+        && status !== 'project-missing' && status !== 'not-here' && status !== 'deleted'
+      ),
       canvasW,
       canvasH,
       frameIndex,
@@ -279,6 +286,19 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
     }
   }
 
+  function setProjectStatus(projectId, status) {
+    if (!projectId || !REF_STATUSES.includes(status)) return false;
+    let changed = false;
+    for (const [refId, ref] of refs) {
+      if (!ref || ref.kind !== 'snapshot' || ref.projectId !== projectId) continue;
+      const view = views.get(refId);
+      if (!view || view.status !== 'project-missing') continue;
+      views.set(refId, { ...view, status, renamed: false });
+      changed = true;
+    }
+    return changed;
+  }
+
   function dispose() {
     disposed = true;
     thumbCallbacks.clear();
@@ -297,6 +317,7 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
     refreshOne,
     ensureThumbnail,
     dropThumbnailsFor,
+    setProjectStatus,
     dispose,
   };
 }

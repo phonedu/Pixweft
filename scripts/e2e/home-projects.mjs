@@ -465,7 +465,7 @@ export async function run(ctx) {
           ["future version", storeZip([
             {
               name: "backup.json",
-              data: encoder.encode(JSON.stringify({ version: 2, projects: [] })),
+              data: encoder.encode(JSON.stringify({ version: 3, projects: [] })),
             },
           ]), /不支持的备份版本/],
           ["full backup", storeZip([

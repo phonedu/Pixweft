@@ -12,7 +12,7 @@
     "check:notes": "node scripts/check-notes.mjs",
     "check:ui-doc": "node scripts/check-ui-doc.mjs",
     "check:ui-raw": "node scripts/check-ui-raw.mjs",
-    "test:sync": "node --experimental-default-type=module --test scripts/sync-provider.test.mjs scripts/sync-core.test.mjs scripts/sync-matrix.test.mjs scripts/sync-library.test.mjs scripts/sync-github.test.mjs scripts/sync-security.test.mjs scripts/sync-webdav.test.mjs",
+    "test:sync": "node --experimental-default-type=module --test scripts/sync-provider.test.mjs scripts/sync-core.test.mjs scripts/sync-matrix.test.mjs scripts/sync-library.test.mjs scripts/sync-github.test.mjs scripts/sync-security.test.mjs scripts/sync-webdav.test.mjs scripts/sync-notes.test.mjs",
     "test:themes": "node --experimental-default-type=module --test scripts/themes.test.mjs",
     "test:diagnostics": "node --experimental-default-type=module --test scripts/diagnostics.test.mjs",
     "test:theme-repo": "node --experimental-default-type=module --test scripts/theme-repo.test.mjs",

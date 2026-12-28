@@ -555,6 +555,10 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
     const head = el('div', 'notes-card-head');
     const title = el('div', 'notes-card-title', titleInfo.text);
     head.appendChild(title);
+    if (rec.conflict) {
+      card.classList.add('is-conflict');
+      head.appendChild(el('span', 'notes-card-badge', '冲突副本'));
+    }
     if (titleInfo.untitled) head.appendChild(el('span', 'notes-card-untitled', '未命名'));
     card.appendChild(head);
 
@@ -641,6 +645,7 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
       toast('读取本地笔记失败', { kind: 'error' });
       return;
     }
+    meta = (Array.isArray(meta) ? meta : []).filter((rec) => rec && !rec.conflict);
     if (!meta.length) {
       toast('还没有笔记可导出', { kind: 'info' });
       return;

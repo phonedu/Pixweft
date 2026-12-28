@@ -29,6 +29,7 @@ import {
   parseBackupArchive,
 } from './backup.js';
 import { saveBytes } from './desktop.js';
+import { notesExportForBackup, notesImportBackup } from './notes/index.js';
 import { diag, diagError } from './diagnostics.js';
 import {
   activeDoc,
@@ -2805,15 +2806,33 @@ function copyImportDeps() {
 
 async function importBackupProjects(archive) {
   closeImportDialogs();
-  if (!archive.projects.length) {
-    toast('备份里没有工程');
+  const projects = Array.isArray(archive.projects) ? archive.projects : [];
+  const notes = Array.isArray(archive.notes) ? archive.notes : [];
+  if (!projects.length && !notes.length) {
+    toast('备份里没有工程或笔记');
+    return;
+  }
+  let noteResult = { imported: 0, skipped: 0, failed: 0 };
+  if (notes.length) {
+    try {
+      noteResult = await notesImportBackup(notes.map((item) => ({ id: item.id, bytes: item.bytes })));
+    } catch {
+      noteResult = { imported: 0, skipped: 0, failed: notes.length };
+    }
+  }
+  const noteSummary = notes.length
+    ? `笔记导入 ${noteResult.imported} 篇${noteResult.skipped ? `，跳过已存在 ${noteResult.skipped} 篇` : ''}${noteResult.failed ? `，失败 ${noteResult.failed} 篇` : ''}`
+    : '';
+  if (!projects.length) {
+    toast(noteSummary ? `备份已恢复：${noteSummary}` : '备份里的笔记无法恢复');
     return;
   }
   await importProjectCopies(
-    archive.projects.map((item) => ({ name: item.name, label: item.name, bytes: item.bytes })),
+    projects.map((item) => ({ name: item.name, label: item.name, bytes: item.bytes })),
     { title: '备份导入结果', sourceLabel: '备份', sourceKind: ' ZIP' },
     copyImportDeps()
   );
+  if (noteSummary) toast(`备份已恢复：${noteSummary}`);
 }
 
 export async function importFolderFiles(items) {
@@ -3558,12 +3577,13 @@ export async function runExport() {
   }
 }
 
-/** One ZIP with every local `.pxproj` plus a manifest. */
+/** One ZIP with every local `.pxproj`, every note JSON and a manifest. */
 export async function backupAllProjects() {
-  if (!state.session) return;
-  if (!(await autosave())) {
-    toast('保存失败，已取消备份');
-    return;
+  if (state.session) {
+    if (!(await autosave())) {
+      toast('保存失败，已取消备份');
+      return;
+    }
   }
   let projects;
   try {
@@ -3572,6 +3592,12 @@ export async function backupAllProjects() {
     diagError('storage.failed', e, { enums: { op: 'list' } });
     toast(`读取本地工程失败：${e.message || e}`);
     return;
+  }
+  let localNotes = [];
+  try {
+    localNotes = await notesExportForBackup();
+  } catch {
+    localNotes = [];
   }
   const entries = [];
   const manifest = [];
@@ -3595,6 +3621,18 @@ export async function backupAllProjects() {
       updatedAt: record.updatedAt,
     });
   }
+  const noteManifest = [];
+  for (const note of localNotes) {
+    if (!note || !note.id) continue;
+    const file = `notes/${note.id}.json`;
+    entries.push({ name: file, data: note.bytes });
+    noteManifest.push({
+      id: note.id,
+      title: note.title || '',
+      file,
+      updatedAt: note.updatedAt || 0,
+    });
+  }
   const encoder = new TextEncoder();
   entries.push({
     name: 'backup.json',
@@ -3604,16 +3642,25 @@ export async function backupAllProjects() {
       version: BACKUP_VERSION,
       exportedAt: Date.now(),
       projects: manifest,
+      notes: noteManifest,
     }, null, 2)),
   });
   const stamp = new Date().toISOString().slice(0, 10);
   try {
     const zip = storeZip(entries);
     if (!(await download(zip, `pixweft-backup-${stamp}.zip`, 'application/zip'))) return;
-    diag('backup.done', { nums: { count: manifest.length, bytes: zip.length || zip.byteLength || 0 } });
-    toast(`已备份 ${manifest.length} 个工程`);
+    diag('backup.done', {
+      nums: {
+        count: manifest.length,
+        notes: noteManifest.length,
+        bytes: zip.length || zip.byteLength || 0,
+      },
+    });
+    toast(noteManifest.length
+      ? `已备份 ${manifest.length} 个工程 · ${noteManifest.length} 篇笔记`
+      : `已备份 ${manifest.length} 个工程`);
   } catch (e) {
-    diagError('backup.failed', e, { nums: { count: manifest.length } });
+    diagError('backup.failed', e, { nums: { count: manifest.length, notes: noteManifest.length } });
     toast(`备份失败：${e.message || e}`);
   }
 }

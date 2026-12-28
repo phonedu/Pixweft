@@ -51,11 +51,28 @@ function normalizeState(raw) {
           };
         }
       }
+      const noteBaselines = {};
+      if (backend.noteBaselines && typeof backend.noteBaselines === 'object') {
+        for (const [noteId, baseline] of Object.entries(backend.noteBaselines)) {
+          if (!baseline || typeof baseline !== 'object') continue;
+          noteBaselines[noteId] = {
+            noteId: baseline.noteId || noteId,
+            remoteKey: baseline.remoteKey || noteId,
+            remoteSha: baseline.remoteSha || null,
+            contentHash: baseline.contentHash || null,
+            title: baseline.title || '',
+            syncedAt: Number(baseline.syncedAt) || 0,
+            deviceId: baseline.deviceId || '',
+          };
+        }
+      }
       backends[id] = {
         id,
         provider,
         config,
         baselines,
+        noteBaselines,
+        notesInitialized: Boolean(backend.notesInitialized),
         lastRun: backend.lastRun && typeof backend.lastRun === 'object' ? backend.lastRun : null,
       };
     }
@@ -167,6 +184,7 @@ export function migrateLegacyState(cred, legacyState = {}, deviceId = '') {
     repo: cred.repo,
     base: cred.base,
     remoteDir: cred.remoteDir,
+    notesDir: cred.notesDir,
   });
   const state = emptyState();
   state.activeBackendId = backend.id;
@@ -243,6 +261,8 @@ export function upsertBackend(state, backend) {
   const merged = {
     ...backend,
     baselines: previous?.baselines ?? backend.baselines ?? {},
+    noteBaselines: previous?.noteBaselines ?? backend.noteBaselines ?? {},
+    notesInitialized: previous?.notesInitialized ?? backend.notesInitialized ?? false,
     lastRun: backend.lastRun ?? previous?.lastRun ?? null,
   };
   return { ...state, backends: { ...state.backends, [backend.id]: merged } };
@@ -276,6 +296,54 @@ export function setBaseline(state, backendId, projectId, baseline) {
           [projectId]: { ...baseline, projectId },
         },
       },
+    },
+  };
+}
+
+export function noteBaselineFor(state, backendId, noteId) {
+  return state?.backends?.[backendId]?.noteBaselines?.[noteId] || null;
+}
+
+export function setNoteBaseline(state, backendId, noteId, baseline) {
+  const backend = state.backends?.[backendId];
+  if (!backend) return state;
+  return {
+    ...state,
+    backends: {
+      ...state.backends,
+      [backendId]: {
+        ...backend,
+        noteBaselines: {
+          ...(backend.noteBaselines || {}),
+          [noteId]: { ...baseline, noteId },
+        },
+      },
+    },
+  };
+}
+
+export function removeNoteBaseline(state, backendId, noteId) {
+  const backend = state.backends?.[backendId];
+  if (!backend || !backend.noteBaselines?.[noteId]) return state;
+  const next = { ...(backend.noteBaselines || {}) };
+  delete next[noteId];
+  return {
+    ...state,
+    backends: {
+      ...state.backends,
+      [backendId]: { ...backend, noteBaselines: next },
+    },
+  };
+}
+
+export function setNotesInitialized(state, backendId, value = true) {
+  const backend = state.backends?.[backendId];
+  if (!backend) return state;
+  return {
+    ...state,
+    backends: {
+      ...state.backends,
+      [backendId]: { ...backend, notesInitialized: Boolean(value) },
     },
   };
 }

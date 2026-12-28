@@ -142,12 +142,21 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     blockMenu.hidden = true;
     blockMenu.dataset.noteKeepActive = '1';
 
-    page.append(head, statusBar, moreMenu, editorWrap, tools, blockMenu);
+    const conflictBar = el('div', 'notes-conflict-bar');
+    conflictBar.hidden = true;
+    const keepBtn = el('button', 'notes-conflict-btn notes-conflict-keep', '保留此版');
+    keepBtn.type = 'button';
+    const discardBtn = el('button', 'notes-conflict-btn notes-conflict-discard is-danger', '删除');
+    discardBtn.type = 'button';
+    conflictBar.append(keepBtn, discardBtn);
+
+    page.append(head, statusBar, moreMenu, editorWrap, conflictBar, tools, blockMenu);
     layer.appendChild(page);
 
     dom = {
       page, back, title, more, status, readonlyTip, moreMenu, moreButtons,
       editorWrap, editorScroll, editorRoot, readonlyView,
+      conflictBar, keepBtn, discardBtn,
       tools, addBtn, moreBlockBtn, blockMenu,
     };
     wireStaticDom();
@@ -224,6 +233,8 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.editorWrap.addEventListener('scroll', () => {
       if (state && state.adapter) state.adapter.reportActiveBlock();
     }, true);
+    dom.keepBtn.addEventListener('click', () => { void keepConflict(); });
+    dom.discardBtn.addEventListener('click', () => { void discardConflict(); });
   }
 
   if (chip) {
@@ -529,6 +540,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       toast('工程不在本机，无法跳转', { kind: 'error' });
       return;
     }
+    if (view.status === 'deleted') {
+      toast('工程已删除，无法跳转', { kind: 'error' });
+      return;
+    }
     if (view.status === 'unsupported') {
       toast('不支持的引用类型', { kind: 'info' });
       return;
@@ -553,7 +568,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       opened = false;
     }
     if (!opened) {
-      toast('打开工程失败', { kind: 'error' });
+      toast(view.status === 'not-here' ? '拉取工程失败或同步未配置' : '打开工程失败', { kind: 'error' });
       return;
     }
     state.returnedToProject = true;
@@ -580,6 +595,86 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     } else if (dom && dom.title) {
       dom.title.focus();
     }
+    if (state.manager && state.adapter && !state.readOnly) {
+      const token = seq;
+      void state.manager.resolveAll().then(() => {
+        if (token === seq && state && state.adapter) {
+          state.adapter.refreshRefs();
+          void probeMissingProjects(token);
+        }
+      }).catch(() => { /* statuses stay as last resolved */ });
+    }
+  }
+
+  // --- Conflict copy actions ---
+  async function keepConflict() {
+    if (!state || !state.conflict || !host.keepConflictCopy) return;
+    const token = seq;
+    const conflictId = state.noteId;
+    let result;
+    try {
+      result = await host.keepConflictCopy(conflictId);
+    } catch {
+      result = null;
+    }
+    if (token !== seq || !state) return;
+    if (!result || !result.ok) {
+      const reason = result && result.reason;
+      toast(
+        reason === 'conflict' ? '原笔记已在其他标签页修改，请重试'
+          : reason === 'not-conflict' ? '冲突副本不存在' : '保留失败，请稍后重试',
+        { kind: 'error' }
+      );
+      return;
+    }
+    await finishClose({ skipFlush: true, revealList: true, toastMessage: '已保留此版，恢复为普通笔记' });
+  }
+
+  async function discardConflict() {
+    if (!state || !state.conflict || !host.discardConflictCopy) return;
+    const token = seq;
+    const conflictId = state.noteId;
+    const ok = await host.confirm({
+      title: '删除冲突副本',
+      message: '删除这份冲突副本？原笔记与云端主笔记不受影响。',
+      confirmLabel: '删除',
+      danger: true,
+    });
+    if (!ok || token !== seq || !state) return;
+    let result;
+    try {
+      result = await host.discardConflictCopy(conflictId);
+    } catch {
+      result = null;
+    }
+    if (token !== seq || !state) return;
+    if (!result || !result.ok) {
+      toast('删除冲突副本失败，请稍后重试', { kind: 'error' });
+      return;
+    }
+    await finishClose({ skipFlush: true, revealList: true, toastMessage: '已删除冲突副本' });
+  }
+
+  // --- Missing-project probes (non-blocking; offline keeps project-missing) ---
+  async function probeMissingProjects(token) {
+    if (!state || state.readOnly || !state.manager || typeof host.probeProject !== 'function') return;
+    const wanted = new Set();
+    for (const ref of state.manager.getRefs()) {
+      if (!ref || ref.kind !== 'snapshot' || !ref.projectId) continue;
+      const view = state.manager.getView(ref.id);
+      if (view && view.status === 'project-missing') wanted.add(ref.projectId);
+    }
+    if (!wanted.size) return;
+    let changed = false;
+    for (const projectId of wanted) {
+      let probe = null;
+      try { probe = await host.probeProject(projectId); } catch { probe = null; }
+      if (token !== seq || !state || !state.manager) return;
+      const status = probe && (probe.status === 'not-here' || probe.status === 'deleted') ? probe.status : '';
+      if (!status) continue;
+      if (state.manager.setProjectStatus(projectId, status)) changed = true;
+    }
+    if (changed && token === seq && state && state.adapter) state.adapter.refreshRefs();
   }
 
   // --- Duplicate / export / delete ---
@@ -724,8 +819,11 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       }
     }
     paintStatus({ status: 'saved', error: null, meta: state ? state.noteStore?.getMeta() : null });
-    dom.status.textContent = '只读';
-    dom.status.dataset.state = 'readonly';
+    const isConflict = Boolean(record && record.conflict);
+    dom.readonlyTip.textContent = isConflict ? '只读：冲突副本' : '只读：此笔记由更新版本创建';
+    dom.conflictBar.hidden = !isConflict;
+    dom.status.textContent = isConflict ? '冲突副本' : '只读';
+    dom.status.dataset.state = isConflict ? 'conflict' : 'readonly';
   }
 
   // --- Open / close ---
@@ -779,15 +877,18 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.readonlyTip.hidden = true;
     dom.readonlyView.hidden = true;
     dom.readonlyView.replaceChildren();
+    dom.conflictBar.hidden = true;
     dom.editorScroll.hidden = false;
     dom.title.value = doc.title || '';
 
+    const isConflict = Boolean(record.conflict);
     state = {
       open: true,
-      noteId: doc.id,
+      noteId: isConflict ? record.id : doc.id,
       record,
       doc,
-      readOnly: Boolean(normalized.readOnly),
+      readOnly: Boolean(normalized.readOnly || isConflict),
+      conflict: isConflict,
       manager: null,
       noteStore: null,
       adapter: null,
@@ -870,6 +971,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       : null;
     syncViewportInset();
     if (vv) syncViewportInset();
+    void probeMissingProjects(mySeq);
     return true;
   }
 
@@ -913,6 +1015,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       dom.readonlyTip.hidden = true;
       dom.readonlyView.replaceChildren();
       dom.readonlyView.hidden = true;
+      dom.conflictBar.hidden = true;
       dom.editorScroll.hidden = false;
       dom.editorWrap.hidden = false;
       dom.status.textContent = '已保存';
@@ -945,5 +1048,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     getNoteId: () => (state ? state.noteId : null),
     insertCanvasSnapshot: (kind = 'frame') => insertSnapshotKind(kind),
     refocus: () => { if (state && state.adapter) state.adapter.refocus(); },
+    syncDirtyIds: () => {
+      if (!state || state.readOnly || state.conflict || !state.noteStore) return [];
+      const dirty = state.noteStore.isDirty() || state.noteStore.isSaving();
+      return dirty ? [state.noteId] : [];
+    },
   };
 }

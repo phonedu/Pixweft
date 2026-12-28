@@ -114,6 +114,21 @@
   line-height: var(--leading-tight);
 }
 
+.notes-card-badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--status-warning);
+  border-radius: var(--radius-pill);
+  color: var(--status-warning);
+  font-size: var(--font-11);
+  line-height: var(--leading-ui);
+  white-space: nowrap;
+}
+
+.notes-card-badge + .notes-card-untitled {
+  margin-left: 0;
+}
+
 .notes-card-untitled {
   flex: none;
   padding: 1px 6px;
@@ -447,6 +462,57 @@
   color: var(--status-warning);
 }
 
+.notes-conflict-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-20);
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface-menu);
+}
+
+.notes-conflict-bar[hidden] {
+  display: none;
+}
+
+.notes-conflict-btn {
+  appearance: none;
+  min-height: var(--control-44);
+  padding: 0 var(--space-16);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-12);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-13);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.notes-conflict-btn:hover {
+  background: var(--state-hover);
+}
+
+.notes-conflict-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.notes-conflict-keep {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.notes-conflict-discard {
+  border-color: var(--status-danger);
+}
+
+.notes-conflict-btn.is-danger {
+  color: var(--status-danger-text);
+}
+
 .notes-more-menu {
   position: absolute;
   top: calc(var(--space-56) + env(safe-area-inset-top));
@@ -587,11 +653,13 @@
   border-color: var(--status-warning);
 }
 
-.notes-ref-card[data-status="missing"] {
+.notes-ref-card[data-status="missing"],
+.notes-ref-card[data-status="deleted"] {
   border-color: var(--status-danger);
 }
 
 .notes-ref-card[data-status="project-missing"],
+.notes-ref-card[data-status="not-here"],
 .notes-ref-card[data-status="unsupported"],
 .notes-ref-card[data-status="pending"] {
   border-style: dashed;
@@ -629,7 +697,9 @@
 }
 
 .notes-ref-card[data-status="missing"] .notes-ref-thumb,
+.notes-ref-card[data-status="deleted"] .notes-ref-thumb,
 .notes-ref-card[data-status="project-missing"] .notes-ref-thumb,
+.notes-ref-card[data-status="not-here"] .notes-ref-thumb,
 .notes-ref-card[data-status="unsupported"] .notes-ref-thumb {
   background: transparent;
   border-style: dashed;
@@ -702,12 +772,14 @@
   border-color: currentColor;
 }
 
-.notes-ref-badge[data-status="missing"] {
+.notes-ref-badge[data-status="missing"],
+.notes-ref-badge[data-status="deleted"] {
   color: var(--status-danger);
   border-color: currentColor;
 }
 
 .notes-ref-badge[data-status="project-missing"],
+.notes-ref-badge[data-status="not-here"],
 .notes-ref-badge[data-status="unsupported"],
 .notes-ref-badge[data-status="pending"] {
   color: var(--text-tertiary);

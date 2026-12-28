@@ -8,6 +8,7 @@
 import { SYNC_ERROR, SyncError } from './provider.js';
 
 const PROJECT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const NOTE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HASH_RE = /^[0-9a-f]{8,64}$/;
 
 /** Deterministic remote key for a conflict copy; never a normal project key. */
@@ -206,6 +207,90 @@ export function planProjectSync({ projectId, local, remote, base, remoteKey } = 
     firstSync: false,
     needsConfirmation: true,
   };
+}
+
+/**
+ * Plan one note against one backend using the same three-way table as
+ * projects. Notes add two product rules on top:
+ * - a local tombstone always wins: the note is never resurrected from cloud;
+ * - remote deletion is never propagated back to local storage.
+ */
+export function planNoteSync({ noteId, local, remote, base, remoteKey, tombstone } = {}) {
+  if (!NOTE_ID_RE.test(noteId || '')) {
+    throw new SyncError(SYNC_ERROR.INVALID, '同步笔记 id 含非法字符');
+  }
+  const b = base || null;
+  const key = b?.remoteKey || remoteKey || noteId;
+  if (tombstone) {
+    return {
+      action: 'skip',
+      reason: 'tombstone',
+      noteId,
+      remoteKey: key,
+      firstSync: false,
+      needsConfirmation: false,
+    };
+  }
+  const result = planProjectSync({ projectId: noteId, local, remote, base: b, remoteKey: key });
+  const { projectId: _projectId, ...rest } = result;
+  return { ...rest, noteId };
+}
+
+/**
+ * Plan a whole note list against a backend's remote listing.
+ * Conflict copy files are separated from ordinary note claims, just like
+ * project sync, so they can be shown/imported as read-only rows instead of
+ * being mistaken for the note with the same id prefix.
+ */
+export function planNotesBackendSync({
+  localNotes = [],
+  remoteFiles = [],
+  baselines = {},
+  tombstones = [],
+} = {}) {
+  const remoteByKey = new Map();
+  const conflictFiles = [];
+  for (const file of remoteFiles) {
+    if (isConflictRemoteKey(file.key)) conflictFiles.push(file);
+    else remoteByKey.set(file.key, file);
+  }
+  const tombstoneByNoteId = new Map();
+  for (const tombstone of tombstones || []) {
+    if (tombstone && tombstone.noteId) tombstoneByNoteId.set(tombstone.noteId, tombstone);
+  }
+  const plans = [];
+  const claimed = new Set();
+  const baselineByRemoteKey = new Map();
+  for (const [noteId, baseline] of Object.entries(baselines || {})) {
+    baselineByRemoteKey.set(baseline.remoteKey || noteId, baseline);
+  }
+  for (const note of localNotes) {
+    const base = baselines[note.noteId] || null;
+    const remoteKey = base?.remoteKey || note.remoteKey || note.noteId;
+    const remote = remoteByKey.get(remoteKey) || null;
+    plans.push(planNoteSync({
+      noteId: note.noteId,
+      local: note,
+      remote,
+      base,
+      remoteKey,
+      tombstone: tombstoneByNoteId.get(note.noteId) || null,
+    }));
+    claimed.add(note.noteId);
+    claimed.add(remoteKey);
+  }
+  for (const [key, remote] of remoteByKey) {
+    if (claimed.has(key)) continue;
+    plans.push(planNoteSync({
+      noteId: key,
+      local: null,
+      remote,
+      base: baselines[key] || baselineByRemoteKey.get(key) || null,
+      remoteKey: key,
+      tombstone: tombstoneByNoteId.get(key) || null,
+    }));
+  }
+  return { plans, conflictFiles };
 }
 
 /**

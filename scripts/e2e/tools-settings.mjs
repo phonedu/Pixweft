@@ -1204,7 +1204,7 @@ export async function run(ctx) {
         localStorage.removeItem("pixeltool:sync:v2:secrets");
       });
       const requests = [];
-      const routePattern = "**/api/v5/repos/owner/repo/contents/projects**";
+      const routePattern = "**/api/v5/repos/owner/repo/contents/**";
       await page.route(routePattern, async (route) => {
         const request = route.request();
         requests.push({ method: request.method(), url: request.url() });
@@ -1298,10 +1298,19 @@ export async function run(ctx) {
       // Phone layout: Home stays on screen behind the settings dialog.
       await page.setViewportSize({ width: 390, height: 844 });
       const remoteBase64 = Buffer.from(remoteBytes).toString("base64");
-      const routePattern = "**/api/v5/repos/owner/repo/contents/projects**";
+      const routePattern = "**/api/v5/repos/owner/repo/contents/**";
       await page.route(routePattern, async (route) => {
         const request = route.request();
         const headers = { "access-control-allow-origin": "*" };
+        if (request.url().includes("/contents/notes")) {
+          await route.fulfill({
+            status: request.method() === "GET" ? 200 : 200,
+            contentType: "application/json",
+            headers,
+            body: JSON.stringify(request.method() === "GET" ? [] : { sha: "notes-sha" }),
+          });
+          return;
+        }
         const isDir = /\/contents\/projects(\?|$)/.test(request.url());
         if (request.method() === "GET") {
           await route.fulfill({
@@ -1364,7 +1373,7 @@ export async function run(ctx) {
         localStorage.removeItem("pixeltool:sync:v2:state");
         localStorage.removeItem("pixeltool:sync:v2:secrets");
       });
-      const routePattern = "**/api/v5/repos/owner/repo/contents/projects**";
+      const routePattern = "**/api/v5/repos/owner/repo/contents/**";
       await page.route(routePattern, async (route) => {
         const request = route.request();
         const headers = { "access-control-allow-origin": "*" };
@@ -1621,7 +1630,7 @@ export async function run(ctx) {
       await waitSession(page);
       let shaSeq = 0;
       const cloud = new Map();
-      const routePattern = "**/api/v5/repos/owner/repo/contents/projects**";
+      const routePattern = "**/api/v5/repos/owner/repo/contents/**";
       await page.route(routePattern, async (route) => {
         const request = route.request();
         const headers = { "access-control-allow-origin": "*" };

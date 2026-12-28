@@ -85,7 +85,7 @@ function firstTag(block, name) {
 }
 
 /** Parse a WebDAV multistatus XML body without depending on DOMParser. */
-export function parseWebDavList(xml, baseUrl) {
+export function parseWebDavList(xml, baseUrl, ext = '.pxproj') {
   const out = [];
   const responseRe = /<(?:[A-Za-z0-9_-]+:)?response\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?response>/gi;
   for (const match of String(xml || '').matchAll(responseRe)) {
@@ -105,8 +105,8 @@ export function parseWebDavList(xml, baseUrl) {
     } catch {
       continue;
     }
-    if (!name.endsWith('.pxproj')) continue;
-    const key = name.slice(0, -'.pxproj'.length);
+    if (!name.endsWith(ext) || name === SYNC_LIBRARY_META_FILE) continue;
+    const key = name.slice(0, -ext.length);
     if (!ID_RE.test(key)) continue;
     const sha = normalizeEtag(firstTag(block, 'getetag'));
     if (!sha) continue;
@@ -143,6 +143,7 @@ export function createWebDavProvider({
   password,
   fetchImpl = globalThis.fetch,
   remoteDir = SYNC_REMOTE_DIR,
+  ext = '.pxproj',
   maxBytes = SYNC_MAX_BYTES,
   timeoutMs = SYNC_TIMEOUT_MS,
 } = {}) {
@@ -152,6 +153,9 @@ export function createWebDavProvider({
   }
   if (typeof fetchImpl !== 'function') {
     throw new SyncError(SYNC_ERROR.NETWORK, '当前环境没有 fetch');
+  }
+  if (!/^\.[A-Za-z0-9]{1,16}$/.test(ext)) {
+    throw new SyncError(SYNC_ERROR.INVALID, '同步文件扩展名非法');
   }
   const dir = String(remoteDir || SYNC_REMOTE_DIR).replace(/^\/+|\/+$/g, '') || SYNC_REMOTE_DIR;
   const segments = dir.split('/');
@@ -181,7 +185,7 @@ export function createWebDavProvider({
 
   function fileUrl(key) {
     if (!ID_RE.test(key)) throw new SyncError(SYNC_ERROR.REMOTE, '同步 key 含非法字符');
-    return `${dirPath}/${encodeURIComponent(`${key}.pxproj`)}`;
+    return `${dirPath}/${encodeURIComponent(`${key}${ext}`)}`;
   }
 
   async function ensureDir() {
@@ -222,7 +226,7 @@ export function createWebDavProvider({
     }
     if (!res.ok) throw errorFor(res.status, '列目录');
     const xml = await res.text();
-    return parseWebDavList(xml, endpoint);
+    return parseWebDavList(xml, endpoint, ext);
   }
 
   async function get(key) {
@@ -367,5 +371,5 @@ export function createWebDavProvider({
     provider: 'webdav',
   });
 
-  return { list, get, put, remove, getLibraryMeta, putLibraryMeta, probe, capabilities, url: endpoint, dir };
+  return { list, get, put, remove, getLibraryMeta, putLibraryMeta, probe, capabilities, url: endpoint, dir, ext };
 }

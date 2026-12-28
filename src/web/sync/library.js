@@ -19,6 +19,7 @@ export const LIBRARY_ACTION = Object.freeze({
 export const SKIP_REASON = Object.freeze({
   'local-deleted': '本地已删除，未传播到云端',
   'remote-missing': '云端缺失，未自动重建',
+  tombstone: '本机已删除，不自动复活',
   deferred: '有未保存改动，本次跳过',
   'open-in-background': '在后台标签打开，未覆盖；关闭该标签后再同步',
 });
@@ -43,6 +44,8 @@ export function classifyPlan(plan) {
       return { kind: LIBRARY_ACTION.CONFLICT, reason: plan.reason || plan.action };
     case 'equal':
       return { kind: LIBRARY_ACTION.EQUAL, reason: plan.reason || plan.action };
+    case 'skip':
+      return { kind: LIBRARY_ACTION.SKIP, reason: plan.reason || 'skip' };
     case 'deferred':
       return {
         kind: LIBRARY_ACTION.SKIP,
@@ -185,5 +188,35 @@ export function previewItems(plans = [], names = {}) {
       name: names[plan.projectId] || plan.projectId,
       kind,
       text: previewText(kind, plan),
+    }));
+}
+
+function notePreviewText(kind, plan) {
+  switch (kind) {
+    case LIBRARY_ACTION.UPLOAD:
+      return plan.action === 'create' ? '上传到云端' : '上传本地改动';
+    case LIBRARY_ACTION.IMPORT:
+      return '从云端导入为新笔记';
+    case LIBRARY_ACTION.DOWNLOAD:
+      return '用云端版本更新本机';
+    case LIBRARY_ACTION.CONFLICT:
+      return '双方都改过：保留冲突副本';
+    case LIBRARY_ACTION.SKIP:
+      return skipReason(plan);
+    default:
+      return '无需处理';
+  }
+}
+
+/** First-sync preview rows for notes; same shape as project previewItems. */
+export function previewNoteItems(plans = [], names = {}) {
+  return plans
+    .map((plan) => ({ plan, kind: classifyPlan(plan).kind }))
+    .filter(({ kind }) => kind !== LIBRARY_ACTION.EQUAL)
+    .map(({ plan, kind }) => ({
+      noteId: plan.noteId,
+      name: names[plan.noteId] || plan.noteId,
+      kind,
+      text: notePreviewText(kind, plan),
     }));
 }

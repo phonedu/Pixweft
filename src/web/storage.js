@@ -615,6 +615,8 @@ export async function listNotes() {
       createdAt: rec.createdAt || rec.updatedAt || 0,
       updatedAt: rec.updatedAt || 0,
       refs: Array.isArray(rec.refs) ? rec.refs : [],
+      conflict: Boolean(rec.conflict),
+      conflictOf: rec.conflictOf || null,
     }))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
@@ -679,6 +681,32 @@ export async function saveNote(record, expectedUpdatedAt = null) {
       };
     };
     tx.oncomplete = () => resolve(updatedAt);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Save a read-only conflict copy row. Never collides with a normal note id. */
+export async function saveConflictCopy(record) {
+  if (!record || !record.id || !record.conflictOf) throw new Error('冲突副本缺少 id');
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTES], 'readwrite');
+    const createdAt = Number(record.createdAt) || Number(record.updatedAt) || Date.now();
+    const updatedAt = Number(record.updatedAt) || createdAt;
+    tx.objectStore(NOTES).put({
+      ...record,
+      id: record.id,
+      conflict: true,
+      conflictOf: record.conflictOf,
+      title: typeof record.title === 'string' ? record.title : '',
+      excerpt: typeof record.excerpt === 'string' ? record.excerpt : '',
+      fallbackTitle: typeof record.fallbackTitle === 'string' ? record.fallbackTitle : '',
+      createdAt,
+      updatedAt,
+      refs: Array.isArray(record.refs) ? record.refs : [],
+    });
+    tx.oncomplete = () => resolve(record.id);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });
