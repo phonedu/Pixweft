@@ -10,7 +10,7 @@
 
 - `playwright`（开发/测试依赖，Apache-2.0）仅用于浏览器验收，不随 Web 壳发布。
 - `esbuild`（开发依赖，MIT）仅用于生成 `src/web/vendor/lexical.mjs`，不随 Web 壳发布。
-- **Lexical 0.54.0**（`lexical`、`@lexical/extension`、`@lexical/rich-text`、`@lexical/history`，MIT；传递依赖 `@preact/signals-core`，MIT）已打入 `src/web/vendor/lexical.mjs` 随 Web 壳分发，仅在打开笔记页时懒加载；版本与许可横幅见产物文件头；许可全文见 `src/web/vendor/LICENSE.lexical.txt` 与 `src/web/vendor/LICENSE.signals-core.txt`。
+- **Lexical 0.54.0**（`lexical`、`@lexical/extension`、`@lexical/rich-text`、`@lexical/history`、`@lexical/list`、`@lexical/link`、`@lexical/code`，MIT；传递依赖 `@preact/signals-core`，MIT）已打入 `src/web/vendor/lexical.mjs` 随 Web 壳分发，仅在打开笔记页时懒加载；版本与许可横幅见产物文件头；许可全文见 `src/web/vendor/LICENSE.lexical.txt` 与 `src/web/vendor/LICENSE.signals-core.txt`。
 - 除上述 vendor 单文件外，Web/PWA 壳无运行时第三方 JS 框架或打包依赖。
 
 ## 图标与字体

@@ -20,6 +20,9 @@ const entry = [
   "export { configExtension, defineExtension } from '@lexical/extension';",
   "export * from '@lexical/rich-text';",
   "export * from '@lexical/history';",
+  "export * from '@lexical/list';",
+  "export * from '@lexical/link';",
+  "export * from '@lexical/code';",
 ].join('\n');
 
 const result = await build({

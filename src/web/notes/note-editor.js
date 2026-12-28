@@ -38,10 +38,35 @@ import {
   COMMAND_PRIORITY_HIGH,
   DecoratorNode,
   ParagraphNode,
+  HeadingNode,
+  $createHeadingNode,
+  $isHeadingNode,
+  QuoteNode,
+  $createQuoteNode,
+  $isQuoteNode,
+  HorizontalRuleNode,
+  $createHorizontalRuleNode,
+  $isHorizontalRuleNode,
+  ListNode,
+  ListItemNode,
+  $createListNode,
+  $createListItemNode,
+  $isListNode,
+  $isListItemNode,
+  LinkNode,
+  $createLinkNode,
+  $isLinkNode,
+  $toggleLink,
+  CodeNode,
+  $createCodeNode,
+  $isCodeNode,
 } from '../vendor/lexical.mjs';
 
 const pidState = createState('pid', {
   parse: (value) => (typeof value === 'string' ? value : ''),
+});
+const listIndentState = createState('listIndent', {
+  parse: (value) => (Number.isInteger(value) && value >= 0 && value <= 5 ? value : 0),
 });
 
 const PASTE_SOFT_LIMIT = 256 * 1024;
@@ -61,6 +86,95 @@ function $pid(node) {
 function $setPid(node, pid) {
   $setState(node, pidState, pid || '');
   return node;
+}
+
+function $listIndent(node) {
+  if (!node) return 0;
+  const value = $getState(node, listIndentState);
+  return Number.isInteger(value) ? value : 0;
+}
+
+function $setListIndent(node, indent) {
+  const value = Number.isInteger(indent) ? Math.max(0, Math.min(5, indent)) : 0;
+  $setState(node, listIndentState, value);
+  return node;
+}
+
+function $runsToInline(parent, runs) {
+  for (const run of Array.isArray(runs) ? runs : []) {
+    if (!run || typeof run.text !== 'string' || !run.text) continue;
+    const marks = Array.isArray(run.marks) ? run.marks : [];
+    const link = marks.includes('link') && typeof run.href === 'string' && run.href;
+    const segments = run.text.split('\n');
+    const makeText = (text) => {
+      const node = $createTextNode(text);
+      if (marks.includes('bold')) node.toggleFormat('bold');
+      if (marks.includes('italic')) node.toggleFormat('italic');
+      if (marks.includes('strike')) node.toggleFormat('strikethrough');
+      if (marks.includes('code')) node.toggleFormat('code');
+      return node;
+    };
+    const appendOne = (target, text) => {
+      if (text) target.append(makeText(text));
+    };
+    for (let i = 0; i < segments.length; i += 1) {
+      if (link) {
+        const anchor = $createLinkNode(run.href);
+        appendOne(anchor, segments[i]);
+        if (anchor.getChildrenSize()) parent.append(anchor);
+      } else {
+        appendOne(parent, segments[i]);
+      }
+      if (i < segments.length - 1) parent.append($createLineBreakNode());
+    }
+  }
+}
+
+function $marksOfText(node) {
+  const marks = [];
+  if (node.hasFormat('bold')) marks.push('bold');
+  if (node.hasFormat('italic')) marks.push('italic');
+  if (node.hasFormat('strikethrough')) marks.push('strike');
+  if (node.hasFormat('code')) marks.push('code');
+  return marks;
+}
+
+function $runsFromInline(parent) {
+  const runs = [];
+  const push = (text, marks, href) => {
+    if (!text) return;
+    const last = runs[runs.length - 1];
+    const lastMarks = last && Array.isArray(last.marks) ? last.marks : [];
+    const sameMarks = last && lastMarks.length === marks.length
+      && lastMarks.every((mark, index) => mark === marks[index]);
+    if (last && sameMarks && (last.href || null) === (href || null)) {
+      last.text += text;
+      return;
+    }
+    const run = { text };
+    if (marks.length) run.marks = marks.slice();
+    if (href) run.href = href;
+    runs.push(run);
+  };
+  const walk = (node, href) => {
+    if ($isTextNode(node)) {
+      const marks = $marksOfText(node);
+      if (href) marks.push('link');
+      push(node.getTextContent(), marks, href);
+    } else if ($isLineBreakNode(node)) {
+      push('\n', [], null);
+    } else if ($isLinkNode(node)) {
+      for (const child of node.getChildren()) walk(child, node.getURL());
+    } else if ($isElementNode(node)) {
+      for (const child of node.getChildren()) walk(child, href);
+    }
+  };
+  for (const child of parent.getChildren()) walk(child, null);
+  return runs;
+}
+
+function $runsPlainText(runs) {
+  return (Array.isArray(runs) ? runs : []).map((run) => (run && typeof run.text === 'string' ? run.text : '')).join('');
 }
 
 function statusText(status) {
@@ -386,27 +500,59 @@ function $hydrateDoc(root, doc, extras = null) {
     let pid = typeof block.id === 'string' && block.id ? block.id : '';
     if (!pid || seenPids.has(pid)) pid = newId();
     seenPids.add(pid);
-    if (block.type === 'text') {
-      // Keep unknown fields on known blocks so a save writes them back.
-      if (extras instanceof Map) {
-        const extra = {};
-        const known = Array.isArray(block.runs) ? ['id', 'type', 'runs'] : ['id', 'type', 'text'];
-        for (const key of Object.keys(block)) {
-          if (!known.includes(key)) extra[key] = block[key];
-        }
-        if (Object.keys(extra).length) extras.set(pid, extra);
+    const saveExtras = (known) => {
+      if (!(extras instanceof Map)) return;
+      const extra = {};
+      for (const key of Object.keys(block)) {
+        if (!known.includes(key)) extra[key] = block[key];
       }
+      if (Object.keys(extra).length) extras.set(pid, extra);
+    };
+    if (block.type === 'text' || (block.type === 'text' && block.text)) {
+      const known = Array.isArray(block.runs) ? ['id', 'type', 'runs'] : ['id', 'type', 'text'];
+      saveExtras(known);
       const p = $createParagraphNode();
       $setPid(p, pid);
-      const text = Array.isArray(block.runs)
-        ? block.runs.map((run) => (run && typeof run.text === 'string' ? run.text : '')).join('')
-        : (typeof block.text === 'string' ? block.text : '');
-      const segments = text.split('\n');
-      for (let i = 0; i < segments.length; i += 1) {
-        if (segments[i]) p.append($createTextNode(segments[i]));
-        if (i < segments.length - 1) p.append($createLineBreakNode());
-      }
+      const runs = Array.isArray(block.runs)
+        ? block.runs
+        : (typeof block.text === 'string' && block.text ? [{ text: block.text }] : []);
+      $runsToInline(p, runs);
       root.append(p);
+    } else if (block.type === 'heading') {
+      saveExtras(['id', 'type', 'level', 'runs']);
+      const level = Number.isInteger(block.level) && block.level >= 1 && block.level <= 6 ? block.level : 1;
+      const node = $createHeadingNode(`h${level}`);
+      $setPid(node, pid);
+      $runsToInline(node, block.runs);
+      root.append(node);
+    } else if (block.type === 'list' || block.type === 'todo') {
+      saveExtras(block.type === 'todo' ? ['id', 'type', 'checked', 'indent', 'runs'] : ['id', 'type', 'ordered', 'indent', 'runs']);
+      const listType = block.type === 'todo' ? 'check' : (block.ordered ? 'number' : 'bullet');
+      const list = $createListNode(listType);
+      $setPid(list, pid);
+      $setListIndent(list, Number.isInteger(block.indent) ? block.indent : 0);
+      const item = $createListItemNode(undefined, block.type === 'todo' ? Boolean(block.checked) : undefined);
+      $setPid(item, pid);
+      $runsToInline(item, block.runs);
+      list.append(item);
+      root.append(list);
+    } else if (block.type === 'quote') {
+      saveExtras(['id', 'type', 'runs']);
+      const node = $createQuoteNode();
+      $setPid(node, pid);
+      $runsToInline(node, block.runs);
+      root.append(node);
+    } else if (block.type === 'code') {
+      saveExtras(['id', 'type', 'language', 'text']);
+      const code = $createCodeNode(typeof block.language === 'string' && block.language ? block.language : undefined);
+      $setPid(code, pid);
+      if (typeof block.text === 'string' && block.text) code.append($createTextNode(block.text));
+      root.append(code);
+    } else if (block.type === 'divider') {
+      saveExtras(['id', 'type']);
+      const rule = $createHorizontalRuleNode();
+      $setPid(rule, pid);
+      root.append(rule);
     } else if (block.type === 'snapshot') {
       if (extras instanceof Map) {
         const extra = {};
@@ -454,7 +600,17 @@ export async function createNoteEditor(container, doc, host) {
 
   const editor = createEditor({
     namespace: 'pixweft-notes',
-    nodes: [SnapshotNode, UnsupportedNode],
+    nodes: [
+      SnapshotNode,
+      UnsupportedNode,
+      HeadingNode,
+      QuoteNode,
+      HorizontalRuleNode,
+      ListNode,
+      ListItemNode,
+      CodeNode,
+      LinkNode,
+    ],
     onError: (error) => {
       // Lexical errors should never silently corrupt the page; surface in console.
       if (typeof console !== 'undefined' && console.error) console.error('[notes]', error);
@@ -464,12 +620,18 @@ export async function createNoteEditor(container, doc, host) {
   registerRichText(editor);
   registerHistory(editor, createEmptyHistoryState(), 500);
 
-  // Every paragraph/snapshot/unsupported node keeps a stable notes block id.
+  // Every block keeps a stable notes block id.
   const ensurePidTransform = (node) => {
     if (!$pid(node)) $setPid(node, newId());
   };
   const unregisterTransforms = [
     editor.registerNodeTransform(ParagraphNode, ensurePidTransform),
+    editor.registerNodeTransform(HeadingNode, ensurePidTransform),
+    editor.registerNodeTransform(QuoteNode, ensurePidTransform),
+    editor.registerNodeTransform(HorizontalRuleNode, ensurePidTransform),
+    editor.registerNodeTransform(ListNode, ensurePidTransform),
+    editor.registerNodeTransform(ListItemNode, ensurePidTransform),
+    editor.registerNodeTransform(CodeNode, ensurePidTransform),
     editor.registerNodeTransform(SnapshotNode, ensurePidTransform),
     editor.registerNodeTransform(UnsupportedNode, ensurePidTransform),
   ];
@@ -491,6 +653,8 @@ export async function createNoteEditor(container, doc, host) {
   let savedSelection = null;
   let lastActiveBlockId = null;
   let rafId = 0;
+  let formatRaf = 0;
+  let lastFormatJson = '';
   let lastReport = { blockId: null, rect: null };
   let blurTimer = null;
 
@@ -623,6 +787,7 @@ export async function createNoteEditor(container, doc, host) {
   const unregisterUpdate = editor.registerUpdateListener(({ tags, dirtyElements, dirtyLeaves }) => {
     if (destroyed) return;
     syncDecorators();
+    scheduleFormatState();
     if (suppressChange || composing) return;
     if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
       scheduleReportActive();
@@ -661,7 +826,18 @@ export async function createNoteEditor(container, doc, host) {
     const mod = event.ctrlKey || event.metaKey;
     if (mod && !event.altKey) {
       const key = (event.key || '').toLowerCase();
-      if (key === 'b' || key === 'i' || key === 'u') {
+      let mark = null;
+      if (key === 'b') mark = 'bold';
+      else if (key === 'i') mark = 'italic';
+      else if (key === 'e') mark = 'code';
+      else if (key === 's' && event.shiftKey) mark = 'strike';
+      if (mark) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        formatText(mark);
+        return;
+      }
+      if (key === 'u') {
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
@@ -721,7 +897,6 @@ export async function createNoteEditor(container, doc, host) {
   const cleanups = [
     unregisterUpdate,
     ...unregisterTransforms,
-    editor.registerCommand(FORMAT_TEXT_COMMAND, () => true, COMMAND_PRIORITY_HIGH),
     editor.registerCommand(PASTE_COMMAND, (event) => {
       let text = '';
       try {
@@ -905,6 +1080,7 @@ export async function createNoteEditor(container, doc, host) {
     if (destroyed) return;
     if (document.activeElement === container || container.contains(document.activeElement)) {
       scheduleReportActive();
+      scheduleFormatState();
     }
   };
   const keepsActive = (node) => Boolean(
@@ -949,10 +1125,33 @@ export async function createNoteEditor(container, doc, host) {
         if (!pid || usedPids.has(pid)) pid = fallbackPidFor(child.getKey());
         usedPids.add(pid);
         if ($isParagraphNode(child)) {
-          const parts = [];
-          collectText(child, parts);
-          const text = parts.join('');
-          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', runs: text ? [{ text }] : [] });
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', runs: $runsFromInline(child) });
+        } else if ($isHeadingNode(child)) {
+          const match = /^h([1-6])$/.exec(child.getTag());
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'heading', level: match ? Number(match[1]) : 1, runs: $runsFromInline(child) });
+        } else if ($isQuoteNode(child)) {
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'quote', runs: $runsFromInline(child) });
+        } else if ($isListNode(child)) {
+          const listType = child.getListType();
+          const indent = $listIndent(child);
+          const items = child.getChildren().filter($isListItemNode);
+          const listId = pid;
+          items.forEach((item, index) => {
+            const itemId = index === 0 ? listId : ($pid(item) || fallbackPidFor(item.getKey()));
+            const runs = $runsFromInline(item);
+            if (listType === 'check') {
+              blocks.push({ ...(blockExtras.get(listId) || {}), id: itemId, type: 'todo', checked: Boolean(item.getChecked()), indent, runs });
+            } else {
+              blocks.push({ ...(blockExtras.get(listId) || {}), id: itemId, type: 'list', ordered: listType === 'number', indent, runs });
+            }
+          });
+          if (!items.length) {
+            blocks.push({ ...(blockExtras.get(listId) || {}), id: listId, type: 'list', ordered: listType === 'number', indent, runs: [] });
+          }
+        } else if ($isCodeNode(child)) {
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'code', language: child.getLanguage() || '', text: child.getTextContent() || '' });
+        } else if ($isHorizontalRuleNode(child)) {
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'divider' });
         } else if (child instanceof SnapshotNode) {
           blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'snapshot', ref: child.getRefId() });
         } else if (child instanceof UnsupportedNode) {
@@ -1138,11 +1337,187 @@ export async function createNoteEditor(container, doc, host) {
     scheduleReportActive();
   }
 
+  function formatText(mark) {
+    if (destroyed) return;
+    const lexicalFormat = { bold: 'bold', italic: 'italic', strike: 'strikethrough', code: 'code' }[mark];
+    if (!lexicalFormat) return;
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, lexicalFormat);
+    scheduleReportActive();
+    scheduleFormatState();
+  }
+
+  function setLink(href) {
+    if (destroyed) return;
+    editor.update(() => {
+      const sel = $getSelection();
+      if (!$isRangeSelection(sel)) return;
+      $toggleLink(href ? String(href) : null);
+    }, { discrete: true });
+    scheduleReportActive();
+    scheduleFormatState();
+  }
+
+  function setBlockType(type, attrs = {}) {
+    if (destroyed) return;
+    let focusPid = null;
+    editor.update(() => {
+      const sel = $getSelection();
+      if (!$isRangeSelection(sel)) return;
+      const anchorNode = sel.anchor.getNode ? sel.anchor.getNode() : $getNodeByKey(sel.anchor.key);
+      let top = anchorNode;
+      while (top && top.getParent() && top.getParent().getType() !== 'root') top = top.getParent();
+      if (!top || !top.getParent() || top.getParent().getType() !== 'root') return;
+      const pidValue = $pid(top) || newId();
+      let runs = [];
+      let codeText = '';
+      if ($isListNode(top)) {
+        const item = top.getChildren().find($isListItemNode);
+        runs = item ? $runsFromInline(item) : [];
+      } else if ($isCodeNode(top)) {
+        codeText = top.getTextContent() || '';
+        runs = codeText ? [{ text: codeText }] : [];
+      } else if ($isParagraphNode(top) || $isHeadingNode(top) || $isQuoteNode(top)) {
+        runs = $runsFromInline(top);
+        codeText = $runsPlainText(runs);
+      } else {
+        return;
+      }
+      let replacement = null;
+      if (type === 'text') {
+        replacement = $createParagraphNode();
+        $runsToInline(replacement, runs);
+      } else if (type === 'heading') {
+        const level = Number.isInteger(attrs.level) && attrs.level >= 1 && attrs.level <= 6 ? attrs.level : 1;
+        replacement = $createHeadingNode(`h${level}`);
+        $runsToInline(replacement, runs);
+      } else if (type === 'list' || type === 'todo') {
+        const listType = type === 'todo' ? 'check' : (attrs.ordered ? 'number' : 'bullet');
+        replacement = $createListNode(listType);
+        $setListIndent(replacement, Number.isInteger(attrs.indent) ? attrs.indent : 0);
+        const item = $createListItemNode(undefined, type === 'todo' ? Boolean(attrs.checked) : undefined);
+        $setPid(item, pidValue);
+        $runsToInline(item, runs);
+        replacement.append(item);
+      } else if (type === 'quote') {
+        replacement = $createQuoteNode();
+        $runsToInline(replacement, runs);
+      } else if (type === 'code') {
+        replacement = $createCodeNode(typeof attrs.language === 'string' && attrs.language ? attrs.language : undefined);
+        if (codeText || runs.length) replacement.append($createTextNode(codeText || $runsPlainText(runs)));
+      } else if (type === 'divider') {
+        replacement = $createHorizontalRuleNode();
+      } else {
+        return;
+      }
+      $setPid(replacement, pidValue);
+      top.replace(replacement);
+      if (replacement.selectStart) replacement.selectStart();
+      focusPid = pidValue;
+    }, { discrete: true });
+    if (focusPid) lastActiveBlockId = focusPid;
+    scheduleReportActive();
+    scheduleFormatState();
+  }
+
+  function computeFormatState() {
+    const state = {
+      marks: [],
+      blockType: 'text',
+      blockAttrs: {},
+      linkHref: null,
+      canFormat: false,
+      selectionRect: null,
+    };
+    try {
+      editor.getEditorState().read(() => {
+        const sel = $getSelection();
+        if (!$isRangeSelection(sel)) return;
+        state.canFormat = true;
+        for (const [contract, lexical] of [['bold', 'bold'], ['italic', 'italic'], ['strike', 'strikethrough'], ['code', 'code']]) {
+          if (sel.hasFormat(lexical)) state.marks.push(contract);
+        }
+        const anchor = sel.anchor.getNode ? sel.anchor.getNode() : $getNodeByKey(sel.anchor.key);
+        let cur = anchor;
+        while (cur) {
+          if ($isLinkNode(cur)) {
+            state.marks.push('link');
+            state.linkHref = cur.getURL() || null;
+            break;
+          }
+          cur = cur.getParent();
+        }
+        let top = anchor;
+        while (top && top.getParent() && top.getParent().getType() !== 'root') top = top.getParent();
+        if (!top) return;
+        if ($isParagraphNode(top)) state.blockType = 'text';
+        else if ($isHeadingNode(top)) {
+          state.blockType = 'heading';
+          const match = /^h([1-6])$/.exec(top.getTag());
+          state.blockAttrs = { level: match ? Number(match[1]) : 1 };
+        } else if ($isListNode(top)) {
+          const listType = top.getListType();
+          const item = top.getChildren().find($isListItemNode);
+          state.blockType = listType === 'check' ? 'todo' : 'list';
+          state.blockAttrs = {
+            ordered: listType === 'number',
+            indent: $listIndent(top),
+            checked: item ? Boolean(item.getChecked()) : false,
+          };
+        } else if ($isQuoteNode(top)) state.blockType = 'quote';
+        else if ($isCodeNode(top)) state.blockType = 'code';
+        else if ($isHorizontalRuleNode(top)) state.blockType = 'divider';
+        else if (top instanceof SnapshotNode) state.blockType = 'snapshot';
+        else if (top instanceof UnsupportedNode) state.blockType = 'unsupported';
+      });
+    } catch {
+      return state;
+    }
+    try {
+      const selection = window.getSelection();
+      if (selection && selection.rangeCount && !selection.isCollapsed) {
+        const range = selection.getRangeAt(0);
+        if (container.contains(range.startContainer) || container.contains(range.endContainer)) {
+          const rect = range.getBoundingClientRect();
+          if (rect && (rect.width || rect.height)) {
+            state.selectionRect = {
+              left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+              width: rect.width, height: rect.height,
+            };
+          }
+        }
+      }
+    } catch { /* selection rect is best-effort */ }
+    return state;
+  }
+
+  function getFormatState() {
+    return computeFormatState();
+  }
+
+  function emitFormatState() {
+    if (destroyed || !runtime || typeof runtime.onFormatStateChange !== 'function') return;
+    const state = computeFormatState();
+    const json = JSON.stringify(state);
+    if (json === lastFormatJson) return;
+    lastFormatJson = json;
+    runtime.onFormatStateChange(state);
+  }
+
+  function scheduleFormatState() {
+    if (destroyed || formatRaf) return;
+    formatRaf = requestAnimationFrame(() => {
+      formatRaf = 0;
+      emitFormatState();
+    });
+  }
+
   function destroy() {
     if (destroyed) return;
     destroyed = true;
     if (rafId) cancelAnimationFrame(rafId);
     rafId = 0;
+    if (formatRaf) cancelAnimationFrame(formatRaf);
+    formatRaf = 0;
     if (compositionTimer) clearTimeout(compositionTimer);
     if (blurTimer) clearTimeout(blurTimer);
     compositionTimer = null;
@@ -1180,6 +1555,10 @@ export async function createNoteEditor(container, doc, host) {
     getLastBlockId,
     undo,
     redo,
+    formatText,
+    setLink,
+    setBlockType,
+    getFormatState,
     refreshRefs,
     rememberSelection,
     refocus,

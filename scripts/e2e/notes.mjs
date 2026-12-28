@@ -570,11 +570,9 @@ export async function run(ctx) {
       await page.keyboard.press("Control+b");
       await page.keyboard.type("!");
       rec = await waitNote(page, noteId, (item) => noteText(item) === "AB中文Z拼 尾巴!", "format shortcut + typing saved");
-      const plain = await page.evaluate(() => {
-        const root = document.querySelector(".note-editor-root");
-        return root.querySelector("b,strong,[style*='font-weight']") === null;
-      });
-      assert(plain, "bold shortcut must not introduce inline formatting in M1");
+      const savedRuns = docOf(rec).blocks[0].runs || [];
+      assert(savedRuns.some((run) => run.text.includes("!") && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "bold shortcut should persist a bold mark on the following text");
 
       const beforeUndo = noteText(rec);
       await page.keyboard.press("Control+z");
