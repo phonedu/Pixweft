@@ -16,6 +16,18 @@ import { ICONS, LAYER_COLORS, svg } from './glyphs.js';
 
 let timelineGeneration = 0;
 
+function paintTimelineLayerThumbnail(canvas, index) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx || !state.session) return;
+  const size = canvas.width;
+  try {
+    const rgba = state.session.layer_thumbnail(index, ui.frame, size);
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), size, size), 0, 0);
+  } catch {
+    // A layer removed between rebuild and paint keeps the checker tile.
+  }
+}
+
 function paintFrameThumbnail(canvas, index, size = 36) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -107,7 +119,7 @@ export function refreshTags() {
   const track = document.createElement('div');
   track.className = 'tag-track';
   const grid = $('#timeline-grid');
-  const layerW = Number.parseFloat(grid?.style.getPropertyValue('--tl-layer-w')) || (narrowScreen() ? 120 : 160);
+  const layerW = Number.parseFloat(grid?.style.getPropertyValue('--tl-layer-w')) || (narrowScreen() ? 140 : 160);
   const frameW = Number.parseFloat(grid?.style.getPropertyValue('--tl-frame-w')) || (narrowScreen() ? 48 : 56);
   const frameCount = Math.max(1, frameList().length);
   track.style.width = `${layerW + frameCount * frameW}px`;
@@ -694,7 +706,7 @@ export function refreshTimeline() {
   if (ui.frame < 0) ui.frame = 0;
 
   const narrow = narrowScreen();
-  const layerW = narrow ? 120 : 160;
+  const layerW = narrow ? 140 : 160;
   const frameW = narrow ? 48 : 56;
   grid.textContent = '';
   grid.style.gridTemplateColumns = `${layerW}px repeat(${count}, ${frameW}px)`;
@@ -760,11 +772,21 @@ export function refreshTimeline() {
       folder.className = 'tl-folder';
       folder.innerHTML = svg(ICONS.folder, 12);
       head.appendChild(folder);
-    } else if (layer.color != null) {
-      const dot = document.createElement('span');
-      dot.className = 'tl-dot';
-      dot.style.background = LAYER_COLORS[layer.color];
-      head.appendChild(dot);
+    } else {
+      const thumb = document.createElement('canvas');
+      thumb.className = 'tl-thumb';
+      const thumbSize = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(pointer: coarse)').matches ? 24 : 22;
+      thumb.width = thumbSize;
+      thumb.height = thumbSize;
+      thumb.setAttribute('aria-hidden', 'true');
+      head.appendChild(thumb);
+      if (layer.color != null) {
+        const dot = document.createElement('span');
+        dot.className = 'tl-dot';
+        dot.style.background = LAYER_COLORS[layer.color];
+        head.appendChild(dot);
+      }
     }
     const name = document.createElement('span');
     name.className = 'tl-name';
@@ -847,6 +869,16 @@ export function refreshTimeline() {
   }
   updateTimelineInspector();
   updateTimelineFooter();
+  // Deferred so large layer stacks / frame adds only paint the final rebuild.
+  setTimeout(() => {
+    if (generation !== timelineGeneration || !state.session) return;
+    grid.querySelectorAll('.tl-layer-row').forEach((row) => {
+      const canvas = row.querySelector('canvas.tl-thumb');
+      if (!canvas) return;
+      const index = Number(row.dataset.layer);
+      if (Number.isInteger(index)) paintTimelineLayerThumbnail(canvas, index);
+    });
+  }, 0);
 }
 let framePointerDrag = null;
 let suppressFrameClick = false;

@@ -156,6 +156,8 @@ export function refreshActiveThumbnail() {
     const row = document.querySelector(`.layer-row[data-id="${CSS.escape(ui.layerId)}"]`);
     const canvas = row?.querySelector('canvas.thumb');
     if (canvas) paintThumbnail(canvas, index);
+    const tlCanvas = document.querySelector(`.tl-layer-row[data-layer="${index}"] canvas.tl-thumb`);
+    if (tlCanvas) paintThumbnail(tlCanvas, index, tlCanvas.width || 22);
   }, 120);
 }
 
@@ -167,6 +169,13 @@ export function refreshLayerThumbnails() {
     const index = layers.findIndex((layer) => layer.id === row.dataset.id);
     const canvas = row.querySelector('canvas.thumb');
     if (index >= 0 && canvas) paintThumbnail(canvas, index);
+  }
+  for (const row of document.querySelectorAll('.tl-layer-row[data-layer]')) {
+    const index = Number(row.dataset.layer);
+    const canvas = row.querySelector('canvas.tl-thumb');
+    if (Number.isInteger(index) && index >= 0 && canvas) {
+      paintThumbnail(canvas, index, canvas.width || 22);
+    }
   }
 }
 

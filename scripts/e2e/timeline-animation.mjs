@@ -477,6 +477,62 @@ export async function run(ctx) {
       assert(selected.frame === 0, "matrix cell did not select the frame");
       assert(selected.layerId === selected.layer, "matrix cell did not select the layer");
     });
+    await runStep("timeline layer rows show current-frame thumbnails", async () => {
+      await newCanvas(page, 8, 8, "timeline-thumbs");
+      await page.evaluate(() => window.__setTimelineOpen(true));
+      await page.locator("#layer-add").click();
+      await page.locator("#layer-group-add").click();
+      await page.waitForTimeout(240);
+      const shape = await page.evaluate(() => {
+        const layers = JSON.parse(window.__pt.session().layers_json());
+        return {
+          pixelLayers: layers.filter((layer) => !layer.isGroup).length,
+          groups: layers.filter((layer) => layer.isGroup).length,
+          thumbs: document.querySelectorAll("#timeline-grid .tl-layer-row canvas.tl-thumb").length,
+          folders: document.querySelectorAll("#timeline-grid .tl-layer-row .tl-folder").length,
+          target: layers.findIndex((layer) => !layer.isGroup),
+          thumbBox: (() => {
+            const c = document.querySelector("#timeline-grid .tl-layer-row canvas.tl-thumb");
+            return c ? { w: c.width, h: c.height } : null;
+          })(),
+        };
+      });
+      assert(shape.thumbs === shape.pixelLayers && shape.folders === shape.groups,
+        `timeline layer rows thumbnails/groups mismatch: ${JSON.stringify(shape)}`);
+      assert(shape.thumbBox && shape.thumbBox.w >= 20 && shape.thumbBox.w <= 24,
+        `timeline layer thumbnail size wrong: ${JSON.stringify(shape.thumbBox)}`);
+      const row = `#timeline-grid .tl-layer-row[data-layer="${shape.target}"]`;
+      await page.locator(`${row} .tl-layer`).click();
+      await page.locator('[data-tool="pencil"]').click();
+      await clickCanvasPixel(page, 1, 2);
+      await page.waitForFunction((selector) => {
+        const c = document.querySelector(`${selector} canvas.tl-thumb`);
+        if (!c) return false;
+        const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 0) return true;
+        return false;
+      }, row, { timeout: 5000 });
+      await page.locator("#frame-add").click();
+      await page.waitForTimeout(120);
+      const secondFrame = await page.evaluate(() => window.__pt.ui.frame);
+      assert(secondFrame === 1, `new frame was not selected: ${secondFrame}`);
+      await page.waitForFunction((selector) => {
+        const c = document.querySelector(`${selector} canvas.tl-thumb`);
+        if (!c) return false;
+        const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 0) return false;
+        return true;
+      }, row, { timeout: 5000 });
+      await page.locator('.frame-block[data-index="0"]').click();
+      await page.waitForFunction((selector) => {
+        const c = document.querySelector(`${selector} canvas.tl-thumb`);
+        if (!c) return false;
+        const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 0) return true;
+        return false;
+      }, row, { timeout: 5000 });
+      await page.evaluate(() => window.__setTimelineOpen(false));
+    });
     await runStep("timeline resizes, inspects cells and controls layers", async () => {
       await newCanvas(page, 8, 8, "timeline-chrome");
       await page.evaluate(() => window.__setTimelineOpen(true));

@@ -3845,6 +3845,7 @@ button.project-name { appearance: none; -webkit-appearance: none; border: 0; bac
 .tl-layer:hover { background: var(--state-hover); color: var(--text-primary); }
 .tl-layer.active { background: var(--state-selected); color: var(--brand-text); }
 .tl-layer .tl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-layer-row .tl-thumb { width: 22px; height: 22px; flex: none; border-radius: var(--radius-4); border: .5px solid var(--line-hairline); box-sizing: border-box; background: var(--checker-b); image-rendering: pixelated; }
 .tl-layer .tl-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .tl-layer .tl-folder { flex: none; display: inline-flex; color: var(--text-secondary); }
 .tl-layer.active .tl-folder { color: var(--brand-text); }
@@ -4076,6 +4077,7 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
 /* Remaining touch targets from the responsive review. */
 @media (pointer: coarse) {
   #btn-home, #btn-menu, #btn-more { width: var(--control-40); height: var(--control-40); }
+  .tl-layer-row .tl-thumb { width: 24px; height: 24px; }
   .tl-layer-row, .tl-cell { height: 36px; }
   .tag-track, .tag-chip { height: 32px; }
   .tag-strip { min-height: 36px; }
