@@ -24,7 +24,7 @@
 
 `npm run check:desktop`（完整桌面门禁）：在静态检查之外运行 `cargo clippy -p pixel-desktop --all-targets -- -D warnings` 与 `cargo test -p pixel-desktop --lib`（含诊断日志行校验、2 MB 轮转最多两份、`read_diag_files` 只保留两个固定文件中的合法行与 `~` 主目录缩写单测，共 16 项）；需要 Windows WebView2 或 Linux webkit2gtk/GTK 开发库。
 
-`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（`core-editor`、`selection-tools`、`home-projects`、`home-wide`、`timeline-animation`、`layers`、`interaction-guards`、`tools-settings`、`settings-mobile`、`typography`、`help-feedback`、`themes-backgrounds`、`canvas-tools`、`panel-capabilities`、`publish`、`ui-fixes`、`metadata-performance`）。当前包含 162 项检查（以脚本输出为准；帮助与反馈场景覆盖桌面/390px 诊断开关、脱敏记录、最近记录、可编辑 Markdown 预览、复制、ZIP 导出内容与不含最近记录时的导出、关于页运行日志入口、二次确认清除与其它 localStorage 键隔离；导出场景覆盖署名与溯源总开关关闭后不写水印/元数据/追踪 ID、交付档案仍保留作者许可与 390px 布局）。
+`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（`core-editor`、`selection-tools`、`home-projects`、`home-wide`、`timeline-animation`、`layers`、`interaction-guards`、`tools-settings`、`settings-mobile`、`typography`、`help-feedback`、`themes-backgrounds`、`canvas-tools`、`panel-capabilities`、`publish`、`ui-fixes`、`metadata-performance`）。当前包含 163 项检查（以脚本输出为准；帮助与反馈场景覆盖桌面/390px 诊断开关、脱敏记录、最近记录、可编辑 Markdown 预览、复制、ZIP 导出内容与不含最近记录时的导出、关于页运行日志入口、二次确认清除与其它 localStorage 键隔离；导出场景覆盖署名与溯源总开关关闭后不写水印/元数据/追踪 ID、交付档案仍保留作者许可与 390px 布局）。
 
 `npm run check:full` = `check` + `test:e2e`。门禁红即停；未执行的门禁不得写成通过。
 
