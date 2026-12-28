@@ -17,6 +17,7 @@ import * as typography from "./e2e/typography.mjs";
 import * as helpFeedback from "./e2e/help-feedback.mjs";
 import * as themesBackgrounds from "./e2e/themes-backgrounds.mjs";
 import * as canvasTools from "./e2e/canvas-tools.mjs";
+import * as panelCapabilities from "./e2e/panel-capabilities.mjs";
 import * as metadataPerformance from "./e2e/metadata-performance.mjs";
 import * as publishExport from "./e2e/publish.mjs";
 
@@ -118,6 +119,7 @@ async function main() {
     await helpFeedback.run(ctx);
     await themesBackgrounds.run(ctx);
     await canvasTools.run(ctx);
+    await panelCapabilities.run(ctx);
     await publishExport.run(ctx);
     await metadataPerformance.run(ctx);
 

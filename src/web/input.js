@@ -747,7 +747,8 @@ function dialogOpen() {
   return commandPaletteOpen() || !$('#loss-dialog').hidden || !$('#projects-dialog').hidden
     || !$('#settings-dialog').hidden || !$('#tag-dialog').hidden
     || !$('#new-dialog').hidden || !$('#canvas-dialog').hidden || !$('#export-dialog').hidden
-    || !$('#project-action-dialog').hidden || !$('#import-dialog').hidden;
+    || !$('#project-action-dialog').hidden || !$('#import-dialog').hidden
+    || !$('#project-info-dialog').hidden;
 }
 
 function onKeyDown(e) {
@@ -768,6 +769,7 @@ function onKeyDown(e) {
       else if (!$('#settings-dialog').hidden) $('#settings-dialog').hidden = true;
       else if (!$('#new-dialog').hidden) $('#new-cancel').click();
       else if (!$('#canvas-dialog').hidden) $('#canvas-dialog').hidden = true;
+      else if (!$('#project-info-dialog').hidden) $('#project-info-close').click();
       else {
         $('#projects-dialog').hidden = true;
         playPageEnter();
@@ -892,7 +894,7 @@ function backActionAvailable() {
   if (commandPaletteOpen()) return true;
   for (const id of [
     'loss-dialog', 'import-dialog', 'tag-dialog', 'export-dialog', 'new-dialog',
-    'canvas-dialog', 'project-action-dialog', 'settings-dialog',
+    'canvas-dialog', 'project-action-dialog', 'project-info-dialog', 'settings-dialog',
   ]) {
     if (overlayOpen(id)) return true;
   }
@@ -937,6 +939,10 @@ function closeTopBackLayer() {
   }
   if (!$('#project-action-dialog').hidden) {
     $('#project-action-cancel').click();
+    return true;
+  }
+  if (!$('#project-info-dialog').hidden) {
+    $('#project-info-close').click();
     return true;
   }
   if (!$('#settings-dialog').hidden) {
@@ -1024,7 +1030,7 @@ async function wireNativeBack() {
 function wireBackNavigation() {
   const ids = [
     'command-palette', 'loss-dialog', 'import-dialog', 'tag-dialog', 'export-dialog', 'new-dialog',
-    'canvas-dialog', 'project-action-dialog', 'settings-dialog', 'projects-dialog',
+    'canvas-dialog', 'project-action-dialog', 'project-info-dialog', 'settings-dialog', 'projects-dialog',
   ];
   const observer = new MutationObserver(() => syncBackGuard());
   for (const id of ids) {

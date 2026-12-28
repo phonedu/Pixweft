@@ -268,7 +268,7 @@
 /* B0 phones: the layers dock is a floating right card clamped between the
    one-layer height (min) and the four-layer height (max). It grows with its
    content between those two sizes, scrolls the layer list past four layers,
-   locks its own header and inspector, and keeps clear of the viewport and the
+   keeps the reference footer outside the scroll area, and keeps clear of the viewport and the
    timeline sheet when that opens. */
 @media (max-width: 480px) {
   #panels {
@@ -282,6 +282,11 @@
     box-shadow: var(--shadow-float);
     overflow: hidden;
   }
+  /* Keep the approved phone layer drawer rhythm (one layer = 292px,
+     four layers = 437px) after the layer controls moved to the 属性 tab. */
+  #panels[data-active-tab="layers"]:has(#layer-list > :nth-child(2)) { min-height: min(340px, var(--phone-panel-fit)); }
+  #panels[data-active-tab="layers"]:has(#layer-list > :nth-child(3)) { min-height: min(389px, var(--phone-panel-fit)); }
+  #panels[data-active-tab="layers"]:has(#layer-list > :nth-child(4)) { min-height: min(437px, var(--phone-panel-fit)); }
   #panels .panel {
     display: flex;
     flex: 1;
@@ -295,12 +300,15 @@
     padding: 0 var(--space-6) 0 var(--space-8);
   }
   #panels .panel-tab { height: var(--control-32); }
+  #panels[data-compact-tabs="1"] .panel-tab { min-width: var(--control-32); }
+  #panels .props-pane,
   #panels .color-pane,
   #panels .reference-pane {
     padding: var(--space-12);
     overflow-y: auto;
     scrollbar-width: none;
   }
+  #panels .props-pane::-webkit-scrollbar,
   #panels .color-pane::-webkit-scrollbar,
   #panels .reference-pane::-webkit-scrollbar { display: none; }
   #layer-list {
@@ -312,15 +320,11 @@
     scrollbar-width: none;
   }
   #layer-list::-webkit-scrollbar { display: none; }
-  #panels .layer-inspector {
+  #panels .layer-reference {
     flex: none;
-    max-height: 50%;
     margin: 0;
     padding: var(--space-10) var(--space-12) var(--space-12);
-    overflow-y: auto;
-    scrollbar-width: none;
   }
-  #panels .layer-inspector::-webkit-scrollbar { display: none; }
   #panel-scrim {
     top: calc(var(--topbar-h-mobile) + env(safe-area-inset-top));
     bottom: 0;

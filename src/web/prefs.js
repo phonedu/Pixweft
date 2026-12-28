@@ -9,6 +9,8 @@ export const PREF_KEYS = {
   toolsVisible: 'pixeltool:tools:visible',
   recentColors: 'pixeltool:recent-colors',
   onion: 'pixeltool:onion',
+  panelTabsHidden: 'pixeltool:panels:hidden',
+  panelWidth: 'pixeltool:panels:width',
   timelineHeight: 'pixeltool:timelineHeight',
   timelineHeightMobile: 'pixeltool:timelineHeightMobile',
   view: 'pixeltool:view',

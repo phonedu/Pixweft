@@ -5121,6 +5121,57 @@ function wire() {
   }, true);
   window.addEventListener('resize', () => closeZoomMenu());
 
+  function formatProjectStamp(ts) {
+    const date = new Date(ts);
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const now = new Date();
+    const sameDay = date.getFullYear() === now.getFullYear()
+      && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+    return sameDay ? `今天 ${hm}` : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
+  }
+
+  function refreshProjectInfoDialog() {
+    const doc = activeDoc();
+    const layers = JSON.parse(state.session.layers_json());
+    const groups = layers.filter((layer) => layer.isGroup).length;
+    const frames = JSON.parse(state.session.frames_json());
+    const colors = JSON.parse(state.session.palette_json());
+    const name = currentName() || doc?.name || '未命名';
+    const set = (selector, value) => {
+      const el = $(selector);
+      if (el) el.textContent = value;
+    };
+    set('#project-info-name', name);
+    set('#project-info-canvas', `${state.cw} × ${state.ch} px`);
+    set('#project-info-frames', `${frames.length} 帧 · ${ui.fps} fps`);
+    set('#project-info-layers', groups ? `${layers.length}（含 ${groups} 组）` : String(layers.length));
+    set('#project-info-palette', `${colors.length} 色 · RGBA（非索引色）`);
+    set('#project-info-file', '本机工程库 · .pxproj');
+    const stamp = doc?.lastSavedAt || doc?.recordUpdatedAt || state.lastSavedAt || 0;
+    const when = stamp ? formatProjectStamp(stamp) : '';
+    set('#project-info-modified', when ? (ui.dirty ? `${when} · 有改动待保存` : when) : '尚未保存');
+  }
+
+  function closeProjectInfoDialog() {
+    const dialog = $('#project-info-dialog');
+    if (dialog) dialog.hidden = true;
+  }
+
+  function openProjectInfoDialog() {
+    refreshProjectInfoDialog();
+    const dialog = $('#project-info-dialog');
+    if (!dialog) return;
+    dialog.hidden = false;
+    $('#project-info-close')?.focus({ preventScroll: true });
+  }
+
+  $('#btn-project-info')?.addEventListener('click', openProjectInfoDialog);
+  $('#project-info-close')?.addEventListener('click', closeProjectInfoDialog);
+  $('#project-info-dialog')?.addEventListener('pointerdown', (event) => {
+    if (event.target === event.currentTarget) closeProjectInfoDialog();
+  });
   // More menu: create/open/export live here so the top bar stays four slots.
   $('#btn-more').addEventListener('click', () => setMoreOpen($('#more-menu').hidden));
   $('#more-menu').addEventListener('click', (e) => {

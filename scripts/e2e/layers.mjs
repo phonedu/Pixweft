@@ -8,6 +8,15 @@ const {
 ROOT, WEB, DB_VERSION, MIME, serve, assert, passed, runStep, waitSession, PNG_CRC_TABLE, pngCrc32, makeTestPng, ASEPRITE_FIXTURES, asepriteFixture, openMore, openSettingsImport, newCanvas, drawStroke, saveNow, waitToast, frameIds, layerInfo, assertGroupBlock, frameDurations, setNumberField, samplePixel, pointForPixel, pngPixel, dragPixels, openPlaybackSettings, openTool, selectToolMode, clickCanvasPixel, rgbaAt, exportedPngBytes, setForegroundHex, readEditorDb, CRC_TABLE, crc32, buildZip, pngChunk, rgbaPng, readStoredZip, pngWithDeclaredSize, jpegWithDeclaredSize, webpWithDeclaredSize, hostileProject, importEvil,
 } = harness;
 
+const openProps = async (page) => {
+  await page.locator("#panel-tab-props").click();
+  await page.waitForTimeout(40);
+};
+const openLayers = async (page) => {
+  await page.locator("#panel-tab-layers").click();
+  await page.waitForTimeout(40);
+};
+
 export async function run(ctx) {
   const { page, browser, context, base, repoMock, externalRequests, pageErrors } = ctx;
 
@@ -29,7 +38,9 @@ export async function run(ctx) {
       // Move L1 under the group through the row's parent picker. The group
       // block is normalized to [L2, L1, G1], so find by parent, not index.
       await page.locator('.layer-row[data-index="0"] .name').click();
+      await openProps(page);
       await page.locator("#layer-parent").selectOption("G1");
+      await openLayers(page);
       layers = await layerInfo(page);
       assert(layers.some((layer) => layer.group === "G1"), "layer was not re-parented");
       assertGroupBlock(layers, "G1", "after re-parenting");
@@ -81,6 +92,7 @@ export async function run(ctx) {
 
       // Selected group opacity applies to children.
       await page.locator(".layer-row.group .name").click();
+      await openProps(page);
       await page.locator("#layer-opacity").evaluate((el) => {
         el.value = "100";
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -292,7 +304,7 @@ export async function run(ctx) {
           };
           const panel = document.querySelector("#panels");
           const list = document.querySelector("#layer-list");
-          const inspector = document.querySelector(".layer-inspector");
+          const footer = document.querySelector(".layer-reference");
           const scrim = document.querySelector("#panel-scrim");
           const ref = rect("#layer-reference-open");
           const p = rect("#panels");
@@ -305,7 +317,7 @@ export async function run(ctx) {
             timelineOpen: document.documentElement.classList.contains("timeline-open"),
             scrim: { hidden: scrim.hidden, ...rect("#panel-scrim") },
             list: { scroll: list.scrollHeight, client: list.clientHeight, top: list.scrollTop },
-            inspector: { ...rect(".layer-inspector"), scroll: inspector.scrollHeight, client: inspector.clientHeight },
+            footer: { ...rect(".layer-reference"), scroll: footer.scrollHeight, client: footer.clientHeight },
             ref: { ...ref, inside: ref.top >= p.top - 1 && ref.bottom <= p.bottom + 1 && ref.x >= p.x - 1 && ref.right <= p.right + 1 },
             rows: list.children.length,
             headerH: document.querySelector("#panels .panel-tabs").getBoundingClientRect().height,
@@ -343,8 +355,8 @@ export async function run(ctx) {
           `phone drawer header/radius: ${drawer.headerH}/${drawer.radius}`);
         assert(drawer.list.scroll > drawer.list.client,
           `phone layer list does not scroll independently: ${JSON.stringify(drawer.list)}`);
-        assert(drawer.ref.inside && drawer.inspector.bottom <= drawer.panel.bottom + 1,
-          `phone inspector is outside the drawer: ${JSON.stringify({ inspector: drawer.inspector, ref: drawer.ref, panel: drawer.panel })}`);
+        assert(drawer.ref.inside && drawer.footer.bottom <= drawer.panel.bottom + 1,
+          `phone reference footer is outside the drawer: ${JSON.stringify({ footer: drawer.footer, ref: drawer.ref, panel: drawer.panel })}`);
         assert(!drawer.scrim.hidden && drawer.scrim.top >= drawer.topbar.bottom - 1
           && drawer.scrim.bottom >= 843,
           `phone drawer scrim does not respect the topbar: ${JSON.stringify(drawer.scrim)}`);
@@ -368,16 +380,16 @@ export async function run(ctx) {
           `phone drawer overlaps the timeline: ${withTimeline.panel.bottom} vs ${withTimeline.timeline.top}`);
         assert(withTimeline.scrim.bottom <= withTimeline.timeline.top + 1,
           `phone scrim covers the timeline: ${withTimeline.scrim.bottom} vs ${withTimeline.timeline.top}`);
-        assert(withTimeline.ref.inside && withTimeline.inspector.bottom <= withTimeline.panel.bottom + 1,
-          `phone inspector clipped above the timeline: ${JSON.stringify(withTimeline)}`);
+        assert(withTimeline.ref.inside && withTimeline.footer.bottom <= withTimeline.panel.bottom + 1,
+          `phone reference footer clipped above the timeline: ${JSON.stringify(withTimeline)}`);
 
         await phonePage.setViewportSize({ width: 344, height: 820 });
         await phonePage.waitForTimeout(300);
         const folded = await readDrawer();
         assert(folded.panel.w <= 268 && folded.panel.x >= folded.dock.right + 7,
           `folded phone drawer overlaps the rail: ${JSON.stringify(folded.panel)} vs ${folded.dock.right}`);
-        assert(folded.ref.inside && folded.inspector.bottom <= folded.panel.bottom + 1,
-          "folded phone drawer clipped the inspector");
+        assert(folded.ref.inside && folded.footer.bottom <= folded.panel.bottom + 1,
+          "folded phone drawer clipped the reference footer");
       } finally {
         await phoneContext.close();
       }
@@ -393,7 +405,9 @@ export async function run(ctx) {
       let layers = await layerInfo(page);
       assert(layers.length === 3, `expected 3 layers, got ${layers.length}`);
       await page.locator('.layer-row[data-index="0"] .name').click();
+      await openProps(page);
       await page.locator("#layer-parent").selectOption("G1");
+      await openLayers(page);
       layers = await layerInfo(page);
       const child = layers.find((layer) => layer.group === "G1");
       assert(child, "layer was not re-parented before ungroup");
@@ -507,6 +521,7 @@ export async function run(ctx) {
       await setForegroundHex(page, "#0000ff");
       await clickCanvasPixel(page, 4, 4);
 
+      await openProps(page);
       await page.locator("#layer-blend").selectOption("multiply");
       assert(
         (await samplePixel(page, 0, 4, 4)) === 0xff000000,
@@ -518,6 +533,7 @@ export async function run(ctx) {
         blue === 0xffff0000,
         `undo did not restore normal blue (${blue.toString(16)})`
       );
+      await openLayers(page);
     });
     await runStep("layer panel renames, colors, locks, duplicates, drags and fades", async () => {
       await newCanvas(page, 32, 32, "panel");
@@ -565,6 +581,7 @@ export async function run(ctx) {
         "layer thumbnails missing"
       );
 
+      await openProps(page);
       await page.locator("#layer-opacity").evaluate((el) => {
         el.value = "100";
         el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -576,6 +593,7 @@ export async function run(ctx) {
         "row opacity did not stick to the selected layer"
       );
 
+      await openLayers(page);
       const before = (await layerInfo(page)).map((layer) => layer.id);
       await page.locator(".layer-row").nth(1).dragTo(page.locator(".layer-row").nth(0));
       await page.waitForTimeout(200);
