@@ -66,8 +66,8 @@ export async function run(ctx) {
         card: ".hcard .project-name",
       });
       assertRole(desktopHome.title,
-        { size: 32, weight: 600, lineHeight: 32 * 1.15, tracking: 0 },
-        "desktop home title");
+        { size: 22, weight: 600, lineHeight: 22 * 1.3, tracking: 0 },
+        "wide home title");
       assertRole(desktopHome.card,
         { size: 14, weight: 600, lineHeight: 14 * 1.35 },
         "desktop project card title");

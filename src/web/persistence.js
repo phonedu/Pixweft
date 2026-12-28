@@ -190,6 +190,7 @@ async function ensureProjectThumbnail(rec, el) {
     await store.saveThumbnail(rec.id, data);
     rec.thumbnail = data;
     renderProjectThumb(el, data);
+    if (rec.id === homeSelectedId) renderHomeInspector();
   } catch {
     // A missing/old record keeps the checker placeholder.
   }
@@ -306,10 +307,21 @@ function clearDraftForProject(projectId) {
 function sessionStats(session) {
   try {
     const frames = JSON.parse(session.frames_json());
+    let palette = [];
+    try {
+      const colors = JSON.parse(session.palette_json());
+      if (Array.isArray(colors)) {
+        palette = colors
+          .filter((hex) => typeof hex === 'string' && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex))
+          .slice(0, 64)
+          .map((hex) => hex.toLowerCase());
+      }
+    } catch { /* palette derivation is best-effort */ }
     return {
       width: session.canvas_width(),
       height: session.canvas_height(),
       frameCount: Array.isArray(frames) && frames.length ? frames.length : 1,
+      palette,
     };
   } catch {
     return null;
@@ -1473,6 +1485,8 @@ const LIB_SORTS = {
   edit: { label: '编辑时间', icon: 'pencil', dirs: { desc: '新→旧', asc: '旧→新' } },
 };
 const LIB_SORT_DEFAULT = { key: 'edit', dir: 'desc' };
+const HOME_B4_QUERY = '(min-width: 1440px)';
+let homeSelectedId = null;
 // v1 stored a bare key; map old favourites onto the closest new pair.
 const LIB_SORT_LEGACY = {
   edit: { key: 'edit', dir: 'desc' },
@@ -1648,7 +1662,7 @@ function newCategoryId() {
 
 async function ensureProjectStats(rec) {
   if (!rec || !rec.id) return;
-  if (rec.width > 0 && rec.height > 0 && rec.frameCount > 0) return;
+  if (rec.width > 0 && rec.height > 0 && rec.frameCount > 0 && Array.isArray(rec.palette)) return;
   try {
     await init();
     const full = await store.loadProject(rec.id);
@@ -1661,6 +1675,7 @@ async function ensureProjectStats(rec) {
       rec.width = stats.width;
       rec.height = stats.height;
       rec.frameCount = stats.frameCount;
+      rec.palette = stats.palette || [];
       await store.updateProjectMeta(rec.id, stats);
     } finally {
       if (session) session.free();
@@ -1752,6 +1767,105 @@ function syncHomeSearchClear() {
   if (label) label.classList.toggle('has-val', Boolean(input && input.value));
 }
 
+function homePreviewAllowed() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia(HOME_B4_QUERY).matches;
+}
+
+function homePreviewOpenPreference() {
+  const saved = getString(PREF_KEYS.libraryPreview, '');
+  if (saved === '1') return true;
+  if (saved === '0') return false;
+  return typeof window !== 'undefined' && window.innerWidth >= 1600;
+}
+
+function homePreviewVisible() {
+  return homePreviewAllowed() && homePreviewOpenPreference();
+}
+
+function syncHomePreview() {
+  const dialog = $('#projects-dialog');
+  if (dialog) dialog.dataset.preview = homePreviewVisible() ? '1' : '0';
+  const btn = $('#home-preview-toggle');
+  if (btn) {
+    const open = homePreviewOpenPreference();
+    btn.setAttribute('aria-pressed', String(open));
+    btn.title = open ? '隐藏预览栏' : '显示预览栏';
+    btn.setAttribute('aria-label', btn.title);
+  }
+}
+
+function setHomePreview(open) {
+  setString(PREF_KEYS.libraryPreview, open ? '1' : '0');
+  syncHomePreview();
+  paintHomeLibrary();
+}
+
+function renderHomeSidebar() {
+  const main = $('#home-nav-main');
+  if (!main) return;
+  const projects = projectsCache || [];
+  let alive = 0;
+  let archived = 0;
+  let totalBytes = 0;
+  const categories = loadCategories();
+  const counts = new Map([[DEFAULT_CATEGORY_ID, 0]]);
+  for (const category of categories) counts.set(category.id, 0);
+  for (const rec of projects) {
+    totalBytes += rec.size || 0;
+    const meta = getProjectLibraryMeta(rec.id);
+    if (meta.archived) {
+      archived += 1;
+      continue;
+    }
+    alive += 1;
+    counts.set(meta.category, (counts.get(meta.category) || 0) + 1);
+  }
+  const navButton = (id, name, iconInner, count, extraClass = '') => {
+    const btn = libEl('button', 'home-nav-item');
+    btn.type = 'button';
+    btn.dataset.folder = id;
+    const active = projectsFolder === id;
+    btn.setAttribute('aria-current', active ? 'true' : 'false');
+    btn.classList.toggle('is-on', active);
+    const icon = libEl('span', `home-nav-ico${extraClass ? ` ${extraClass}` : ''}`);
+    icon.innerHTML = makeSvg(iconInner, 16);
+    const text = libEl('span', 'home-nav-text', name);
+    const num = libEl('span', 'home-nav-count', String(count));
+    btn.append(icon, text, num);
+    btn.onclick = () => setLibraryFolder(id);
+    return btn;
+  };
+  main.replaceChildren(
+    navButton('all', '全部工程', '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>', alive),
+    navButton(DEFAULT_CATEGORY_ID, '未分类', '<path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>', counts.get(DEFAULT_CATEGORY_ID) || 0),
+  );
+  const catHost = $('#home-cat-nav');
+  if (catHost) {
+    const custom = categories.filter((category) => category.id !== DEFAULT_CATEGORY_ID);
+    catHost.replaceChildren(...custom.map((category) => navButton(
+      category.id,
+      category.name,
+      '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>',
+      counts.get(category.id) || 0,
+      'is-dot',
+    )));
+  }
+  const other = $('#home-nav-other');
+  if (other) {
+    other.replaceChildren(navButton(
+      'archive',
+      '归档',
+      '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>',
+      archived,
+    ));
+  }
+  const storage = $('#home-storage-meta');
+  if (storage) storage.textContent = projects.length
+    ? `${projects.length} 个工程 · 共 ${formatBytes(totalBytes)}`
+    : '还没有本地工程';
+}
+
 function renderLibraryChips() {
   const host = $('#libChips');
   if (!host) return;
@@ -1815,6 +1929,7 @@ function updateLibraryToolbar(count) {
     btn.disabled = projectsPick.size === 0;
   });
   renderLibraryChips();
+  renderHomeSidebar();
 }
 
 function makeSvg(inner, size = 16) {
@@ -1864,6 +1979,7 @@ function createProjectItem(rec, meta) {
   const card = libEl('div', 'project-card hcard');
   card.dataset.id = rec.id;
   card.dataset.sel = projectsPick.has(rec.id) ? '1' : '0';
+  card.classList.toggle('is-preview-selected', !projectsPickOn && homeSelectedId === rec.id);
   card.title = name;
 
   const openCard = () => {
@@ -1875,6 +1991,28 @@ function createProjectItem(rec, meta) {
     if (dialog) dialog.hidden = true;
     playPageEnter();
     openStoredProject(rec.id);
+  };
+
+  const selectForPreview = () => {
+    homeSelectedId = rec.id;
+    const list = $('#projects-list');
+    list?.querySelectorAll('.project-card.is-preview-selected').forEach((el) => {
+      el.classList.remove('is-preview-selected');
+    });
+    card.classList.add('is-preview-selected');
+    renderHomeInspector();
+  };
+
+  const activateCard = () => {
+    if (projectsPickOn) {
+      togglePick(rec.id);
+      return;
+    }
+    if (homePreviewVisible()) {
+      selectForPreview();
+      return;
+    }
+    openCard();
   };
 
   const check = libEl('button', 'hc-check');
@@ -1900,7 +2038,7 @@ function createProjectItem(rec, meta) {
   nameEl.setAttribute('aria-label', `打开工程「${name}」`);
   nameEl.onclick = (event) => {
     event.stopPropagation();
-    openCard();
+    activateCard();
   };
   const metaEl = libEl('span', 'project-meta', projectSpecText(rec, category));
   const timeEl = libEl('span', 'project-time hcm-time', agoText(rec.updatedAt));
@@ -1941,8 +2079,16 @@ function createProjectItem(rec, meta) {
   card.onclick = (event) => {
     if (event.target.closest('.project-menu-wrap') || event.target.closest('.hc-check')) return;
     if (event.target.closest('.project-name')) return;
+    activateCard();
+  };
+  const openOnDoubleClick = (event) => {
+    if (projectsPickOn || !homePreviewVisible()) return;
+    event.preventDefault();
+    event.stopPropagation();
     openCard();
   };
+  card.ondblclick = openOnDoubleClick;
+  nameEl.ondblclick = openOnDoubleClick;
   item.appendChild(card);
   return item;
 }
@@ -1971,6 +2117,11 @@ function paintHomeLibrary() {
   if (!list) return;
   const scrollTop = list.scrollTop;
   const items = filteredLibraryItems();
+  if (!projectsPickOn) {
+    if (!homeSelectedId || !items.some((item) => item.rec.id === homeSelectedId)) {
+      homeSelectedId = items[0]?.rec.id || null;
+    }
+  }
   // Capture focus before replaceChildren so checkbox toggles, chips and card
   // keyboard actions keep their place instead of dropping focus to <body>.
   const active = document.activeElement;
@@ -1987,6 +2138,8 @@ function paintHomeLibrary() {
   }
   const activeChip = active?.closest?.('#libChips .lchip');
   const chipFolder = activeChip?.dataset.folder || null;
+  const activeNav = active?.closest?.('#home-sidebar .home-nav-item');
+  const navFolder = activeNav?.dataset.folder || null;
   list.classList.add('home-grid', 'expanded');
   list.replaceChildren();
 
@@ -2022,6 +2175,8 @@ function paintHomeLibrary() {
     for (const { rec, meta } of items) list.appendChild(createProjectItem(rec, meta));
   }
   updateLibraryToolbar(items.length);
+  syncHomePreview();
+  renderHomeInspector(items);
   list.scrollTop = scrollTop;
   const more = $('#projects-more');
   if (more) more.hidden = true;
@@ -2039,6 +2194,151 @@ function paintHomeLibrary() {
     const chip = document.querySelector(`#libChips .lchip[data-folder="${CSS.escape(chipFolder)}"]`)
       || document.querySelector('#libChips .lchip');
     chip?.focus({ preventScroll: true });
+  } else if (navFolder) {
+    const nav = document.querySelector(`#home-sidebar .home-nav-item[data-folder="${CSS.escape(navFolder)}"]`);
+    nav?.focus({ preventScroll: true });
+  }
+}
+
+function renderHomeInspector(items = filteredLibraryItems()) {
+  const single = $('#home-insp-single');
+  const multi = $('#home-insp-multi');
+  const kicker = $('#home-insp-kicker');
+  const openBtn = $('#home-insp-open');
+  const hint = $('#home-insp-hint');
+  if (!single || !multi) return;
+  if (projectsPickOn) {
+    single.hidden = true;
+    multi.hidden = false;
+    if (kicker) kicker.textContent = '多选';
+    if (openBtn) openBtn.hidden = true;
+    if (hint) hint.textContent = '使用底部操作条批量处理；点「完成」退出多选。';
+    const selected = [...projectsPick]
+      .map((id) => (projectsCache || []).find((rec) => rec.id === id))
+      .filter(Boolean);
+    const thumbs = $('#home-multi-thumbs');
+    if (thumbs) {
+      thumbs.replaceChildren();
+      if (!selected.length) {
+        const empty = libEl('div', 'home-multi-empty', '尚未选择工程；点卡片左上角勾选框或「全选」。');
+        empty.style.gridColumn = '1 / -1';
+        thumbs.appendChild(empty);
+      } else {
+        for (const rec of selected.slice(0, 4)) {
+          const slot = libEl('div', 'home-multi-thumb');
+          const img = document.createElement('img');
+          img.alt = '';
+          img.src = rec.thumbnail || './icon.svg';
+          slot.appendChild(img);
+          thumbs.appendChild(slot);
+        }
+        if (selected.length > 4) {
+          const more = libEl('div', 'home-multi-more', `+${selected.length - 4}`);
+          thumbs.lastElementChild?.appendChild(more);
+        }
+      }
+    }
+    const title = $('#home-multi-title');
+    if (title) title.textContent = `已选 ${selected.length} 个工程`;
+    const sub = $('#home-multi-sub');
+    if (sub) sub.textContent = '批量操作只影响本机工程库；归档与分类标签会随工程库同步。';
+    const meta = $('#home-multi-meta');
+    if (meta) {
+      meta.replaceChildren();
+      const bytes = selected.reduce((sum, rec) => sum + (rec.size || 0), 0);
+      const archived = selected.filter((rec) => getProjectLibraryMeta(rec.id).archived).length;
+      for (const [label, value] of [
+        ['数量', `${selected.length} 个工程`],
+        ['总大小', formatBytes(bytes)],
+        ['归档', archived ? `${archived} 个` : '无'],
+      ]) {
+        const row = libEl('div', 'home-meta-row');
+        row.append(libEl('dt', '', label), libEl('dd', '', value));
+        meta.appendChild(row);
+      }
+    }
+    return;
+  }
+  single.hidden = false;
+  multi.hidden = true;
+  if (kicker) kicker.textContent = '选中工程';
+  if (openBtn) openBtn.hidden = false;
+  if (hint) hint.textContent = '单击卡片选中预览，双击或打开进入编辑器；更多操作在卡片 ⋯ 菜单中。';
+  const rec = (projectsCache || []).find((item) => item.id === homeSelectedId)
+    || items[0]?.rec || null;
+  if (!rec) {
+    homeSelectedId = null;
+    const thumb = $('#home-insp-thumb');
+    if (thumb) thumb.src = './icon.svg';
+    const name = $('#home-insp-name');
+    if (name) name.textContent = '未选中工程';
+    const tag = $('#home-insp-tag');
+    if (tag) tag.hidden = true;
+    const sub = $('#home-insp-sub');
+    if (sub) sub.textContent = '从中间网格选择一张工程卡片查看预览。';
+    const meta = $('#home-insp-meta');
+    if (meta) meta.replaceChildren();
+    const palette = $('#home-insp-palette');
+    if (palette) palette.replaceChildren();
+    if (openBtn) openBtn.disabled = true;
+    return;
+  }
+  homeSelectedId = rec.id;
+  if (openBtn) openBtn.disabled = false;
+  const libMeta = getProjectLibraryMeta(rec.id);
+  const category = categoryName(libMeta.category);
+  const thumb = $('#home-insp-thumb');
+  if (thumb) thumb.src = rec.thumbnail || './icon.svg';
+  const name = $('#home-insp-name');
+  if (name) name.textContent = projectDisplayName(rec);
+  const tag = $('#home-insp-tag');
+  if (tag) {
+    tag.hidden = false;
+    tag.replaceChildren();
+    const dot = libEl('i', '');
+    tag.append(dot, document.createTextNode(libMeta.archived ? `${category} · 已归档` : category));
+  }
+  const sub = $('#home-insp-sub');
+  if (sub) sub.textContent = libMeta.archived
+    ? '已归档；恢复归档后会回到对应分类。'
+    : `修改于 ${agoText(rec.updatedAt)}`;
+  const meta = $('#home-insp-meta');
+  if (meta) {
+    meta.replaceChildren();
+    const dims = rec.width > 0 && rec.height > 0 ? `${rec.width} × ${rec.height} px` : '—';
+    const rows = [
+      ['画布', dims],
+      ['帧数', rec.frameCount > 0 ? `${rec.frameCount} 帧` : '—'],
+      ['大小', formatBytes(rec.size || 0)],
+      ['归档', libMeta.archived ? '已归档' : '未归档'],
+      ['修改时间', formatStamp(rec.updatedAt)],
+      ['文件', '本机工程库 · .pxproj'],
+    ];
+    for (const [label, value] of rows) {
+      const row = libEl('div', 'home-meta-row');
+      row.append(libEl('dt', '', label), libEl('dd', '', value));
+      meta.appendChild(row);
+    }
+  }
+  const paletteHost = $('#home-insp-palette');
+  if (paletteHost) {
+    paletteHost.replaceChildren();
+    const palette = Array.isArray(rec.palette) ? rec.palette : [];
+    const head = libEl('div', 'home-insp-section-head');
+    const left = libEl('span', '', '色板');
+    const right = libEl('strong', '', palette.length ? `${palette.length} 色` : '暂无');
+    head.append(left, right);
+    paletteHost.appendChild(head);
+    const swatches = libEl('div', 'home-swatches');
+    for (const hex of palette.slice(0, 8)) {
+      const sw = libEl('span', 'home-swatch');
+      sw.style.backgroundColor = hex;
+      sw.title = hex;
+      swatches.appendChild(sw);
+    }
+    if (palette.length > 8) swatches.appendChild(libEl('span', 'home-swatch-more', `+${palette.length - 8}`));
+    if (!palette.length) swatches.appendChild(libEl('span', 'home-swatch-more', '保存工程后生成'));
+    paletteHost.appendChild(swatches);
   }
 }
 
@@ -2527,6 +2827,29 @@ function wireHomeLibraryControls() {
   }
   const chipAdd = $('#chipAdd');
   if (chipAdd) chipAdd.onclick = () => openNewCategoryDialog(null);
+  const catAdd = $('#home-cat-add');
+  if (catAdd) catAdd.onclick = () => openNewCategoryDialog(null);
+  const previewToggle = $('#home-preview-toggle');
+  if (previewToggle) previewToggle.onclick = () => setHomePreview(!homePreviewOpenPreference());
+  const inspClose = $('#home-insp-close');
+  if (inspClose) inspClose.onclick = () => setHomePreview(false);
+  const inspOpen = $('#home-insp-open');
+  if (inspOpen) inspOpen.onclick = () => {
+    if (projectsPickOn || !homeSelectedId) return;
+    const rec = (projectsCache || []).find((item) => item.id === homeSelectedId);
+    if (!rec) return;
+    const dialog = $('#projects-dialog');
+    if (dialog) dialog.hidden = true;
+    playPageEnter();
+    openStoredProject(rec.id);
+  };
+  window.addEventListener('resize', () => {
+    const dialog = $('#projects-dialog');
+    if (!dialog || dialog.hidden) return;
+    const before = homePreviewVisible();
+    syncHomePreview();
+    if (before !== homePreviewVisible()) paintHomeLibrary();
+  });
   const selAll = $('#selAll');
   if (selAll) selAll.onclick = toggleSelectAll;
   const selDone = $('#selDone');

@@ -27,6 +27,7 @@ export const PREF_KEYS = {
   librarySort: 'pixeltool:library:sort',
   libraryCategories: 'pixeltool:library:categories',
   libraryMeta: 'pixeltool:library:meta',
+  libraryPreview: 'pixeltool:library:preview',
 };
 
 export function getString(key, fallback = '') {

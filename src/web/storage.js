@@ -131,6 +131,13 @@ function statFieldsFrom(stats) {
     const value = stats[key];
     if (Number.isInteger(value) && value > 0) out[key] = value;
   }
+  if (Array.isArray(stats.palette)) {
+    const palette = stats.palette
+      .filter((hex) => typeof hex === 'string' && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex))
+      .slice(0, 64)
+      .map((hex) => hex.toLowerCase());
+    if (palette.length) out.palette = palette;
+  }
   return out;
 }
 
@@ -156,6 +163,7 @@ export async function listProjects() {
         entry.height = stats.height;
       }
       if (stats.frameCount) entry.frameCount = stats.frameCount;
+      if (stats.palette) entry.palette = stats.palette;
       return entry;
     })
     .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -213,7 +221,7 @@ export async function saveProject(id, name, bytes, expectedUpdatedAt = null, thu
         : statFieldsFrom(stats);
       // Preserve unknown record fields; bytes/name are the authoritative pair.
       const record = { ...(existing || {}), id, name, bytes, createdAt, updatedAt, schemaVersion: 1 };
-      for (const key of ['width', 'height', 'frameCount']) {
+      for (const key of ['width', 'height', 'frameCount', 'palette']) {
         if (statFields[key]) record[key] = statFields[key];
         else delete record[key];
       }
