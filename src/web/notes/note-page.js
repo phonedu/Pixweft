@@ -328,8 +328,41 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
 
   function handleSaved(doc) {
     if (!state) return;
-    const beforeIds = state.manager.getRefs().map((r) => r.id).join('|');
-    state.manager.setRefs(doc.refs || []);
+    const savedRefs = Array.isArray(doc.refs) ? doc.refs : [];
+    const savedById = new Map();
+    for (const ref of savedRefs) {
+      if (ref && typeof ref.id === 'string' && ref.id) savedById.set(ref.id, ref);
+    }
+    const currentRefs = state.manager.getRefs();
+    let liveRefIds = null;
+    try {
+      const liveDoc = state.adapter ? state.adapter.getDoc() : null;
+      if (liveDoc && Array.isArray(liveDoc.blocks)) {
+        liveRefIds = new Set(liveDoc.blocks
+          .filter((block) => block && block.type === 'snapshot' && typeof block.ref === 'string' && block.ref)
+          .map((block) => block.ref));
+      }
+    } catch { liveRefIds = null; }
+    let nextRefs = currentRefs;
+    if (liveRefIds) {
+      // The editor may have gained or removed blocks while this save was in
+      // flight; reconcile against the live document instead of replacing the
+      // ref table with the older snapshot.
+      nextRefs = [];
+      const seen = new Set();
+      for (const ref of currentRefs) {
+        if (!ref || !liveRefIds.has(ref.id) || seen.has(ref.id)) continue;
+        nextRefs.push(savedById.get(ref.id) || ref);
+        seen.add(ref.id);
+      }
+      for (const ref of savedRefs) {
+        if (!ref || !liveRefIds.has(ref.id) || seen.has(ref.id)) continue;
+        nextRefs.push(ref);
+        seen.add(ref.id);
+      }
+    }
+    const beforeIds = currentRefs.map((r) => r.id).join('|');
+    state.manager.setRefs(nextRefs);
     const afterIds = state.manager.getRefs().map((r) => r.id).join('|');
     if (beforeIds !== afterIds && state.adapter) state.adapter.refreshRefs();
     if (typeof onLibraryChanged === 'function') onLibraryChanged();

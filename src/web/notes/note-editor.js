@@ -464,6 +464,7 @@ export async function createNoteEditor(container, doc, host) {
   } catch { /* history clear is best-effort */ }
 
   let composing = false;
+  let suppressChange = false;
   let compositionTimer = null;
   let destroyed = false;
   let savedSelection = null;
@@ -601,7 +602,7 @@ export async function createNoteEditor(container, doc, host) {
   const unregisterUpdate = editor.registerUpdateListener(({ tags, dirtyElements, dirtyLeaves }) => {
     if (destroyed) return;
     syncDecorators();
-    if (composing) return;
+    if (suppressChange || composing) return;
     if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
       scheduleReportActive();
       return;
@@ -1083,11 +1084,16 @@ export async function createNoteEditor(container, doc, host) {
 
   function refreshRefs() {
     if (destroyed) return;
-    editor.update(() => {
-      for (const node of $nodesOfType(SnapshotNode)) {
-        node.markDirty();
-      }
-    }, { tag: HISTORIC_TAG, discrete: true });
+    suppressChange = true;
+    try {
+      editor.update(() => {
+        for (const node of $nodesOfType(SnapshotNode)) {
+          node.markDirty();
+        }
+      }, { tag: HISTORIC_TAG, discrete: true });
+    } finally {
+      suppressChange = false;
+    }
     scheduleReportActive();
   }
 
