@@ -212,7 +212,7 @@ export async function run(ctx) {
       }));
       assert(edited.mode === "custom:preview", `editor is not previewing: ${edited.mode}`);
       assert(edited.desk === "#101820", `preview desk is ${edited.desk}`);
-      assert(edited.bad === 0 && edited.ratios === 8, `contrast rows: ${JSON.stringify(edited)}`);
+      assert(edited.bad === 0 && edited.ratios === 10, `contrast rows: ${JSON.stringify(edited)}`);
       assert((await docHash()) === before, "theme editing changed the document hash");
 
       await page.locator("#te-save").click();
@@ -227,6 +227,34 @@ export async function run(ctx) {
       }));
       assert(saved.mode.startsWith("custom:") && saved.stored === saved.mode, `custom mode not persisted: ${JSON.stringify(saved)}`);
       assert(saved.theme === "dark" && saved.desk === "#101820", `custom theme not applied: ${JSON.stringify(saved)}`);
+      const customStatus = await page.evaluate(() => {
+        const style = getComputedStyle(document.documentElement);
+        const val = (name) => style.getPropertyValue(`--${name}`).trim();
+        return {
+          successBg: val("status-success-bg"),
+          successBorder: val("status-success-border"),
+          successText: val("status-success-text"),
+          warningBg: val("status-warning-bg"),
+          warningBorder: val("status-warning-border"),
+          dangerBg: val("status-danger-bg"),
+          dangerBorder: val("status-danger-border"),
+          dangerText: val("status-danger-text"),
+          dangerFill: val("status-danger-fill"),
+          dangerHover: val("status-danger-fill-hover"),
+          infoBg: val("status-info-bg"),
+          infoBorder: val("status-info-border"),
+          infoText: val("status-info-text"),
+          stateDisabled: val("state-disabled"),
+        };
+      });
+      assert(customStatus.successBg && customStatus.successBg !== customStatus.successText
+        && customStatus.successBorder && customStatus.successText
+        && customStatus.warningBg && customStatus.warningBorder
+        && customStatus.dangerBg && customStatus.dangerBorder
+        && customStatus.dangerFill && customStatus.dangerHover && customStatus.dangerHover !== customStatus.dangerFill
+        && customStatus.infoBg && customStatus.infoBorder && customStatus.infoText
+        && customStatus.stateDisabled,
+        `custom theme derived status tokens missing: ${JSON.stringify(customStatus)}`);
       const savedRows = await customRows();
       assert(savedRows.length === 1 && savedRows[0].name === "E2E 主题" && savedRows[0].on,
         `custom row missing: ${JSON.stringify(savedRows)}`);
@@ -1321,6 +1349,173 @@ export async function run(ctx) {
       const cleared = await live();
       assert(!cleared.workspace && !cleared.home && !cleared.homeImage,
         `both backgrounds were not cleared: ${JSON.stringify(cleared)}`);
+      await page.locator("#settings-close").click();
+      await page.waitForTimeout(150);
+    });
+    await runStep("status groups and interaction layers hold across built-in and custom themes at both widths", async () => {
+      const readColorReport = () => page.evaluate(() => {
+        const root = document.documentElement;
+        const probe = (name) => {
+          const el = document.createElement("span");
+          el.style.position = "fixed";
+          el.style.left = "-20px";
+          el.style.top = "-20px";
+          el.style.width = "1px";
+          el.style.height = "1px";
+          el.style.background = `var(${name})`;
+          el.style.borderTop = `1px solid var(${name})`;
+          document.body.appendChild(el);
+          const cs = getComputedStyle(el);
+          const out = { bg: cs.backgroundColor, border: cs.borderTopColor };
+          el.remove();
+          return out;
+        };
+        const canvas = document.createElement("canvas");
+        canvas.width = 1;
+        canvas.height = 1;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const px = (fills) => {
+          ctx.clearRect(0, 0, 1, 1);
+          for (const fill of fills) {
+            ctx.fillStyle = "#000000";
+            ctx.fillStyle = fill;
+            ctx.fillRect(0, 0, 1, 1);
+          }
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const solid = (p) => `rgb(${p[0]}, ${p[1]}, ${p[2]})`;
+        const lum = ([r, g, b]) => {
+          const channel = (v) => {
+            const c = v / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+        };
+        const ratio = (a, b) => {
+          const l1 = lum(a);
+          const l2 = lum(b);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+        const deskCss = probe("--surface-desk").bg;
+        const surfaces = [
+          "surface-desk", "surface-chrome", "surface-panel", "surface-menu", "surface-status",
+        ].map((name) => {
+          const css = probe(`--${name}`).bg;
+          const pixels = name === "surface-desk" ? px([css]) : px([deskCss, css]);
+          return { name, pixels, rgb: solid(pixels) };
+        });
+        const groups = ["success", "warning", "danger", "info"];
+        const statuses = {};
+        for (const group of groups) {
+          const text = probe(`--status-${group}-text`).bg;
+          const bg = probe(`--status-${group}-bg`).bg;
+          const border = probe(`--status-${group}-border`).bg;
+          let minText = Infinity;
+          let minTint = Infinity;
+          let minTintDelta = Infinity;
+          let borderDelta = 0;
+          for (const surface of surfaces) {
+            const fg = px([surface.rgb, text]);
+            minText = Math.min(minText, ratio(fg, surface.pixels));
+            const tinted = px([surface.rgb, bg]);
+            minTint = Math.min(minTint, ratio(fg, tinted));
+            const tintDelta = Math.abs(tinted[0] - surface.pixels[0])
+              + Math.abs(tinted[1] - surface.pixels[1]) + Math.abs(tinted[2] - surface.pixels[2]);
+            minTintDelta = Math.min(minTintDelta, tintDelta);
+            const edged = px([surface.rgb, border]);
+            const edgeDelta = Math.abs(edged[0] - surface.pixels[0])
+              + Math.abs(edged[1] - surface.pixels[1]) + Math.abs(edged[2] - surface.pixels[2]);
+            borderDelta = Math.max(borderDelta, edgeDelta);
+          }
+          statuses[group] = { minText, minTint, minTintDelta, borderDelta, bg, border, text };
+        }
+        const onBrand = probe("--on-brand").bg;
+        const fills = [
+          "brand-fill", "brand-fill-hover", "brand-fill-active",
+          "status-danger-fill", "status-danger-fill-hover", "status-danger-fill-active",
+        ].map((name) => {
+          const fill = probe(`--${name}`).bg;
+          return { name, fill, contrast: ratio(px([fill, onBrand]), px([fill])) };
+        });
+        const style = getComputedStyle(root);
+        const states = ["state-hover", "state-active", "state-selected", "state-disabled"].map((name) => ({
+          name,
+          value: style.getPropertyValue(`--${name}`).trim(),
+        }));
+        return {
+          theme: root.dataset.theme || "",
+          mode: root.dataset.themeMode || "",
+          statuses,
+          fills,
+          states,
+          overflow: Math.max(document.documentElement.scrollWidth - innerWidth, document.body.scrollWidth - innerWidth),
+        };
+      });
+      const assertReport = (report, label) => {
+        assert(report.overflow <= 1, `${label}: horizontal overflow ${report.overflow}`);
+        for (const [group, row] of Object.entries(report.statuses)) {
+          assert(row.bg && row.bg !== "rgba(0, 0, 0, 0)" && row.border && row.border !== "rgba(0, 0, 0, 0)" && row.text,
+            `${label} ${group}: status group tokens did not resolve: ${JSON.stringify(row)}`);
+          assert(row.minText + 1e-9 >= 4.5, `${label} ${group}: text contrast ${row.minText.toFixed(2)}`);
+          assert(row.minTint + 1e-9 >= 4.5, `${label} ${group}: tinted contrast ${row.minTint.toFixed(2)}`);
+          assert(row.minTintDelta >= 2, `${label} ${group}: status tint is invisible (${row.minTintDelta})`);
+          assert(row.borderDelta >= 3, `${label} ${group}: status border is invisible (${row.borderDelta})`);
+        }
+        for (const row of report.fills) {
+          assert(row.fill && row.contrast + 1e-9 >= 4.5,
+            `${label} ${row.name}: button contrast ${row.contrast.toFixed(2)} (${row.fill})`);
+        }
+        assert(report.states.every((entry) => entry.value), `${label}: missing state tokens: ${JSON.stringify(report.states)}`);
+        assert(new Set(report.states.map((entry) => entry.value)).size === report.states.length,
+          `${label}: state tokens collided: ${JSON.stringify(report.states)}`);
+      };
+
+      await page.evaluate(() => window.__openSettings("appearance"));
+      await page.waitForSelector("#settings-dialog:not([hidden])");
+      await page.waitForTimeout(200);
+      for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        if (size.width === 390) {
+          await page.locator("#settings-close").click();
+          await page.waitForTimeout(150);
+          await page.setViewportSize(size);
+          await page.waitForTimeout(150);
+          await page.evaluate(() => window.__openSettings("appearance"));
+          await page.waitForSelector("#settings-dialog:not([hidden])");
+          await page.waitForTimeout(200);
+        } else {
+          await page.setViewportSize(size);
+        }
+        for (const mode of ["dark", "light", "hc"]) {
+          const fixed = page.locator(`[data-theme-choice="${mode}"]`);
+          if (await fixed.count()) await fixed.click();
+          else await page.locator(`.custom-theme-row[data-theme-id="${mode}"] .custom-theme-apply`).click();
+          await page.waitForTimeout(140);
+          const report = await readColorReport();
+          assert(report.theme === mode, `${mode} at ${size.width}: active theme is ${report.theme}`);
+          assertReport(report, `${mode}/${size.width}`);
+        }
+      }
+
+      // A custom theme (opened from dark, saved through the editor) derives the
+      // same status groups without storing them as extra core JSON fields.
+      await page.locator('[data-theme-choice="dark"]').click();
+      await page.waitForTimeout(120);
+      await page.locator("#theme-new").click();
+      await page.waitForSelector("#theme-editor:not([hidden])");
+      await page.locator("#te-save").click();
+      await page.waitForFunction(() => document.querySelector('[data-settings-panel="appearance"]')?.classList.contains("on"));
+      await page.waitForTimeout(280);
+      const custom = await readColorReport();
+      assert(custom.mode.startsWith("custom:"), `custom theme at 390 did not apply: ${custom.mode}`);
+      assertReport(custom, "custom/390");
+      const cleanup = page.locator(".custom-theme-row.on .custom-theme-icon.danger");
+      await cleanup.click();
+      await page.waitForTimeout(90);
+      await cleanup.click();
+      await page.waitForTimeout(360);
+      await page.locator('[data-theme-choice="dark"]').click();
+      await page.waitForTimeout(120);
+      await page.setViewportSize({ width: 1280, height: 800 });
       await page.locator("#settings-close").click();
       await page.waitForTimeout(150);
     });

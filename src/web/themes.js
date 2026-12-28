@@ -325,12 +325,37 @@ function flattenOver(color, backdrop) {
   return toHex({ ...flat, a: 1 });
 }
 
+const STATUS_GROUPS = ['status-success', 'status-warning', 'status-danger', 'status-info'];
+export const STATUS_TINT_ALPHA = {
+  dark: { bg: 0.10, border: 0.36 },
+  light: { bg: 0.06, border: 0.32 },
+  hc: { bg: 0.16, border: 0.58 },
+};
+
+function statusVars(colors, base) {
+  const alpha = STATUS_TINT_ALPHA[base] || STATUS_TINT_ALPHA.dark;
+  const vars = {};
+  for (const name of STATUS_GROUPS) {
+    if (!colors[name]) continue;
+    vars[`--${name}-bg`] = withAlpha(colors[name], alpha.bg);
+    vars[`--${name}-border`] = withAlpha(colors[name], alpha.border);
+  }
+  for (const name of ['status-success', 'status-warning', 'status-info']) {
+    if (colors[name]) vars[`--${name}-text`] = colors[name];
+  }
+  if (colors['status-danger-fill']) {
+    vars['--status-danger-fill-hover'] = darken(colors['status-danger-fill'], 0.12);
+    vars['--status-danger-fill-active'] = darken(colors['status-danger-fill'], 0.24);
+  }
+  return vars;
+}
+
 /**
- * The eight pairs the editor shows. Text roles are checked against every
- * surface and the row reports the worst one, so the hard gate cannot miss a
- * menu/status bar that the user made unreadable while the panel still passes.
- * The panel is composited with the theme's panelAlpha: floating panels are
- * translucent, and an opaque-panel check would let a 4.5:1 theme fail in use.
+ * The ten pairs the editor shows. Text roles are checked against every
+ * surface, status roles also against their own tinted bg, and filled-button
+ * rows against hover/active too; the row reports the worst pair. Panel colors
+ * are composited with panelAlpha, like real floating panels. The derived
+ * status slots never become core theme JSON fields, so old themes still load.
  */
 export function contrastRows(theme) {
   const colors = theme?.colors || {};
@@ -353,8 +378,19 @@ export function contrastRows(theme) {
     const worst = minFor(foreground);
     return { key, label: `${label} / ${worst.label}`, ratio: worst.ratio, min, pass: worst.ratio + 1e-9 >= min };
   };
+  const statusRow = (key, label, foreground, tintBase) => {
+    const alpha = STATUS_TINT_ALPHA[theme?.base] || STATUS_TINT_ALPHA.dark;
+    const tint = withAlpha(tintBase, alpha.bg);
+    let worst = minFor(foreground);
+    for (const [, surfaceLabel, background] of surfaces) {
+      const ratio = contrastRatio(foreground, tint, background, backdrop);
+      if (ratio < worst.ratio) worst = { ratio, label: `浅底·${surfaceLabel}` };
+    }
+    return { key, label: `${label} / ${worst.label}`, ratio: worst.ratio, min: 4.5, pass: worst.ratio + 1e-9 >= 4.5 };
+  };
   const filledRow = (key, label, foreground, background) => {
-    const ratio = contrastRatio(foreground, background, backdrop);
+    const states = [background, darken(background, 0.12), darken(background, 0.24)];
+    const ratio = Math.min(...states.map((state) => contrastRatio(foreground, state, backdrop)));
     return { key, label, ratio, min: 4.5, pass: ratio + 1e-9 >= 4.5 };
   };
   const textMin = theme?.base === 'hc' ? 7 : 4.5;
@@ -363,8 +399,10 @@ export function contrastRows(theme) {
     textRow('secondary', '次级文字', colors['text-secondary'], 4.5),
     textRow('tertiary', '三级文字', colors['text-tertiary'], 4.5),
     textRow('brand', '品牌文字', colors['brand-text'], 4.5),
-    textRow('danger', '错误文字', colors['status-danger-text'], 4.5),
-    textRow('success', '成功状态', colors['status-success'], 4.5),
+    statusRow('danger', '错误文字', colors['status-danger-text'], colors['status-danger']),
+    statusRow('success', '成功状态', colors['status-success'], colors['status-success']),
+    statusRow('warning', '警告状态', colors['status-warning'], colors['status-warning']),
+    statusRow('info', '信息状态', colors['status-info'], colors['status-info']),
     filledRow('button', '按钮文字 / 实心按钮', colors['on-brand'], colors['brand-fill']),
     filledRow('danger-button', '按钮文字 / 错误按钮', colors['on-brand'], colors['status-danger-fill']),
   ];
@@ -671,6 +709,7 @@ export function buildThemeVars(theme) {
   if (colors['brand-text']) vars['--hud-text'] = colors['brand-text'];
   if (colors['status-info']) vars['--aux-cyan'] = colors['status-info'];
   if (colors['status-warning']) vars['--aux-amber'] = colors['status-warning'];
+  Object.assign(vars, statusVars(colors, theme?.base));
 
   const blur = options.blur;
   vars['--material-blur'] = `blur(${blur}px) saturate(150%)`;
@@ -691,3 +730,4 @@ export function swatchesFor(theme) {
   const pick = (name) => normalizeColor(theme?.colors?.[name]) || '#000000';
   return [pick('surface-desk'), pick('surface-panel'), pick('brand-fill')];
 }
+

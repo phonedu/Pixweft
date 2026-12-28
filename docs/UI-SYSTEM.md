@@ -7,7 +7,7 @@
 1. **画布优先**：画布占满舞台，chrome 以浮层退后，不为面板挤压画布。
 2. **主题系统**：固定三项 跟随系统/深色/浅色 不可删除；高对比、自定义与主题仓库导入主题进可删除列表；组件不认主题名，只消费语义令牌。
 3. **层级**：`desk < chrome < panel < overlay/menu`；层级靠表面明度与发丝边，浮层阴影不叠第三层。
-4. **强调色分角色**：图形/描边/焦点、实心按钮、面板文字、选中底色各用语义令牌，不混用；编辑器单选项用轮廓选中态（`--surface-menu` 底 + `--brand` 内描边 + 主文字 + 品牌图标），`--state-selected` 只用于多选与浅底选中。
+4. **强调色分角色**：图形/描边/焦点、实心按钮、面板文字、选中底色各用语义令牌，不混用；状态色只按状态色组的浅底/描边/文字/实心填充槽消费；编辑器单选项用轮廓选中态（`--surface-menu` 底 + `--brand` 内描边 + 主文字 + 品牌图标），`--state-selected` 只用于多选与浅底选中；hover/active/selected/disabled 统一按 §2 的交互层级映射消费。
 5. **直接操作**：hover/active 即时反馈，过渡 ≤200ms；reduced motion 关闭位移。
 6. **像素完美**：画布只许最近邻；高倍缩放不模糊。
 7. **命中区**：桌面图标钮 32px、工具钮 40px；窄屏工具 40×44；触控目标 ≥40×44，视觉不足用命中区扩展。
@@ -29,10 +29,14 @@
 | `--brand` / `--brand-fill` / `--brand-fill-hover` / `--brand-fill-active` | 品牌图形与描边 / 实心按钮三态 |
 | `--brand-text` / `--focus` | 面板内文字链接 / 焦点环 |
 | `--aux-cyan` / `--aux-amber` | 链接 Cel 与信息 / 标签默认色 |
-| `--status-success` / `--status-warning` / `--status-danger` / `--status-danger-fill` / `--status-danger-text` / `--status-info` | 成功 / 警告 / 错误图形 / 错误按钮填充 / 错误文字 / 信息 |
+| `--status-success` / `--status-warning` / `--status-danger` / `--status-info` | 状态图形：图标、状态点、2px 强调边（不用于正文） |
+| `--status-success-bg` / `--status-warning-bg` / `--status-danger-bg` / `--status-info-bg` | 状态浅底（状态卡 / 表单错误 / 无效输入 / 浅提示；随主题从基础状态色派生） |
+| `--status-success-border` / `--status-warning-border` / `--status-danger-border` / `--status-info-border` | 状态描边（状态卡 / 错误框 / 无效输入） |
+| `--status-success-text` / `--status-warning-text` / `--status-danger-text` / `--status-info-text` | 状态文字与随文状态图标（danger 有独立文字色） |
+| `--status-danger-fill` / `--status-danger-fill-hover` / `--status-danger-fill-active` | 破坏性实心按钮三态（配 `--on-brand`） |
 | `--surface-desk` / `--surface-chrome` / `--surface-panel` / `--surface-panel-alpha` / `--surface-menu` / `--surface-status` | 画布底 / 顶栏与轨 / 面板实色 / 面板材质 / 菜单 / 状态胶囊 |
 | `--line-hairline` / `--line-soft` / `--line-strong` | 0.5px 发丝边 / 柔和描边（浅色为石墨墨 alpha，不用青色） / 强描边 |
-| `--state-hover` / `--state-active` / `--state-selected` / `--state-disabled` | 悬停 / 按下 / 选中 / 禁用 |
+| `--state-hover` / `--state-active` / `--state-selected` / `--state-disabled` | 悬停 / 按下 / 选中 / 禁用表面叠加（与描边、文字/图标映射见下方交互层级） |
 | `--field-focus-bg` | 输入聚焦底 |
 | `--swatch-empty` | 透明/空色块底 |
 | `--toast-bg` / `--scrim` / `--scrim-soft` | toast / 对话框遮罩 / 轻遮罩 |
@@ -74,9 +78,20 @@
 
 规则：
 
-- 每个语义只有一个规范名；禁止别名/同义名/语义间重定向。唯一允许派生是语义名引用原始色阶；组件与 JS 不得直接消费原始色阶。
+- 每个颜色角色只有一个规范名；禁止别名/同义名/跨语义重定向。状态色组内的浅底、描边、文字槽是独立角色，由基础状态色按主题派生（danger 文字另有独立核心色）；组件与 JS 不得直接消费原始色阶，也不得绕过语义槽写 rgba/color-mix 自造颜色。
+- **状态色组**：每个状态（success / warning / danger / info）成组消费——浅底只做状态卡/表单错误/无效输入等提示底，描边只做对应描边，文字槽只做状态文字与随文图标，基础状态令牌只做图标/状态点/强调边；破坏性实心按钮用错误按钮三态 + `--on-brand`。状态块必须同时保留图标或文案，状态不只靠颜色。
+- **交互层级**（不按组件重写透明度或自造叠加色）：
+
+| 状态 | 表面 | 描边 | 文字 / 图标 |
+|---|---|---|---|
+| hover | 中性控件用 `--state-hover`；危险项用 `--status-danger-bg`；实心按钮按角色用 `--brand-fill-hover` / `--status-danger-fill-hover` | 有边框控件提至 `--line-strong`（危险项保持状态描边） | 文字/图标提至 `--text-primary`；危险项保持 `--status-danger-text` |
+| active | 中性控件用 `--state-active`；实心按钮按角色用 `--brand-fill-active` / `--status-danger-fill-active` | 有边框控件保持 `--line-strong` | 文字/图标保持 `--text-primary` |
+| selected | 轮廓选中态用 `--surface-menu`；浅底选中态用 `--state-selected` | 轮廓选中态用 `--brand` 内描边 | 文字用 `--text-primary`；图标/勾选用 `--brand` 或 `--brand-text` |
+| disabled | 原本有填充或边框的控件用 `--state-disabled`，其余保持透明 | 保持 `--line-hairline` 或透明 | 文字与图标统一 `--text-disabled`，不用整控件 opacity 降低对比 |
+
+- 状态色组随主题派生：内置主题在 `tokens.css` 从基础状态色按主题 alpha 生成，自定义/仓库主题由 `themes.js` 从 26 核心色重推，不新增主题 JSON 必填字段；旧自定义与仓库主题无需补字段即可加载，状态浅底/描边/文字与按钮 hover/active 一并纳入对比度门槛。
 - 深浅主题只在同一冷中性石墨色相内取明度阶梯：`--surface-desk < --surface-chrome < --surface-panel < --surface-menu`（深色黑灰、绝不是纯黑：desk `#141618`、chrome `#1B1D20`、panel `#24272B`、menu `#303237` 逐级提亮；浅色 desk `#E9EBEE`、chrome `#F1F3F5`、panel `#F9FAFB`、menu `#FCFCFD` 同族，卡片不再用与底色异族的纯白，浅色 chrome/status 见 `tokens.css`）；主色只用 Frost Blue（钢蓝 `#2F6FD6` 实心按钮，浅色对白字 4.81:1）。
-- 浅色/高对比/自定义主题只覆写语义块，不修改组件选择器、不新增变量名。
+- 浅色/高对比/自定义主题只覆写语义块与派生色，不修改组件选择器；新增自定义主题仍只用 26 核心 + 10 画布字段，状态色组自动派生。
 - `check:ui-raw` 禁止组件/屏幕 CSS 写颜色、圆角、字号、行高、字重、字距、间距、控件尺寸、图标尺寸字面量与 `font` 简写（`font: inherit` 例外），并校验 transition/animation 必须使用 motion/ease 令牌、只动画允许的颜色/透明度/transform 属性，禁止布局与 blur/filter 动画。
 - 间距只准用 2 / 4 / 6 / 8 / 10 / 12 / 16 / 20 / 24 / 32 / 40：4px 为主节奏，2 / 6 / 10 仅作紧凑半档；14 / 18 / 22 / 26 / 28 / 44 等旧散值全部收掉。负外边距仅用于重叠/贴边对齐；`0`、`auto`、`%`、`env()` 的 `0px` 兜底与画布/标尺/弹层宽度/命令面板顶部偏移等功能几何可保留字面量或用 `--space-*` 组合。
 - 固定控件尺寸只用 `--control-*`（24 / 28 / 32 / 36 / 40 / 44 / 48 / 52 / 56）；高 ≥64px 的选项卡/卡片按布局几何处理。`svg` 图标宽高只用 `--icon-*`（14 / 16 / 18 / 20 / 24），12px 小图标统一到 14；面板宽度、弹层宽度、标尺/时间轴刻度等非控件几何不受此限。
@@ -105,6 +120,7 @@
 | `icon-button` / `button-primary` | 图标按钮 / 主操作按钮（五态） |
 | `menu` | 菜单壳 + 项 + 分隔线 |
 | `field` / `segmented` / `swatch` / `pill` | 输入、分段选择、色块、状态胶囊/浮钮 |
+| `status-card` | 状态提示卡 / 同步状态卡 / 表单错误 / 无效输入（状态色组浅底 + 描边 + 文字/状态点） |
 | `divider` / `dialog` / `panel` | 分隔、对话框、面板壳 |
 
 组件要点：
@@ -131,7 +147,8 @@
 - 固定主题 `system | dark | light` 始终存在且不可删除，不显示删除入口；`system` 按 `prefers-color-scheme` 解析深/浅，系统 `prefers-contrast: more` 时解析为 `hc`。
 - 可删除主题：高对比 `hc`、本地自定义 `custom:<id>`、以后从主题仓库导入的主题统一进「更多主题」列表；删除当前主题回退 `dark` 并清理对应本地记录/资源。删除 `hc` 后把 `pixeltool:themeHcDeleted` 记为已删除，`system` 遇到系统高对比偏好时回退到 `light`/`dark`，不自动恢复已删除主题。
 - 主题元数据：仓库主题在 `schemaVersion: 1` 的 `id/name/base/colors/options` 外补充 `description`（≤140 字且非空）、`author`（`{ name, url? }`，url 必须 https）、`license`（SPDX，缺省视为 MPL-2.0）、`version`（语义化版本）、可选 `tags`（≤8，单个 ≤24 字，非空且不重复）与 `updatedAt`（`YYYY-MM-DD`）。导入/读取时校验这些字段并保留原 `updatedAt` 与未知字段；列表卡片显示名称与 `base · 作者 · 版本`（本地主题缺失作者时回退显示「本地自定义」），悬停标题显示描述/标签/许可/更新时间。仓库主题使用稳定小写 slug id（保留 `system/dark/light/hc` 与 `custom-*` 前缀），重复导入同一 id 会原地更新；本地导出的 `custom-*` 主题始终作为新副本导入；另存副本会去掉原仓库元数据。公开主题仓库见 <https://github.com/phonedu/Pixweft-themes>：应用打开「设置 → 外观」时默认拉取 `index.json` 并在「主题仓库」分组展示（不设单独的浏览按钮）——行内含 512×320 预览、名称、`base · 作者 · 版本`、描述与安装/更新/已安装按钮（悬停标题显示标签/许可）；索引条目按与主题相同的元数据规则校验，非法条目跳过；安装或更新拉取主题文件并校对版本一致，经 `validateTheme` 与对比度门槛后写入本机 IDB 并应用（同 slug 原地更新），删除只删本机副本；拉取失败显示「主题仓库拉取失败」与重试，仍可用「导入…」手动安装。只请求 `raw.githubusercontent.com` 官方仓库的纯数据文件（索引/主题 ≤256 KiB，预览 ≤2 MiB 且必须为 512×320 PNG，请求 8s 超时、不跟随重定向、不携带凭据），不加载远程 HTML/CSS/JS，不自动后台更新。
-- 编辑器覆盖 26 核心色 + 10 画布色 + 材质/背景；实时预览与 8 组对比度；保存/导入/导出按 4.5:1（hc 正文 7:1）拒绝低对比。
+- 编辑器覆盖 26 核心色 + 10 画布色 + 材质/背景；实时预览与 10 组对比度（含状态文字对自身浅底、主按钮/危险按钮 hover/active 三态）；保存/导入/导出按 4.5:1（hc 正文 7:1）拒绝低对比。
+- 状态色组与交互层级：四组状态色由基础状态色派生浅底/描边/文字槽，自定义与仓库主题自动获得同套派生值（不新增必填字段）；对比度校验、交互态 token 与组件使用点由主题单测和 e2e 共同覆盖。
 - 首屏外部脚本 `theme-boot.js` 读 `pixeltool:theme`/缓存与 `pixeltool:themeHcDeleted` 防闪；`themechange` 失效画布缓存（棋盘/网格/选区/光标/洋葱/辅助线）。
 - Android 壳的 edge-to-edge 系统状态栏/导航栏图标明暗跟随应用解析主题（通过 `MainActivity` 注入的 `pixweftSystemBars.setDark(boolean)`，light→深色图标，dark/hc→浅色图标），不只看系统深浅模式；浏览器/PWA 不受影响。
 - 工作区/首页背景只作用于画布外/首页；面板/时间轴/顶栏保持实色（状态胶囊保留浮层材质）；背景不进工程/导出/哈希。
@@ -141,6 +158,6 @@
 ## 7. 验收
 
 - 1280×800、844×390、390×844 布局不重叠、无可见滚动条；浮层/菜单贴触发点；左手模式镜像正确。
-- 主题对比度门槛通过；主题/背景切换不改工程/导出/哈希；首屏防闪；固定三项无删除入口、高对比/自定义/仓库主题可删且回退正确、删高对比后 system 回退正确；自定义主题增删改/导入导出/持久化通过；主题仓库外观页默认拉取、安装/更新/失败态/非法拒绝与 390 布局通过，`validate.mjs` 与 CI 通过。
+- 主题对比度门槛通过（10 组含状态浅底与按钮三态）；状态色组派生与交互层级在深浅/高对比/自定义主题 × 1280/390 下对比度与可见性成立；主题/背景切换不改工程/导出/哈希；首屏防闪；固定三项无删除入口、高对比/自定义/仓库主题可删且回退正确、删高对比后 system 回退正确；自定义主题增删改/导入导出/持久化通过；主题仓库外观页默认拉取、安装/更新/失败态/非法拒绝与 390 布局通过，`validate.mjs` 与 CI 通过。
 - 快捷键/命令面板/触控手势/长按取色/焦点管理/ARIA 检查通过；主要触控目标 ≥40×44。
 - `npm run check`（含 `check:ui-doc`/`check:ui-raw`）与 `npm run test:e2e` 全绿。

@@ -24,6 +24,13 @@
 
 ### 变更
 
+- 语义颜色状态组与交互层级（去 AI 味第四刀，BUILD `20261228.25`）：
+  - 四类状态补齐角色槽：浅底（`--status-success-bg` / `--status-warning-bg` / `--status-danger-bg` / `--status-info-bg`）、描边（`--status-success-border` / `--status-warning-border` / `--status-danger-border` / `--status-info-border`）、文字（`--status-success-text` / `--status-warning-text` / `--status-danger-text` / `--status-info-text`）与危险按钮 hover/active（`--status-danger-fill-hover` / `--status-danger-fill-active`）；同步状态卡、主题编辑器错误/无效输入、危险菜单与按钮等使用点，警告/信息状态组纳入令牌与对比度校验、不强行新增页面使用点。
+  - 交互层级收敛：菜单、设置、工程卡、选择条与对话框的禁用态统一改用 `--state-disabled` + `--line-hairline` + `--text-disabled`（不再整控件降 opacity），hover/active 统一消费状态叠加、危险浅底与主/危险按钮三态；hover 有边框控件提至 `--line-strong`。
+  - 自定义与仓库主题由 `themes.js` 从核心状态色自动派生状态组与按钮三态，不新增主题 JSON 必填字段，旧主题继续有效；主题对比度从 8 组扩至 10 组（新增警告/信息，状态文字校验自身浅底，主按钮/危险按钮校验 hover/active 三态），主题编辑器说明同步。
+  - 单测与 e2e 覆盖深浅/高对比/自定义主题 × 1280/390 的状态组与交互层级对比度/可见性；同步更新设计系统文档与 UI 规范。
+  - 修复设置页「说明」浮层在窄屏点击时因自动滚动被滚动监听立刻关闭的问题：滚动时改为保持锚定并重新定位，点击外部、Esc 或窗口尺寸变化仍关闭。
+
 - 间距/尺寸/密度收敛（去 AI 味第三刀，BUILD `20261227.24`）：
   - `--space-*` 扩至 2/4/6/8/10/12/16/20/24/32/40（4px 主节奏，2/6/10 紧凑半档），新增布局让位令牌 `--selection-bar-clearance` / `--mobile-capsule-clearance`；`--control-*` 补齐 48/52/56，`--icon-*` 补 20。
   - 首页工程库、设置页/弹窗、编辑器壳与浮层、时间轴中的 662 处原始 px 间距清零，改用间距令牌（旧散值 14/18/22/26/28/44 归并到邻近档）；54 个固定控件宽高与图标尺寸改用控制/图标令牌，面板宽、弹层宽、画布/标尺刻度等功能几何保留。
