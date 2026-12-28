@@ -272,7 +272,6 @@ fn qa_cels(doc: &Document) -> Vec<String> {
     let layers: HashSet<&str> = doc.layers().iter().map(|l| l.id().as_str()).collect();
     let frames: HashSet<&str> = doc.frames().iter().map(|f| f.id().as_str()).collect();
     let mut seen = HashSet::new();
-    let canvas = doc.canvas();
     for cel in doc.cels() {
         if !seen.insert((cel.layer().as_str(), cel.frame().as_str())) {
             problems.push(format!(
@@ -287,16 +286,25 @@ fn qa_cels(doc: &Document) -> Vec<String> {
         if !frames.contains(cel.frame().as_str()) {
             problems.push(format!("cel references missing frame {:?}", cel.frame()));
         }
-        let image = cel.image();
-        if image.width() != canvas.width || image.height() != canvas.height {
+        // Resolve link groups to the shared image; a linked cel's own image is
+        // a 1x1 placeholder, and free-sized cels are legal (Aseprite model).
+        let Some(image) = doc.cel_image(cel.layer().as_str(), cel.frame().as_str()) else {
             problems.push(format!(
-                "cel {:?}/{:?} image is {}x{}, expected {}x{}",
+                "cel {:?}/{:?} has no image (missing link group)",
+                cel.layer(),
+                cel.frame()
+            ));
+            continue;
+        };
+        let pixels = u64::from(image.width()) * u64::from(image.height());
+        if pixels == 0 || pixels > u64::from(pixel_core::image::MAX_CEL_PIXELS) {
+            problems.push(format!(
+                "cel {:?}/{:?} image is {}x{} outside the {}px limit",
                 cel.layer(),
                 cel.frame(),
                 image.width(),
                 image.height(),
-                canvas.width,
-                canvas.height
+                pixel_core::image::MAX_CEL_PIXELS
             ));
         }
     }
@@ -463,5 +471,34 @@ pub fn build_qa(path: &str, doc: &Document) -> QaReport {
         frame_stats: stats,
         warnings,
         errors,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use pixel_core::{Cel, Color, Frame, Image, Layer, Size2};
+
+    #[test]
+    fn qa_accepts_linked_and_free_sized_cels() {
+        let mut doc = Document::new(Size2::new(4, 4), "cel-check").unwrap();
+        doc.add_layer(Layer::new("L1", "Layer 1").unwrap()).unwrap();
+        doc.add_frame(Frame::new("F0").unwrap()).unwrap();
+        doc.add_frame(Frame::new("F1").unwrap()).unwrap();
+        // Free-sized cel smaller than the canvas (Aseprite model).
+        doc.add_cel(Cel::new("C0", "L1", "F0", Image::transparent(2, 3).unwrap()).unwrap())
+            .unwrap();
+        // Linked cel: pixels live in the shared link group, own image is 1x1.
+        doc.add_link_group(
+            "K1".to_string(),
+            Image::filled(4, 4, Color::rgb(1, 2, 3)).unwrap(),
+        )
+        .unwrap();
+        doc.add_cel(Cel::new_linked("C1", "L1", "F1", "K1").unwrap())
+            .unwrap();
+        let report = build_qa("cel-check.pxproj", &doc);
+        assert!(report.ok, "qa errors: {:?}", report.errors);
     }
 }

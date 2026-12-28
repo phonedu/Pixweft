@@ -172,6 +172,7 @@ export function refreshLayerThumbnails() {
 
 let layerMenu = null;
 let layerMenuBackdrop = null;
+let layerMenuKeyHandler = null;
 
 /// The backdrop's pointerdown closes the menu before the gesture's click lands
 /// on the same "more" button; swallow only that one click so it cannot reopen.
@@ -189,6 +190,10 @@ function suppressNextOwnerMoreClick(owner) {
 }
 
 function closeLayerMenu() {
+  if (layerMenuKeyHandler) {
+    document.removeEventListener('keydown', layerMenuKeyHandler, true);
+    layerMenuKeyHandler = null;
+  }
   layerMenu?.remove();
   layerMenu = null;
   layerMenuBackdrop?.remove();
@@ -410,6 +415,18 @@ function openLayerMenu(layers, layer, index, anchor) {
   menu.style.top = `${Math.max(8, y)}px`;
   layerMenu = menu;
   layerMenuBackdrop = backdrop;
+  layerMenuKeyHandler = (event) => {
+    if (event.key !== 'Escape' || !layerMenu) return;
+    const owner = layerMenu.dataset.layerId;
+    const ownerMore = owner
+      ? document.querySelector(`.layer-row[data-id="${CSS.escape(owner)}"] .more`)
+      : null;
+    event.preventDefault();
+    event.stopPropagation();
+    closeLayerMenu();
+    ownerMore?.focus({ preventScroll: true });
+  };
+  document.addEventListener('keydown', layerMenuKeyHandler, true);
 }
 
 function beginLayerRename(layers, index, nameNode) {
@@ -1259,6 +1276,7 @@ export function initPanelTabs() {
     if (!items.length) return;
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       closePanelTabsMenu({ restoreFocus: true });
       return;
     }
@@ -2105,15 +2123,22 @@ export function setMoreOpen(open) {
   $('#btn-more').setAttribute('aria-expanded', String(open));
 }
 
-export function setPanelsOpen(open) {
+export function setPanelsOpen(open, { restoreFocus = false } = {}) {
   const panels = $('#panels');
   if (!open) closePanelTabsMenu();
   if (narrowScreen()) panels.classList.toggle('open', open);
   else panels.classList.toggle('collapsed', !open);
+  const hadFocus = panels.contains(document.activeElement);
+  panels.inert = !open;
+  if (open) panels.removeAttribute('aria-hidden');
+  else panels.setAttribute('aria-hidden', 'true');
   const scrim = $('#panel-scrim');
   if (scrim) scrim.hidden = !(narrowScreen() && open);
   $('#btn-menu').setAttribute('aria-expanded', String(open));
   $('#btn-menu').title = open ? '隐藏面板' : '显示面板';
+  if (!open && (restoreFocus || hadFocus)) {
+    $('#btn-menu')?.focus({ preventScroll: true });
+  }
   syncPanelIndicators();
 }
 

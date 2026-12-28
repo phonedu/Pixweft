@@ -647,3 +647,30 @@ test('pull and conflict results carry the originating backendId', async () => {
     assert.equal(after.backends['gitee:owner/other'].baselines['P-1'], undefined);
   });
 });
+
+test('remote files with invalid project ids are classified instead of aborting the plan', async () => {
+  const h = await hashOf('ok');
+  const longKey = 'x'.repeat(70);
+  const edge64 = 'k'.repeat(64);
+  const edge65 = 'k'.repeat(65);
+  const out = planBackendSync({
+    localProjects: [{ projectId: 'P1', hash: h }],
+    remoteFiles: [
+      { key: 'P1', sha: 's1', hash: h },
+      { key: edge64, sha: 's1b', hash: h },
+      { key: edge65, sha: 's1c', hash: h },
+      { key: longKey, sha: 's2', hash: h },
+      { key: 'bad key!.pxproj', sha: 's3', hash: h },
+      { key: `P1-conflict-${'a'.repeat(8)}`, sha: 's4', hash: h },
+    ],
+    baselines: {},
+  });
+  assert.equal(out.invalidRemoteFiles.length, 3);
+  assert.deepEqual(
+    out.invalidRemoteFiles.map((file) => file.key).sort(),
+    [edge65, longKey, 'bad key!.pxproj'].sort(),
+  );
+  assert.ok(out.plans.some((plan) => plan.projectId === edge64), '64-char key stays a valid project');
+  assert.equal(out.plans.length, 2);
+  assert.equal(out.conflictFiles.length, 1);
+});

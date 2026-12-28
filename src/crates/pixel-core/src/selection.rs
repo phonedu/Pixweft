@@ -58,7 +58,7 @@ impl SelectionMask {
     /// outside it are ignored. A mask that covers every pixel collapses to the
     /// rectangular form, so simple drags stay cheap to transmit.
     pub fn from_points(bounds: IRect, points: &[(i32, i32)]) -> Option<Self> {
-        if bounds.width == 0 || bounds.height == 0 {
+        if bounds.width == 0 || bounds.height == 0 || bounds_overflow(bounds) {
             return None;
         }
         let pixels = u64::from(bounds.width) * u64::from(bounds.height);
@@ -89,7 +89,7 @@ impl SelectionMask {
     /// Uses an integer pixel-centre test (`4w²(y-c)² + 4h²(x-c)² ≤ w²h²`),
     /// so the result is symmetric.
     pub fn ellipse(bounds: IRect) -> Option<Self> {
-        if bounds.width == 0 || bounds.height == 0 {
+        if bounds.width == 0 || bounds.height == 0 || bounds_overflow(bounds) {
             return None;
         }
         let w = i64::from(bounds.width);
@@ -116,7 +116,8 @@ impl SelectionMask {
     /// Scanline fill: each row only tests edges, so cost is
     /// `height × vertices + filled pixels` instead of `area × vertices`.
     pub fn polygon(bounds: IRect, vertices: &[(i32, i32)]) -> Option<Self> {
-        if vertices.len() < 3 || bounds.width == 0 || bounds.height == 0 {
+        if vertices.len() < 3 || bounds.width == 0 || bounds.height == 0 || bounds_overflow(bounds)
+        {
             return None;
         }
         let mut points = Vec::new();
@@ -201,7 +202,7 @@ impl SelectionMask {
 
     /// Invert inside `canvas`. Pixels outside the old bounds become selected.
     pub fn invert(&self, canvas: IRect) -> Option<Self> {
-        if canvas.width == 0 || canvas.height == 0 {
+        if canvas.width == 0 || canvas.height == 0 || bounds_overflow(canvas) {
             return None;
         }
         let mut bytes = vec![0u8; (canvas.width as usize * canvas.height as usize).div_ceil(8)];
@@ -226,6 +227,9 @@ impl SelectionMask {
             self.bounds.width,
             self.bounds.height,
         );
+        if bounds_overflow(bounds) {
+            return None;
+        }
         Some(SelectionMask {
             bounds,
             bits: self.bits.clone(),
@@ -253,9 +257,12 @@ impl SelectionMask {
         if self.bits.is_none() {
             return self.bounds.width as usize * self.bounds.height as usize;
         }
+        let Some((end_x, end_y)) = self.checked_end() else {
+            return 0;
+        };
         let mut count = 0usize;
-        for y in self.bounds.y..self.bounds.y + self.bounds.height as i32 {
-            for x in self.bounds.x..self.bounds.x + self.bounds.width as i32 {
+        for y in self.bounds.y..end_y {
+            for x in self.bounds.x..end_x {
                 if self.contains(x, y) {
                     count += 1;
                 }
@@ -269,14 +276,27 @@ impl SelectionMask {
         if self.bits.is_none() {
             return self.bounds.width == 0 || self.bounds.height == 0;
         }
-        for y in self.bounds.y..self.bounds.y + self.bounds.height as i32 {
-            for x in self.bounds.x..self.bounds.x + self.bounds.width as i32 {
+        let Some((end_x, end_y)) = self.checked_end() else {
+            return true;
+        };
+        for y in self.bounds.y..end_y {
+            for x in self.bounds.x..end_x {
                 if self.contains(x, y) {
                     return false;
                 }
             }
         }
         true
+    }
+
+    /// Inclusive-exclusive loop ends, or `None` when the bounds overflow i32.
+    fn checked_end(&self) -> Option<(i32, i32)> {
+        let end_x = i64::from(self.bounds.x) + i64::from(self.bounds.width);
+        let end_y = i64::from(self.bounds.y) + i64::from(self.bounds.height);
+        if end_x > i64::from(i32::MAX) || end_y > i64::from(i32::MAX) {
+            return None;
+        }
+        Some((end_x as i32, end_y as i32))
     }
 
     /// Compact form used by the shell: `(bounds, hex bits)`, bits `None` for a
@@ -340,7 +360,7 @@ impl SelectionMask {
         flip_y: bool,
         quarter: u8,
     ) -> Option<Self> {
-        if target.width == 0 || target.height == 0 {
+        if target.width == 0 || target.height == 0 || bounds_overflow(target) {
             return None;
         }
         let mut points = Vec::new();
@@ -358,7 +378,7 @@ impl SelectionMask {
     }
 
     fn from_bytes(bounds: IRect, bytes: Vec<u8>, count: usize) -> Option<Self> {
-        if count == 0 {
+        if count == 0 || bounds_overflow(bounds) {
             return None;
         }
         let pixels = bounds.width as usize * bounds.height as usize;
@@ -412,8 +432,13 @@ impl SelectionMask {
             .collect()
     }
 
-    /// Validate the bounds and bit payload (area, length, hex digits).
+    /// Validate the bounds and bit payload (area, range, length, hex digits).
     pub fn validate(&self) -> Result<(), Error> {
+        if bounds_overflow(self.bounds) {
+            return Err(Error::InvalidArgument(
+                "selection bounds exceed i32 range".to_string(),
+            ));
+        }
         let pixels = u64::from(self.bounds.width).saturating_mul(u64::from(self.bounds.height));
         if pixels > u64::from(MAX_CEL_PIXELS) {
             return Err(Error::InvalidArgument(format!(
@@ -440,6 +465,17 @@ impl SelectionMask {
     }
 }
 
+/// True when a dimension or the range end no longer fits an i32; loop bounds
+/// across this crate rely on validated rectangles not overflowing.
+fn bounds_overflow(bounds: IRect) -> bool {
+    if bounds.width > i32::MAX as u32 || bounds.height > i32::MAX as u32 {
+        return true;
+    }
+    let end_x = i64::from(bounds.x) + i64::from(bounds.width);
+    let end_y = i64::from(bounds.y) + i64::from(bounds.height);
+    end_x > i64::from(i32::MAX) || end_y > i64::from(i32::MAX)
+}
+
 fn bounds_union(a: IRect, b: IRect) -> Option<IRect> {
     let x = a.x.min(b.x);
     let y = a.y.min(b.y);
@@ -447,7 +483,8 @@ fn bounds_union(a: IRect, b: IRect) -> Option<IRect> {
     let bottom = (i64::from(a.y) + i64::from(a.height)).max(i64::from(b.y) + i64::from(b.height));
     let width = u32::try_from(right - i64::from(x)).ok()?;
     let height = u32::try_from(bottom - i64::from(y)).ok()?;
-    Some(IRect::new(x, y, width, height))
+    let rect = IRect::new(x, y, width, height);
+    (!bounds_overflow(rect)).then_some(rect)
 }
 
 fn bounds_intersection(a: IRect, b: IRect) -> Option<IRect> {
@@ -458,12 +495,13 @@ fn bounds_intersection(a: IRect, b: IRect) -> Option<IRect> {
     if right <= i64::from(x) || bottom <= i64::from(y) {
         return None;
     }
-    Some(IRect::new(
+    let rect = IRect::new(
         x,
         y,
         u32::try_from(right - i64::from(x)).ok()?,
         u32::try_from(bottom - i64::from(y)).ok()?,
-    ))
+    );
+    (!bounds_overflow(rect)).then_some(rect)
 }
 
 fn set_bit(bytes: &mut [u8], bounds: IRect, x: i32, y: i32) {
@@ -507,6 +545,30 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
+
+    #[test]
+    fn extreme_bounds_are_rejected_without_overflow() {
+        let far = IRect::new(i32::MAX - 1, 0, 4, 4);
+        assert!(SelectionMask::ellipse(far).is_none());
+        assert!(SelectionMask::polygon(far, &[(0, 0), (1, 0), (0, 1)]).is_none());
+        assert!(SelectionMask::from_points(far, &[(i32::MAX - 1, 0)]).is_none());
+        let mask = SelectionMask::rect(far);
+        assert!(mask.validate().is_err());
+        assert!(!mask.is_empty());
+        let bits = SelectionMask {
+            bounds: far,
+            bits: Some("ff".to_string()),
+        };
+        assert_eq!(bits.count(), 0);
+        assert!(bits.is_empty());
+        // A zero-area sliver with a dimension beyond i32::MAX must also be rejected.
+        let wide = IRect::new(0, i32::MIN, 4, u32::MAX);
+        assert!(SelectionMask::rect(wide).validate().is_err());
+        assert!(SelectionMask::ellipse(wide).is_none());
+        let huge_width = IRect::new(-1, 0, 2_147_483_648, 1);
+        assert!(SelectionMask::ellipse(huge_width).is_none());
+        assert!(SelectionMask::rect(huge_width).validate().is_err());
+    }
 
     #[test]
     fn rect_mask_contains_only_its_bounds() {

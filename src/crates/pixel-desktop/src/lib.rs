@@ -1012,7 +1012,7 @@ async fn sync_http_request(request: SyncHttpRequest) -> Result<SyncHttpResponse,
     if method != reqwest::Method::GET && method != reqwest::Method::HEAD && !body.is_empty() {
         builder = builder.body(body);
     }
-    let response = builder
+    let mut response = builder
         .send()
         .await
         .map_err(|_| "同步请求失败（请检查网络或 HTTPS 证书）".to_string())?;
@@ -1030,12 +1030,20 @@ async fn sync_http_request(request: SyncHttpRequest) -> Result<SyncHttpResponse,
             }
         }
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| "读取同步响应失败".to_string())?;
-    if bytes.len() > MAX_SYNC_RESPONSE_BYTES {
-        return Err("同步响应过大".to_string());
+    // Read chunk by chunk so a response without Content-Length (chunked) still
+    // stops at the 4 MiB cap instead of buffering the whole body first.
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len().saturating_add(chunk.len()) > MAX_SYNC_RESPONSE_BYTES {
+                    return Err("同步响应过大".to_string());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return Err("读取同步响应失败".to_string()),
+        }
     }
     Ok(SyncHttpResponse {
         status,
@@ -1352,6 +1360,47 @@ mod tests {
                 .unwrap(),
             b"created"
         );
+    }
+
+    #[test]
+    fn sync_transport_stops_chunked_response_at_the_size_cap() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            );
+            // Five 1 MiB chunks without Content-Length: the client must stop
+            // after crossing the 4 MiB response cap.
+            let chunk = vec![b'a'; 1024 * 1024];
+            let head = format!("{:x}\r\n", chunk.len());
+            for _ in 0..5 {
+                if stream.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                if stream.write_all(&chunk).is_err() {
+                    return;
+                }
+                if stream.write_all(b"\r\n").is_err() {
+                    return;
+                }
+            }
+            let _ = stream.write_all(b"0\r\n\r\n");
+        });
+        let result = tauri::async_runtime::block_on(sync_http_request(SyncHttpRequest {
+            method: "GET".to_string(),
+            url: format!("http://{addr}/dav/projects/p-1.pxproj"),
+            headers: std::collections::BTreeMap::new(),
+            body_base64: String::new(),
+            timeout_ms: Some(10_000),
+        }));
+        server.join().unwrap();
+        let error = result.err().unwrap_or_default();
+        assert!(error.contains("同步响应过大"), "unexpected error: {error}");
     }
 
     #[test]

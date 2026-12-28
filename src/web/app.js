@@ -177,7 +177,9 @@ import {
   applySyncedLibraryMeta,
   countLibraryProjects,
   applyRemoteToLibrary,
+  hasLocalProjectRecord,
   importRemoteToLibrary,
+  peekRemoteProjectId,
   importPngAsLayer,
   formatStamp,
   saveDraft,
@@ -528,6 +530,32 @@ async function applyRemoteDocument(
   const previousId = ui.projectId;
   const prevUpdatedAt = state.recordUpdatedAt;
   const name = currentName();
+  // A v5 file's manifest id may differ from this tab's record (renamed or
+  // copied remote file). Re-keying must never take over another local record
+  // or collide with another open tab, so refuse before replacing the document.
+  const pulledId = peekRemoteProjectId(remote.bytes);
+  if (pulledId && pulledId !== previousId) {
+    const otherOpen = state.docs.some((item) => item !== activeDoc() && item.projectId === pulledId);
+    if (otherOpen || (await hasLocalProjectRecord(pulledId))) {
+      markSyncStale('云端工程标识与本机其他工程冲突，已取消拉取');
+      diag('sync.apply_failed', {
+        enums: { provider: currentSyncProvider(), error: 'project-id-conflict' },
+        bools: { conflict: Boolean(conflict) },
+      });
+      toast('云端工程标识与本机其他工程冲突，已取消拉取');
+      return false;
+    }
+  }
+  // The conflict guard awaited IndexedDB: re-check the tab/revision window
+  // right before replacing the document.
+  if (
+    (expectedSession !== null && state.session !== expectedSession) ||
+    (expectedRevision !== null && state.session && state.session.revision() !== expectedRevision)
+  ) {
+    markSyncStale('已切换文档或本地已有新改动，已取消拉取');
+    toast('已切换文档或本地已有新改动，已取消拉取');
+    return false;
+  }
   // A v5 pulled file's id is authoritative (device convergence); only a
   // pre-v5 file without one keeps the local identity.
   if (!(await openBytes(remote.bytes, name, { mode: 'replace', keepIdentity: true }))) {
@@ -729,6 +757,7 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
   let updated = 0;
   let conflicted = 0;
   let deferred = 0;
+  let failed = 0;
   for (const item of out.applied || []) {
     if (item.kind === 'import') {
       const rec = await importRemoteToLibrary({
@@ -739,7 +768,10 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
         backendId: out.backendId,
       });
       if (rec) imported += 1;
-      else diag('sync.apply_failed', { enums: { provider, error: 'invalid' } });
+      else {
+        failed += 1;
+        diag('sync.apply_failed', { enums: { provider, error: 'invalid' } });
+      }
       continue;
     }
     if (heldInBackground.has(item.projectId)) {
@@ -756,6 +788,7 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
         out.backendId
       );
       if (ok) updated += 1;
+      else failed += 1;
       continue;
     }
     const ok = await applyRemoteToLibrary({
@@ -769,7 +802,8 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
       markPulled(item.projectId, item.name, item.key, item.sha, item.hash, undefined, 'synced', out.backendId);
       updated += 1;
     } else {
-      diag('sync.apply_failed', { enums: { provider, error: 'storage' } });
+      failed += 1;
+      diag('sync.apply_failed', { enums: { provider, error: 'invalid-or-storage' } });
     }
   }
   for (const item of out.conflicts || []) {
@@ -791,11 +825,12 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
         out.backendId
       );
       if (ok) conflicted += 1;
+      else failed += 1;
       continue;
     }
     conflicted += 1;
   }
-  return { imported, updated, conflicted, deferred };
+  return { imported, updated, conflicted, deferred, failed };
 }
 
 /**
@@ -848,8 +883,7 @@ async function syncAllProjects({ confirm = false } = {}) {
     const applied = await applyLibrarySync(out, { expectedSession, expectedRevision });
     let libraryMetaApplied = false;
     if (out.libraryMeta?.merged) {
-      applySyncedLibraryMeta(out.libraryMeta.merged);
-      libraryMetaApplied = true;
+      libraryMetaApplied = applySyncedLibraryMeta(out.libraryMeta.merged);
     }
     if (applied.imported || applied.updated || applied.conflicted || libraryMetaApplied) {
       // Home may still be on screen behind the settings dialog; refresh the
@@ -884,6 +918,8 @@ async function syncAllProjects({ confirm = false } = {}) {
         : `跳过 ${skippedTotal}`);
     }
     if (out.libraryMeta?.error) parts.push('分类归档未同步');
+    else if (out.libraryMeta?.merged && !libraryMetaApplied) parts.push('分类归档未写入本机');
+    if (applied.failed) parts.push(`${applied.failed} 个工程未应用`);
     toast(parts.length ? `同步完成：${parts.join(' · ')}` : '工程库已是最新');
   } catch (e) {
     diagError('sync.library_failed', e, { enums: { provider }, nums: { ms: Math.round(performance.now() - started) } });
@@ -980,8 +1016,14 @@ async function loadCloudList() {
         const before = state.docs.length;
         const doc = await importRemoteProject({ ...pulled, key: file.key });
         if (!doc) {
-          diag('import.failed', { enums: { source: 'remote', error: 'invalid' } });
-          toast('导入失败');
+          if (state.docs.length > before) {
+            // The tab is open but its save failed: it stays dirty so the user
+            // can retry from the save button instead of re-importing.
+            toast('已打开云端工程，但保存到本机失败；请点击保存重试');
+          } else {
+            diag('import.failed', { enums: { source: 'remote', error: 'invalid' } });
+            toast('导入失败');
+          }
           return;
         }
         $('#settings-dialog').hidden = true;
@@ -3456,7 +3498,10 @@ function wire() {
     setTimelineMore(false);
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && timelineMore && !timelineMore.hidden) setTimelineMore(false);
+    if (event.key !== 'Escape' || !timelineMore || timelineMore.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setTimelineMore(false);
   });
   const playbackPopover = $('#playback-popover');
   const playbackButton = $('#btn-play-settings');
@@ -3476,7 +3521,10 @@ function wire() {
     setPlaybackOpen(false);
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && playbackPopover && !playbackPopover.hidden) setPlaybackOpen(false);
+    if (event.key !== 'Escape' || !playbackPopover || playbackPopover.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setPlaybackOpen(false);
   });
   $('#play-range')?.addEventListener('change', (event) => {
     ui.playTag = event.target.value || null;
@@ -4867,7 +4915,14 @@ function wire() {
       else if (shell) shell.scrollTop = 0;
     } else if (tab.dataset.homeTab === 'new') {
       closeSettings();
-      $('#projects-new').click();
+      const home = $('#projects-dialog');
+      if (home?.hidden) {
+        // Opening the capsule from a debug/draft start (Home not rendered yet)
+        // must open Home first; clicking a detached new button was a no-op.
+        void openProjectsDialog({ home: true }).then(() => $('#projects-new')?.click());
+      } else {
+        $('#projects-new').click();
+      }
     } else if (tab.dataset.homeTab === 'settings') {
       if (!settingsOpen) {
         openSettings();
@@ -5077,8 +5132,8 @@ function wire() {
       : panels.classList.contains('collapsed');
     setPanelsOpen(open);
   });
-  $('#panels-close').addEventListener('click', () => setPanelsOpen(false));
-  $('#panel-scrim').addEventListener('click', () => setPanelsOpen(false));
+  $('#panels-close').addEventListener('click', () => setPanelsOpen(false, { restoreFocus: true }));
+  $('#panel-scrim').addEventListener('click', () => setPanelsOpen(false, { restoreFocus: true }));
 
   $('#save-notice-ok').addEventListener('click', () => hideSaveNotice());
 
@@ -5164,7 +5219,6 @@ function wire() {
     const dialog = $('#project-info-dialog');
     if (!dialog) return;
     dialog.hidden = false;
-    $('#project-info-close')?.focus({ preventScroll: true });
   }
 
   $('#btn-project-info')?.addEventListener('click', openProjectInfoDialog);

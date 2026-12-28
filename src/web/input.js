@@ -748,7 +748,7 @@ function dialogOpen() {
     || !$('#settings-dialog').hidden || !$('#tag-dialog').hidden
     || !$('#new-dialog').hidden || !$('#canvas-dialog').hidden || !$('#export-dialog').hidden
     || !$('#project-action-dialog').hidden || !$('#import-dialog').hidden
-    || !$('#project-info-dialog').hidden;
+    || !$('#project-info-dialog').hidden || !$('#library-move-dialog').hidden;
 }
 
 function onKeyDown(e) {
@@ -770,6 +770,7 @@ function onKeyDown(e) {
       else if (!$('#new-dialog').hidden) $('#new-cancel').click();
       else if (!$('#canvas-dialog').hidden) $('#canvas-dialog').hidden = true;
       else if (!$('#project-info-dialog').hidden) $('#project-info-close').click();
+      else if (!$('#library-move-dialog').hidden) $('#library-move-cancel').click();
       else {
         $('#projects-dialog').hidden = true;
         playPageEnter();
@@ -894,7 +895,8 @@ function backActionAvailable() {
   if (commandPaletteOpen()) return true;
   for (const id of [
     'loss-dialog', 'import-dialog', 'tag-dialog', 'export-dialog', 'new-dialog',
-    'canvas-dialog', 'project-action-dialog', 'project-info-dialog', 'settings-dialog',
+    'canvas-dialog', 'library-move-dialog', 'project-action-dialog', 'project-info-dialog',
+    'settings-dialog',
   ]) {
     if (overlayOpen(id)) return true;
   }

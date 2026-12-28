@@ -1017,8 +1017,8 @@
           <button id="selAll" class="lib-selall" type="button" hidden>全选</button>
         </div>
         <div class="lib-tools">
-          <button id="libSort" class="lib-sort" type="button" title="排序：编辑时间 新→旧"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">编辑时间 新→旧</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-          <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
+          <button id="libSort" class="lib-sort" type="button" title="排序：编辑时间 新→旧" aria-haspopup="menu" aria-expanded="false" aria-controls="library-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">编辑时间 新→旧</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="library-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
           <button id="projects-new" class="home-new lib-new" type="button">+ 新建</button>
         </div>
       </div>
@@ -1488,7 +1488,7 @@
               <label class="settings-switch"><input id="settings-timeline" type="checkbox"> 打开工程时显示</label>
             </div>
           </div>
-          <p class="settings-note">这些是默认值，不会改动已经打开的工程。</p>
+          <p class="settings-note">网格立即应用到当前画布；时间轴开关只影响之后打开的工程，当前工程可在编辑器里切换。</p>
         </section>
 
         <section class="settings-panel" data-settings-panel="author">

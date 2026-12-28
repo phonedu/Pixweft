@@ -315,6 +315,28 @@ fn open_document(file: &Path) -> Result<Document, CliError> {
     open(file).map_err(|e| CliError::Input(format!("cannot open {}: {e}", file.display())))
 }
 
+/// Normalized absolute path key used to detect the same target. Existing
+/// targets resolve through canonicalize; planned (new) outputs resolve through
+/// their parent directory. Windows/macOS fold case because their file systems do.
+fn target_key(path: &Path) -> String {
+    let resolved = if let Ok(canonical) = fs::canonicalize(path) {
+        canonical
+    } else {
+        let name = path.file_name();
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        match (parent.and_then(|p| fs::canonicalize(p).ok()), name) {
+            (Some(dir), Some(name)) => dir.join(name),
+            _ => path.to_path_buf(),
+        }
+    };
+    let text = resolved.to_string_lossy().into_owned();
+    if cfg!(any(target_os = "windows", target_os = "macos")) {
+        text.to_lowercase()
+    } else {
+        text
+    }
+}
+
 fn run_inspect(file: &Path) -> Result<String, CliError> {
     let doc = open_document(file)?;
     let summary = pixel_qa::inspect_document(&file.to_string_lossy(), &doc);
@@ -329,6 +351,15 @@ fn run_export(
     overwrite: bool,
 ) -> Result<String, CliError> {
     let doc = open_document(file)?;
+
+    // Writing the PNG over the input `.pxproj` would destroy the source even
+    // with a valid render; refuse it regardless of --overwrite.
+    if target_key(file) == target_key(output) {
+        return Err(CliError::Output(format!(
+            "output file must not overwrite the input project: {}",
+            output.display()
+        )));
+    }
 
     if output.exists() && !overwrite {
         return Err(CliError::Output(format!(
@@ -659,9 +690,17 @@ fn run_batch(args: &BatchArgs) -> Result<(String, u8), CliError> {
     }
     planned_paths.push(sheet_png_path.clone());
     planned_paths.push(sheet_json_path.clone());
+    let source_key = target_key(&args.file);
     let mut seen_paths = HashSet::new();
     for path in &planned_paths {
-        if !seen_paths.insert(path.clone()) {
+        let key = target_key(path);
+        if key == source_key {
+            return Err(CliError::Output(format!(
+                "output file must not overwrite the input project: {}",
+                path.display()
+            )));
+        }
+        if !seen_paths.insert(key) {
             return Err(CliError::Render(format!(
                 "output path collision in batch: {}",
                 path.display()

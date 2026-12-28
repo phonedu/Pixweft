@@ -141,6 +141,7 @@ test('tab cap imports every record but opens none and says so in the report', as
   assert.equal(h.opened.length, 0, 'must not attempt to exceed the tab cap');
   assert.equal(h.records.size, 1);
   assert.doesNotMatch(result.hint, /已打开/);
+  assert.match(result.hint, /标签已满，未打开/);
   assert.match(result.hint, /复制到本机工程库/);
 });
 

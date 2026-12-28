@@ -107,7 +107,8 @@ export function parseWebDavList(xml, baseUrl) {
     }
     if (!name.endsWith('.pxproj')) continue;
     const key = name.slice(0, -'.pxproj'.length);
-    if (!ID_RE.test(key)) continue;
+    // List odd keys too: the sync planner classifies and reports them instead
+    // of silently dropping files we cannot address.
     const sha = normalizeEtag(firstTag(block, 'getetag'));
     if (!sha) continue;
     const size = Number(firstTag(block, 'getcontentlength')) || 0;

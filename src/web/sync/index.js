@@ -48,7 +48,7 @@ import {
   storageOrNull,
   upsertBackend,
 } from './state.js';
-import { conflictRemoteKey, isConflictRemoteKey, planBackendSync, planProjectSync } from './core.js';
+import { conflictRemoteKey, isConflictRemoteKey, isProjectKey, planBackendSync, planProjectSync } from './core.js';
 import {
   classifyPlan,
   deferBackgroundDownloads,
@@ -1014,7 +1014,16 @@ async function remoteSnapshot(provider, baselines) {
   const files = await provider.list();
   const byKey = baselinesByRemoteKey(baselines);
   const out = [];
+  const invalid = [];
   for (const file of files) {
+    const key = String(file.key || '');
+    // Classify BEFORE downloading: an illegal or over-long remote key would
+    // otherwise throw inside provider.get and abort the whole library sync.
+    const conflict = isConflictRemoteKey(key);
+    if (!key || key.length > 96 || (!conflict && !isProjectKey(key))) {
+      invalid.push(file);
+      continue;
+    }
     const base = byKey.get(file.key);
     if (base && base.remoteSha && base.remoteSha === file.sha && base.contentHash) {
       out.push({ key: file.key, sha: file.sha, hash: base.contentHash, bytes: null });
@@ -1032,7 +1041,7 @@ async function remoteSnapshot(provider, baselines) {
     const bytes = remote.bytes;
     out.push({ key: file.key, sha: remote.sha || file.sha, hash: await hashBytes(bytes), bytes });
   }
-  return out;
+  return { files: out, invalid };
 }
 
 /**
@@ -1194,7 +1203,8 @@ export async function syncLibrary({ projects = [], confirm = false, libraryMeta 
   const baselines = backend.baselines || {};
   setStatus('syncing', '正在同步工程库');
   try {
-    const remoteFiles = await remoteSnapshot(provider, baselines);
+    const snapshot = await remoteSnapshot(provider, baselines);
+    const remoteFiles = snapshot.files;
     const remoteByKey = new Map(remoteFiles.map((file) => [file.key, file]));
     // A project without a baseline may still own a pre-v5 remote file that
     // was keyed by the project name. Adopting that key keeps one project on
@@ -1228,21 +1238,33 @@ export async function syncLibrary({ projects = [], confirm = false, libraryMeta 
     // A pull for a project still open in a background tab is deferred: its
     // local record must stay as the tab's canvas until that tab closes,
     // otherwise the next save from the tab would push stale bytes back.
-    const plans = deferBackgroundDownloads(
-      planBackendSync({ localProjects, remoteFiles, baselines }).plans,
-      localProjects
-    );
+    const backendPlan = planBackendSync({ localProjects, remoteFiles, baselines });
+    const plans = deferBackgroundDownloads(backendPlan.plans, localProjects);
+    const invalidRemote = [...snapshot.invalid, ...(backendPlan.invalidRemoteFiles || [])];
+    const invalidSkipped = invalidRemote.map((file) => ({
+      projectId: file.key,
+      name: file.key,
+      reason: '云端文件名不符合工程 id 规则，已跳过',
+      action: 'skip',
+      code: 'invalid-remote-key',
+    }));
     const names = Object.fromEntries(projects.map((project) => [project.projectId, project.name]));
     const summary = summarizePlans(plans);
+    summary.total += invalidSkipped.length;
+    summary.skip += invalidSkipped.length;
     const firstSync = Object.keys(baselines).length === 0;
     if (firstSync && !confirm) {
       setStatus('preview', '首次同步需要确认');
       return {
         action: 'preview',
-        preview: previewItems(plans, names),
+        preview: [
+          ...invalidSkipped.map((row) => ({ projectId: row.projectId, name: row.name, kind: 'skip', text: row.reason })),
+          ...previewItems(plans, names),
+        ],
         summary,
+        skipped: invalidSkipped,
         localCount: projects.length,
-        remoteCount: remoteFiles.length,
+        remoteCount: remoteFiles.length + invalidRemote.length,
         backendId: backend.id,
       };
     }
@@ -1251,7 +1273,7 @@ export async function syncLibrary({ projects = [], confirm = false, libraryMeta 
     const uploaded = [];
     const applied = [];
     const conflicts = [];
-    const skipped = [];
+    const skipped = [...invalidSkipped];
 
     for (const plan of plans) {
       const classified = classifyPlan(plan);

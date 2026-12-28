@@ -214,3 +214,14 @@ export function buildDeliveryManifest({
   };
   return manifest;
 }
+// Names the delivery archive generates itself; an exported payload file with
+// one of these names would create a duplicate ZIP entry.
+const DELIVERY_RESERVED_NAMES = new Set(['manifest.json', 'readme.md', 'license.txt']);
+
+export function deliveryReservedName(fileNames = []) {
+  for (const value of (Array.isArray(fileNames) ? fileNames : [])) {
+    const raw = String(value ?? '').trim();
+    if (DELIVERY_RESERVED_NAMES.has(raw.toLowerCase())) return raw;
+  }
+  return null;
+}

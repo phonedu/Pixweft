@@ -60,6 +60,27 @@ fn cel_map(doc: &Document) -> BTreeMap<String, &pixel_core::document::Cel> {
         .collect()
 }
 
+/// Shared link-group images keyed by group id (first member cel resolves it).
+/// Borrows the pixel slices so a diff never clones link-group images.
+fn link_map(doc: &Document) -> BTreeMap<String, (u32, u32, &[u8])> {
+    let mut map = BTreeMap::new();
+    for cel in doc.cels() {
+        let Some(group) = cel.link_group() else {
+            continue;
+        };
+        if map.contains_key(group) {
+            continue;
+        }
+        if let Some(image) = doc.cel_image(cel.layer().as_str(), cel.frame().as_str()) {
+            map.insert(
+                group.to_string(),
+                (image.width(), image.height(), image.data()),
+            );
+        }
+    }
+    map
+}
+
 fn palette_diff(from: &Document, to: &Document) -> Value {
     let before = from.palette().colors();
     let after = to.palette().colors();
@@ -261,10 +282,21 @@ pub fn diff_documents(from: &Document, to: &Document) -> Result<Value, String> {
             if from_cel.offset() != to_cel.offset() {
                 fields.push("offset");
             }
-            if from_cel.image().data() != to_cel.image().data()
-                || from_cel.image().width() != to_cel.image().width()
-                || from_cel.image().height() != to_cel.image().height()
-            {
+            // Compare the resolved image: linked cels keep a 1x1 placeholder
+            // of their own, the pixels live in the shared link group.
+            let from_image = from.cel_image(from_cel.layer().as_str(), from_cel.frame().as_str());
+            let to_image = to.cel_image(to_cel.layer().as_str(), to_cel.frame().as_str());
+            let pixels_changed = match (from_image, to_image) {
+                (Some(a), Some(b)) => {
+                    a.width() != b.width() || a.height() != b.height() || a.data() != b.data()
+                }
+                _ => {
+                    from_cel.image().data() != to_cel.image().data()
+                        || from_cel.image().width() != to_cel.image().width()
+                        || from_cel.image().height() != to_cel.image().height()
+                }
+            };
+            if pixels_changed {
                 fields.push("pixels");
             }
             if from_cel.link_group() != to_cel.link_group() {
@@ -272,6 +304,28 @@ pub fn diff_documents(from: &Document, to: &Document) -> Result<Value, String> {
             }
             if !fields.is_empty() {
                 cels_changed.push(json!({ "cel": key, "fields": fields }));
+            }
+        }
+    }
+
+    let from_links = link_map(from);
+    let to_links = link_map(to);
+    let (links_added, links_removed) = set_diff(
+        from_links.keys().cloned().collect(),
+        to_links.keys().cloned().collect(),
+    );
+    let mut links_changed = Vec::new();
+    for (group, to_img) in &to_links {
+        if let Some(from_img) = from_links.get(group) {
+            let mut fields = Vec::new();
+            if from_img.0 != to_img.0 || from_img.1 != to_img.1 {
+                fields.push("size");
+            }
+            if from_img.2 != to_img.2 {
+                fields.push("pixels");
+            }
+            if !fields.is_empty() {
+                links_changed.push(json!({ "group": group, "fields": fields }));
             }
         }
     }
@@ -312,8 +366,60 @@ pub fn diff_documents(from: &Document, to: &Document) -> Result<Value, String> {
             "removed": cels_removed,
             "changed": cels_changed,
         },
+        "links": {
+            "added": links_added,
+            "removed": links_removed,
+            "changed": links_changed,
+        },
         "tags": tags_value(from, to),
         "palette": palette_diff(from, to),
         "pixels": pixels,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use pixel_core::{Cel, Color, Frame, Image, Layer, Size2};
+
+    fn linked_doc(pixel: Color) -> Document {
+        let mut doc = Document::new(Size2::new(4, 4), "diff").unwrap();
+        doc.add_layer(Layer::new("L1", "Layer 1").unwrap()).unwrap();
+        doc.add_frame(Frame::new("F0").unwrap()).unwrap();
+        doc.add_link_group("K1".to_string(), Image::filled(4, 4, pixel).unwrap())
+            .unwrap();
+        doc.add_cel(Cel::new_linked("C0", "L1", "F0", "K1").unwrap())
+            .unwrap();
+        doc
+    }
+
+    #[test]
+    fn diff_detects_shared_link_pixel_changes() {
+        let from = linked_doc(Color::rgb(1, 2, 3));
+        let to = linked_doc(Color::rgb(9, 8, 7));
+        let diff = diff_documents(&from, &to).unwrap();
+        let links = &diff["links"];
+        assert!(links["added"].as_array().unwrap().is_empty());
+        assert!(links["removed"].as_array().unwrap().is_empty());
+        let changed = links["changed"].as_array().unwrap();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0]["group"], "K1");
+        assert!(changed[0]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "pixels"));
+        let cels = diff["cels"]["changed"].as_array().unwrap();
+        assert_eq!(cels.len(), 1);
+        assert!(cels[0]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "pixels"));
+        let same = diff_documents(&from, &from).unwrap();
+        assert!(same["links"]["changed"].as_array().unwrap().is_empty());
+        assert!(same["cels"]["changed"].as_array().unwrap().is_empty());
+    }
 }
