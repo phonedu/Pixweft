@@ -20,11 +20,6 @@ function el(tag, className = '', text = '') {
   return node;
 }
 
-function safeFileName(title) {
-  const base = (title || '未命名笔记').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim() || '未命名笔记';
-  return `${base.slice(0, 60)}.json`;
-}
-
 function toastHost(host) {
   return (message, options) => {
     if (host && typeof host.toast === 'function') host.toast(message, options);
@@ -326,21 +321,24 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     else dom.status.textContent = (error && error.message) || '保存失败';
   }
 
+  // Contract IV-03: UUIDs are compared case-insensitively and canonicalized
+  // to lowercase on output, so every ref id map/set uses lowercased keys.
+  const refKey = (id) => (typeof id === 'string' ? id.toLowerCase() : '');
+
   function handleSaved(doc) {
     if (!state) return;
     const savedRefs = Array.isArray(doc.refs) ? doc.refs : [];
     const savedById = new Map();
     for (const ref of savedRefs) {
-      if (ref && typeof ref.id === 'string' && ref.id) savedById.set(ref.id, ref);
+      if (ref && typeof ref.id === 'string' && ref.id) savedById.set(refKey(ref.id), ref);
     }
     const currentRefs = state.manager.getRefs();
     let liveRefIds = null;
     try {
       const liveDoc = state.adapter ? state.adapter.getDoc() : null;
       if (liveDoc && Array.isArray(liveDoc.blocks)) {
-        liveRefIds = new Set(liveDoc.blocks
-          .filter((block) => block && block.type === 'snapshot' && typeof block.ref === 'string' && block.ref)
-          .map((block) => block.ref));
+        // Unknown/future block types can carry `ref` too; Rust keeps their refs.
+        liveRefIds = liveRefIdsOf(liveDoc);
       }
     } catch { liveRefIds = null; }
     let nextRefs = currentRefs;
@@ -351,19 +349,29 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       nextRefs = [];
       const seen = new Set();
       for (const ref of currentRefs) {
-        if (!ref || !liveRefIds.has(ref.id) || seen.has(ref.id)) continue;
-        nextRefs.push(savedById.get(ref.id) || ref);
-        seen.add(ref.id);
+        const key = refKey(ref && ref.id);
+        if (!ref || !key || !liveRefIds.has(key) || seen.has(key)) continue;
+        nextRefs.push(savedById.get(key) || ref);
+        seen.add(key);
       }
       for (const ref of savedRefs) {
-        if (!ref || !liveRefIds.has(ref.id) || seen.has(ref.id)) continue;
+        const key = refKey(ref && ref.id);
+        if (!ref || !key || !liveRefIds.has(key) || seen.has(key)) continue;
         nextRefs.push(ref);
-        seen.add(ref.id);
+        seen.add(key);
+      }
+      // The normalized save drops unused refs; archive them first so an Undo
+      // after saving can still restore the block with its ref.
+      for (const ref of currentRefs) {
+        if (ref && !liveRefIds.has(refKey(ref.id))) archiveRef(ref);
+      }
+      for (const ref of savedRefs) {
+        if (ref && !liveRefIds.has(refKey(ref.id))) archiveRef(ref);
       }
     }
-    const beforeIds = currentRefs.map((r) => r.id).join('|');
+    const beforeIds = currentRefs.map((r) => refKey(r && r.id)).join('|');
     state.manager.setRefs(nextRefs);
-    const afterIds = state.manager.getRefs().map((r) => r.id).join('|');
+    const afterIds = state.manager.getRefs().map((r) => refKey(r && r.id)).join('|');
     if (beforeIds !== afterIds && state.adapter) state.adapter.refreshRefs();
     if (typeof onLibraryChanged === 'function') onLibraryChanged();
   }
@@ -480,16 +488,69 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     menu.querySelector('button:not(:disabled)')?.focus();
   }
 
+  /** Any block carrying a ref string (snapshot or unknown/future block types). */
+  function liveRefIdsOf(doc) {
+    const ids = new Set();
+    for (const block of doc && Array.isArray(doc.blocks) ? doc.blocks : []) {
+      if (block && typeof block.ref === 'string' && block.ref) ids.add(refKey(block.ref));
+    }
+    return ids;
+  }
+
+  function archiveRef(ref) {
+    if (!state || !state.refArchive || !ref || typeof ref.id !== 'string' || !ref.id) return;
+    state.refArchive.set(refKey(ref.id), ref);
+  }
+
   function pruneOrphanRefs() {
     if (!state || !state.adapter) return;
     const doc = state.adapter.getDoc();
-    const used = new Set();
-    for (const block of doc.blocks || []) {
-      if (block && typeof block.ref === 'string' && block.ref) used.add(block.ref);
-    }
+    const used = liveRefIdsOf(doc);
     for (const ref of state.manager.getRefs()) {
-      if (!used.has(ref.id)) state.manager.removeRef(ref.id);
+      if (!used.has(refKey(ref.id))) {
+        // Keep the ref metadata: an Undo can restore the block (refs are not
+        // part of Lexical history), and the next save must include it again.
+        archiveRef(ref);
+        state.manager.removeRef(ref.id);
+      }
     }
+  }
+
+  /** Bring back refs for blocks restored by Undo/Redo after a delete or save. */
+  function adoptArchivedRefs() {
+    if (!state || !state.adapter || !state.manager || !state.refArchive || !state.refArchive.size) return false;
+    let doc;
+    try { doc = state.adapter.getDoc(); } catch { return false; }
+    const live = liveRefIdsOf(doc);
+    const present = new Set(state.manager.getRefs().map((ref) => refKey(ref.id)));
+    const token = seq;
+    let added = false;
+    for (const id of live) {
+      if (present.has(id)) continue;
+      const ref = state.refArchive.get(id);
+      if (!ref) continue;
+      state.manager.addRef(ref);
+      present.add(id);
+      state.refArchive.delete(id);
+      added = true;
+      // Refresh the card again once the async resolve lands, otherwise a
+      // restored block stays on the pending "检查中…" view until a later redraw.
+      void state.manager.resolveOne(ref).then(() => {
+        if (token === seq && state && state.adapter) state.adapter.refreshRefs();
+      }).catch(() => {});
+    }
+    if (added) state.adapter.refreshRefs();
+    return added;
+  }
+
+  function scheduleAdoptArchivedRefs() {
+    if (!state || state.adoptQueued) return;
+    state.adoptQueued = true;
+    queueMicrotask(() => {
+      if (!state) return;
+      state.adoptQueued = false;
+      adoptArchivedRefs();
+    });
   }
 
   function deleteActiveBlock() {
@@ -524,7 +585,8 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
 
   async function refreshStaleRef(refId) {
     if (!state || !state.adapter || !state.noteStore) return;
-    const ref = state.manager.getRefs().find((item) => item.id === refId);
+    const want = refKey(refId);
+    const ref = state.manager.getRefs().find((item) => refKey(item.id) === want);
     if (!ref) return;
     const token = seq;
     let info = null;
@@ -559,8 +621,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   // --- Ref jump & return chip ---
   async function handleOpenRef(refId) {
     if (!state || !state.adapter) return;
-    const ref = state.manager.getRefs().find((item) => item.id === refId);
-    const view = state.manager.getView(refId);
+    const token = seq;
+    const want = refKey(refId);
+    const ref = state.manager.getRefs().find((item) => refKey(item.id) === want);
+    const view = state.manager.getView(want);
     if (!ref || !view) {
       toast('快照引用缺失', { kind: 'error' });
       return;
@@ -588,7 +652,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     state.adapter.rememberSelection();
     const saved = await state.noteStore.flush();
     if (!saved) return; // keep editing until validation/conflict is resolved
-    if (!state) return;
+    if (!state || token !== seq || !state.adapter) return;
     const target = {
       frameId: ref.frameId,
       layerId: ref.layerId,
@@ -601,9 +665,13 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       opened = false;
     }
     if (!opened) {
-      toast(view.status === 'not-here' ? '拉取工程失败或同步未配置' : '打开工程失败', { kind: 'error' });
+      if (state && token === seq) {
+        toast(view.status === 'not-here' ? '拉取工程失败或同步未配置' : '打开工程失败', { kind: 'error' });
+      }
       return;
     }
+    // The note may have been closed or replaced while the project opened.
+    if (!state || token !== seq) return;
     state.returnedToProject = true;
     layer.hidden = true;
     hideTools();
@@ -729,13 +797,13 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     const refMap = new Map();
     const newRefs = (doc.refs || []).map((ref) => {
       const id = crypto.randomUUID();
-      refMap.set(ref.id, id);
+      refMap.set(refKey(ref.id), id);
       return { ...ref, id };
     });
     const newBlocks = (doc.blocks || []).map((block) => {
       const copy = { ...block, id: crypto.randomUUID() };
-      if (block && typeof block.ref === 'string' && refMap.has(block.ref)) {
-        copy.ref = refMap.get(block.ref);
+      if (block && typeof block.ref === 'string' && refMap.has(refKey(block.ref))) {
+        copy.ref = refMap.get(refKey(block.ref));
       }
       return copy;
     });
@@ -800,7 +868,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     const bytes = new TextEncoder().encode(JSON.stringify(doc, null, 2));
     let ok = false;
     try {
-      ok = await host.saveBytes(bytes, safeFileName(rec.title), 'application/json');
+      ok = await host.saveBytes(bytes, `${rec.id}.json`, 'application/json');
     } catch {
       ok = false;
     }
@@ -923,6 +991,8 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       readOnly: Boolean(normalized.readOnly || isConflict),
       conflict: isConflict,
       manager: null,
+      refArchive: new Map(),
+      adoptQueued: false,
       noteStore: null,
       adapter: null,
       activeBlockId: null,
@@ -953,6 +1023,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       getRefView: (refId) => manager.getView(refId),
       loadThumbnail: (refId, cb) => manager.ensureThumbnail(refId, cb),
       onChange: () => {
+        scheduleAdoptArchivedRefs();
         if (state && state.noteStore) state.noteStore.markDirty();
       },
       onCompositionChange: (active) => {

@@ -600,6 +600,21 @@ export async function run(ctx) {
         "only the removed snapshot cache should be pruned");
       assert(docOf(rec).refs.length === 2, "note keeps the two remaining refs");
 
+      // Undo restores the deleted snapshot card, and the saved doc keeps its ref.
+      await page.locator(".note-editor-root p").first().click();
+      await page.keyboard.press("Control+z");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 3, undefined, { timeout: 8000 });
+      await page.waitForFunction((refId) => {
+        const card = document.querySelector(`.notes-ref-card[data-ref-id="${CSS.escape(refId)}"]`);
+        return Boolean(card) && card.dataset.status === "ok";
+      }, newestId, { timeout: 8000 });
+      rec = await waitNote(page, seeded.noteId, (item) => docOf(item).refs.some((ref) => ref.id === newestId), "undo restores snapshot ref");
+      assert(docOf(rec).refs.length === 3, "undo keeps the restored ref in the saved doc");
+      await page.keyboard.press("Control+Shift+z");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2, undefined, { timeout: 8000 });
+      rec = await waitNote(page, seeded.noteId, (item) => !docOf(item).refs.some((ref) => ref.id === newestId), "redo removes snapshot ref again");
+      assert(docOf(rec).refs.length === 2, "redo returns to two refs");
+
       const unchanged = await projectBytesHash(page, seeded.projectId);
       assert(unchanged === seeded.hashBefore, "editing notes and snapshots must not rewrite project bytes");
     });
@@ -674,7 +689,7 @@ export async function run(ctx) {
         page.waitForEvent("download", { timeout: 10000 }),
         page.locator('.notes-more-item[data-action="export"]').click(),
       ]);
-      assert(singleDownload.suggestedFilename() === "星点设定·改.json",
+      assert(singleDownload.suggestedFilename() === `${seeded.noteId}.json`,
         `single export filename mismatch: ${singleDownload.suggestedFilename()}`);
       const single = await parseDownload(singleDownload);
       assert(single.format === "pixweft-note" && single.schemaVersion === 1 && single.id === seeded.noteId
@@ -964,15 +979,16 @@ export async function run(ctx) {
           blocks: [{ id: crypto.randomUUID(), type: "text", text: "来自未来" }], refs: [],
         };
         const unknownId = crypto.randomUUID();
+        const unknownRefId = crypto.randomUUID();
         const unknownDoc = {
           format: "pixweft-note", schemaVersion: 1, id: unknownId, title: "未知块", revision: 1,
           createdAt: now, updatedAt: now + 20,
           blocks: [
-            { id: crypto.randomUUID(), type: "text", text: "开头" },
-            { id: crypto.randomUUID(), type: "future-widget", foo: 7 },
+            { id: crypto.randomUUID(), type: "text", text: "开头", futureTextFlag: true },
+            { id: crypto.randomUUID(), type: "future-widget", foo: 7, ref: unknownRefId },
             { id: crypto.randomUUID(), type: "text", text: "结尾" },
           ],
-          refs: [],
+          refs: [{ id: unknownRefId, kind: "future-ref", payload: { x: 1 } }],
         };
         const missingId = crypto.randomUUID();
         const missingRefId = crypto.randomUUID();
@@ -989,7 +1005,7 @@ export async function run(ctx) {
           { id: bigId, title: "容量边界", excerpt: "", fallbackTitle: "第1块", createdAt: now, updatedAt: now, refs: [], doc: JSON.stringify(bigDoc) },
           { id: byteId, title: "字节边界", excerpt: "a".repeat(200), fallbackTitle: "a".repeat(200), createdAt: now, updatedAt: now + 30, refs: [], doc: JSON.stringify(byteDoc) },
           { id: futureId, title: "未来版本", excerpt: "来自未来", fallbackTitle: "来自未来", createdAt: now, updatedAt: now + 10, refs: [], doc: JSON.stringify(futureDoc) },
-          { id: unknownId, title: "未知块", excerpt: "开头", fallbackTitle: "开头", createdAt: now, updatedAt: now + 20, refs: [], doc: JSON.stringify(unknownDoc) },
+          { id: unknownId, title: "未知块", excerpt: "开头", fallbackTitle: "开头", createdAt: now, updatedAt: now + 20, refs: unknownDoc.refs, doc: JSON.stringify(unknownDoc) },
           { id: missingId, title: "缺失引用", excerpt: "前文", fallbackTitle: "前文", createdAt: now, updatedAt: now + 40, refs: missingDoc.refs, doc: JSON.stringify(missingDoc) },
         ];
         const db = await new Promise((resolve, reject) => {
@@ -1005,7 +1021,7 @@ export async function run(ctx) {
           tx.onabort = () => reject(tx.abort || tx.error);
         });
         db.close();
-        return { bigId, byteId, futureId, unknownId, missingId, missingRefId };
+        return { bigId, byteId, futureId, unknownId, unknownRefId, missingId, missingRefId };
       }, now);
       await seedPage.locator("#libSegProjects").click();
       await wait(100);
@@ -1042,6 +1058,23 @@ export async function run(ctx) {
         "saving note must preserve unknown block payload verbatim");
       assert(unknownDoc.blocks.some((block) => block.type === "text" && block.text === "开头！"),
         "known text block should still save alongside unknown block");
+      assert(unknownDoc.blocks.some((block) => block.type === "text" && block.futureTextFlag === true),
+        "known block unknown fields must survive save");
+      assert(unknownDoc.refs.some((ref) => ref.id === ids.unknownRefId),
+        "unknown block ref must survive the first save");
+      await seedPage.locator(".note-editor-root p").first().click();
+      await seedPage.keyboard.press("End");
+      await seedPage.keyboard.type("？");
+      db = await waitDb(seedPage, (data) => {
+        const row = data.notes.find((item) => item.id === ids.unknownId);
+        return Boolean(row) && docOf(row).blocks.some((block) => block.type === "text" && block.text === "开头！？");
+      }, "second save with unknown-block ref");
+      unknownRow = db.notes.find((item) => item.id === ids.unknownId);
+      unknownDoc = docOf(unknownRow);
+      assert(unknownDoc.refs.some((ref) => ref.id === ids.unknownRefId),
+        "unknown block ref must survive a second save");
+      assert(unknownDoc.blocks.some((block) => block.type === "future-widget" && block.ref === ids.unknownRefId),
+        "unknown block keeps its ref after saving");
       await closeNote(seedPage);
 
       await clickNoteByTitle(seedPage, "缺失引用");

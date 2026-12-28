@@ -79,7 +79,8 @@ function statusText(status) {
 function buildSnapshotCard(refId, blockId = '') {
   const host = runtime;
   const refs = host && typeof host.getRefs === 'function' ? host.getRefs() : [];
-  const ref = refs.find((item) => item && item.id === refId) || null;
+  const want = typeof refId === "string" ? refId.toLowerCase() : "";
+  const ref = refs.find((item) => item && typeof item.id === "string" && item.id.toLowerCase() === want) || null;
   const view = host && typeof host.getRefView === 'function' ? host.getRefView(refId) : null;
 
   const btn = document.createElement('button');
@@ -372,8 +373,9 @@ function $findBlockByPid(root, blockId) {
   return null;
 }
 
-function $hydrateDoc(root, doc) {
+function $hydrateDoc(root, doc, extras = null) {
   // Remove existing children.
+  if (extras instanceof Map) extras.clear();
   for (const child of root.getChildren()) child.remove();
   const blocks = Array.isArray(doc && doc.blocks) && doc.blocks.length
     ? doc.blocks
@@ -385,6 +387,14 @@ function $hydrateDoc(root, doc) {
     if (!pid || seenPids.has(pid)) pid = newId();
     seenPids.add(pid);
     if (block.type === 'text') {
+      // Keep unknown fields on known blocks so a save writes them back.
+      if (extras instanceof Map) {
+        const extra = {};
+        for (const key of Object.keys(block)) {
+          if (key !== 'id' && key !== 'type' && key !== 'text') extra[key] = block[key];
+        }
+        if (Object.keys(extra).length) extras.set(pid, extra);
+      }
       const p = $createParagraphNode();
       $setPid(p, pid);
       const text = typeof block.text === 'string' ? block.text : '';
@@ -395,6 +405,13 @@ function $hydrateDoc(root, doc) {
       }
       root.append(p);
     } else if (block.type === 'snapshot') {
+      if (extras instanceof Map) {
+        const extra = {};
+        for (const key of Object.keys(block)) {
+          if (key !== 'id' && key !== 'type' && key !== 'ref') extra[key] = block[key];
+        }
+        if (Object.keys(extra).length) extras.set(pid, extra);
+      }
       const node = new SnapshotNode(typeof block.ref === 'string' ? block.ref : '');
       $setPid(node, pid);
       root.append(node);
@@ -422,6 +439,7 @@ function $hydrateDoc(root, doc) {
 export async function createNoteEditor(container, doc, host) {
   runtime = host || {};
   const fallbackPids = new Map();
+  const blockExtras = new Map();
   const fallbackPidFor = (key) => {
     let id = fallbackPids.get(key);
     if (!id) {
@@ -455,7 +473,7 @@ export async function createNoteEditor(container, doc, host) {
 
   // Initial hydration must not be undoable or mark the note dirty.
   editor.update(() => {
-    $hydrateDoc($getRoot(), doc);
+    $hydrateDoc($getRoot(), doc, blockExtras);
   }, { tag: HISTORIC_TAG, skipTransforms: true, discrete: true });
 
   editor.setRootElement(container);
@@ -674,7 +692,8 @@ export async function createNoteEditor(container, doc, host) {
     if (!refId) return;
     let blockId = null;
     editor.getEditorState().read(() => {
-      const node = $nodesOfType(SnapshotNode).find((item) => item.getRefId() === refId);
+      const want = refId.toLowerCase();
+      const node = $nodesOfType(SnapshotNode).find((item) => (item.getRefId() || "").toLowerCase() === want);
       if (node) blockId = $pid(node) || null;
     });
     if (blockId) removeBlock(blockId);
@@ -820,7 +839,8 @@ export async function createNoteEditor(container, doc, host) {
           ? $findBlockByPid($getRoot(), focusedCard.dataset.blockId)
           : null;
         if (!(node instanceof SnapshotNode)) {
-          node = $nodesOfType(SnapshotNode).find((item) => item.getRefId() === focusedCard.dataset.refId) || null;
+          const want = (focusedCard.dataset.refId || "").toLowerCase();
+          node = $nodesOfType(SnapshotNode).find((item) => (item.getRefId() || "").toLowerCase() === want) || null;
         }
         if (!node) return;
         blockId = $pid(node) || null;
@@ -928,9 +948,9 @@ export async function createNoteEditor(container, doc, host) {
         if ($isParagraphNode(child)) {
           const parts = [];
           collectText(child, parts);
-          blocks.push({ id: pid, type: 'text', text: parts.join('') });
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', text: parts.join('') });
         } else if (child instanceof SnapshotNode) {
-          blocks.push({ id: pid, type: 'snapshot', ref: child.getRefId() });
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'snapshot', ref: child.getRefId() });
         } else if (child instanceof UnsupportedNode) {
           const raw = child.getRaw();
           if (raw && typeof raw === 'object') {
@@ -938,10 +958,10 @@ export async function createNoteEditor(container, doc, host) {
             if (typeof raw.id === 'string' && raw.id) copy.id = pid;
             blocks.push(copy);
           } else {
-            blocks.push({ id: pid, type: 'text', text: raw == null ? '' : String(raw) });
+            blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', text: raw == null ? '' : String(raw) });
           }
         } else {
-          blocks.push({ id: pid, type: 'text', text: child.getTextContent() || '' });
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'text', text: child.getTextContent() || '' });
         }
       }
     });
@@ -964,7 +984,7 @@ export async function createNoteEditor(container, doc, host) {
     if (destroyed) return;
     savedSelection = null;
     editor.update(() => {
-      $hydrateDoc($getRoot(), nextDoc);
+      $hydrateDoc($getRoot(), nextDoc, blockExtras);
     }, { tag: HISTORIC_TAG, skipTransforms: true, discrete: true });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
     focusDocStartOrEnd();

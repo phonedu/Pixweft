@@ -94,7 +94,7 @@ function displayTitle(rec) {
   const title = typeof rec.title === 'string' ? rec.title.trim() : '';
   if (title) return { text: title, untitled: false };
   const fallback = typeof rec.fallbackTitle === 'string' ? rec.fallbackTitle.trim() : '';
-  if (fallback) return { text: fallback, untitled: false };
+  if (fallback) return { text: fallback, untitled: true };
   return { text: '未命名笔记', untitled: true };
 }
 

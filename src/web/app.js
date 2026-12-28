@@ -871,7 +871,7 @@ async function applyNotesSync(out) {
       item.title || '',
       item.key || item.noteId,
       item.sha || null,
-      item.hash || null,
+      res.hash || item.hash || null,
       undefined,
       'synced',
       out.backendId

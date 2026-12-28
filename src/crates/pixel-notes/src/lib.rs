@@ -274,7 +274,9 @@ pub fn normalize_value(value: Value) -> Result<NormalizedNote, NoteError> {
     let mut ref_map: HashMap<String, NoteRef> = HashMap::new();
     for raw_ref in raw_refs {
         if let Some(parsed) = parse_ref(raw_ref) {
-            let ref_id = parsed.id().to_string();
+            // UUIDs are case-insensitive: bind refs and block references on a
+            // lowercase key while keeping each stored id string verbatim.
+            let ref_id = parsed.id().to_ascii_lowercase();
             ref_map.entry(ref_id).or_insert(parsed);
         }
     }
@@ -289,7 +291,7 @@ pub fn normalize_value(value: Value) -> Result<NormalizedNote, NoteError> {
             // place to a text block (keeping id and position).
             let block = match block {
                 NoteBlock::Snapshot { id, ref_id, extra } => {
-                    if ref_map.contains_key(&ref_id) {
+                    if ref_map.contains_key(&ref_id.to_ascii_lowercase()) {
                         NoteBlock::Snapshot { id, ref_id, extra }
                     } else {
                         NoteBlock::Text {
@@ -302,8 +304,9 @@ pub fn normalize_value(value: Value) -> Result<NormalizedNote, NoteError> {
                 other => other,
             };
             if let Some(ref_id) = block.referenced_ref() {
-                if let Some(note_ref) = ref_map.get(ref_id) {
-                    if used_refs.insert(ref_id.to_string()) {
+                let key = ref_id.to_ascii_lowercase();
+                if let Some(note_ref) = ref_map.get(&key) {
+                    if used_refs.insert(key) {
                         refs.push(note_ref.clone());
                     }
                 }
@@ -923,5 +926,44 @@ mod tests {
                 .map(Vec::len),
             Some(500)
         );
+    }
+}
+
+#[cfg(test)]
+mod t315_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn mixed_case_ref_ids_bind_to_their_snapshot_block() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        let ref_id = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+        let input = format!(
+            r#"{{"format":"pixweft-note","schemaVersion":1,"id":"{id}","title":"","revision":1,"createdAt":1,"updatedAt":1,"blocks":[{{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","type":"snapshot","ref":"{lower}"}}],"refs":[{{"id":"{ref_id}","kind":"snapshot","projectId":"p","frameIndex":0,"canvasW":1,"canvasH":1,"labelSnapshot":"x"}}]}}"#,
+            lower = ref_id.to_ascii_lowercase()
+        );
+        let out = normalize_json(&input).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&out.json).unwrap();
+        assert_eq!(value["blocks"][0]["type"], "snapshot");
+        assert_eq!(value["refs"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn canonical_json_keys_are_lexicographic() {
+        let id = "22222222-2222-4222-8222-222222222222";
+        let input = format!(
+            r#"{{"updatedAt":1,"title":"t","schemaVersion":1,"revision":1,"refs":[],"id":"{id}","format":"pixweft-note","createdAt":1,"blocks":[]}}"#
+        );
+        let out = normalize_json(&input).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&out.json).unwrap();
+        let keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted, "canonical key order must be lexicographic");
     }
 }

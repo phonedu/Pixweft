@@ -118,12 +118,14 @@ export function createNoteStore({
 
   let dirty = false;
   let composing = false;
+  const composeWaiters = [];
   let timer = null;
   let saving = null;
   let disposed = false;
   let status = 'saved';
   let lastError = null;
   let lastOk = true;
+  const COMPOSITION_WAIT_MS = 1500;
 
   const emit = () => {
     if (typeof onStatus === 'function') onStatus({ status, error: lastError, meta: { ...meta } });
@@ -215,6 +217,22 @@ export function createNoteStore({
     }
   };
 
+  // A close/switch mid-IME must not hang forever waiting for compositionend:
+  // return false (unsaved) instead of blocking or persisting half-typed text.
+  function waitForComposition() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), COMPOSITION_WAIT_MS);
+      composeWaiters.push(() => finish(true));
+    });
+  }
+
   /** Drain pending changes serially. Returns true when the stored copy is clean. */
   async function flush() {
     if (timer) {
@@ -225,25 +243,52 @@ export function createNoteStore({
       lastOk = !dirty || meta.readOnly;
       return lastOk;
     }
-    if (saving) {
-      try { await saving; } catch { /* reported by the owner */ }
-    }
-    if (!dirty) return lastOk;
-    saving = (async () => {
-      let ok = true;
-      while (dirty && ok) {
-        dirty = false;
-        ok = await performOne();
-        if (!ok) dirty = true;
+    let waitedComposition = false;
+    for (;;) {
+      if (saving) {
+        // Another caller owns the in-flight drain; wait, then re-evaluate so a
+        // flush queued behind it never starts a second concurrent saving loop.
+        let result = false;
+        try { result = await saving; } catch { result = false; }
+        if (!result) return lastOk;
+        continue;
       }
-      lastOk = ok;
-      if (ok) setStatus('saved');
-      return ok;
-    })();
-    try {
-      return await saving;
-    } finally {
-      saving = null;
+      if (composing && dirty) {
+        // Never persist half-composed IME text: wait for compositionend, then
+        // continue draining the dirty queue.
+        if (waitedComposition) {
+          lastOk = false;
+          return false;
+        }
+        waitedComposition = true;
+        const finished = await waitForComposition();
+        if (disposed) return lastOk;
+        if (!finished) {
+          lastOk = false;
+          return false;
+        }
+        continue;
+      }
+      if (!dirty) return lastOk;
+      const mine = (async () => {
+        let ok = true;
+        while (dirty && ok) {
+          if (composing) break;
+          dirty = false;
+          ok = await performOne();
+          if (!ok) dirty = true;
+        }
+        if (composing && dirty) ok = false;
+        lastOk = ok;
+        if (ok) setStatus('saved');
+        return ok;
+      })();
+      saving = mine;
+      try {
+        return await mine;
+      } finally {
+        if (saving === mine) saving = null;
+      }
     }
   }
 
@@ -272,6 +317,8 @@ export function createNoteStore({
       }
       return;
     }
+    const waiters = composeWaiters.splice(0);
+    for (const resolve of waiters) resolve();
     if (dirty && !timer && !saving) schedule();
   }
 
@@ -285,6 +332,8 @@ export function createNoteStore({
 
   function dispose() {
     disposed = true;
+    const waiters = composeWaiters.splice(0);
+    for (const resolve of waiters) resolve();
     if (timer) {
       clearTimeout(timer);
       timer = null;

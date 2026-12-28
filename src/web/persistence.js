@@ -24,7 +24,13 @@ import {
   BACKUP_FORMAT,
   BACKUP_KIND,
   BACKUP_VERSION,
+  MAX_BACKUP_BYTES,
+  MAX_BACKUP_ENTRIES,
+  MAX_BACKUP_MANIFEST_BYTES,
+  MAX_BACKUP_NOTES,
+  MAX_BACKUP_NOTE_BYTES,
   isBackupArchive,
+  isBackupNoteId,
   isZipBytes,
   parseBackupArchive,
 } from './backup.js';
@@ -3593,11 +3599,13 @@ export async function backupAllProjects() {
     toast(`读取本地工程失败：${e.message || e}`);
     return;
   }
-  let localNotes = [];
+  let localNotes;
   try {
     localNotes = await notesExportForBackup();
-  } catch {
-    localNotes = [];
+  } catch (e) {
+    diagError('backup.failed', e, { enums: { source: 'notes' } });
+    toast(`备份失败：读取笔记失败（${e.message || e}），未生成备份`);
+    return;
   }
   const entries = [];
   const manifest = [];
@@ -3624,6 +3632,16 @@ export async function backupAllProjects() {
   const noteManifest = [];
   for (const note of localNotes) {
     if (!note || !note.id) continue;
+    if (!isBackupNoteId(note.id)) {
+      diag('backup.failed', { enums: { error: 'invalid' }, nums: { count: entries.length } });
+      toast('备份失败：笔记标识非法，未生成备份');
+      return;
+    }
+    if (!(note.bytes instanceof Uint8Array) || note.bytes.byteLength > MAX_BACKUP_NOTE_BYTES) {
+      diag('backup.failed', { enums: { error: 'too-large' }, nums: { count: entries.length } });
+      toast(`备份失败：笔记 ${note.id} 超过备份上限（1 MiB），未生成备份`);
+      return;
+    }
     const file = `notes/${note.id}.json`;
     entries.push({ name: file, data: note.bytes });
     noteManifest.push({
@@ -3633,21 +3651,30 @@ export async function backupAllProjects() {
       updatedAt: note.updatedAt || 0,
     });
   }
+  if (noteManifest.length > MAX_BACKUP_NOTES || entries.length + 1 > MAX_BACKUP_ENTRIES) {
+    diag('backup.failed', { enums: { error: 'range' }, nums: { count: entries.length } });
+    toast(`备份失败：条目或笔记数量超过备份上限（${MAX_BACKUP_NOTES} 篇 / ${MAX_BACKUP_ENTRIES} 条），未生成备份`);
+    return;
+  }
   const encoder = new TextEncoder();
-  entries.push({
-    name: 'backup.json',
-    data: encoder.encode(JSON.stringify({
-      format: BACKUP_FORMAT,
-      kind: BACKUP_KIND,
-      version: BACKUP_VERSION,
-      exportedAt: Date.now(),
-      projects: manifest,
-      notes: noteManifest,
-    }, null, 2)),
-  });
+  const manifestJson = JSON.stringify({
+    format: BACKUP_FORMAT,
+    kind: BACKUP_KIND,
+    version: BACKUP_VERSION,
+    exportedAt: Date.now(),
+    projects: manifest,
+    notes: noteManifest,
+  }, null, 2);
+  if (encoder.encode(manifestJson).byteLength > MAX_BACKUP_MANIFEST_BYTES) {
+    diag('backup.failed', { enums: { error: 'range' }, nums: { count: entries.length } });
+    toast('备份失败：backup.json 超过大小上限，未生成备份');
+    return;
+  }
+  entries.push({ name: 'backup.json', data: encoder.encode(manifestJson) });
   const stamp = new Date().toISOString().slice(0, 10);
   try {
     const zip = storeZip(entries);
+    if (zip.byteLength > MAX_BACKUP_BYTES) throw new Error('备份文件超过 288 MiB 上限');
     if (!(await download(zip, `pixweft-backup-${stamp}.zip`, 'application/zip'))) return;
     diag('backup.done', {
       nums: {

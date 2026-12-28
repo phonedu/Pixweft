@@ -645,8 +645,10 @@ export async function saveNote(record, expectedUpdatedAt = null) {
     read.onsuccess = () => {
       const existing = read.result;
       const conflict =
-        expectedUpdatedAt !== null &&
-        (!existing || existing.updatedAt !== expectedUpdatedAt);
+        expectedUpdatedAt === 'absent'
+          ? Boolean(existing)
+          : expectedUpdatedAt !== null &&
+            (!existing || existing.updatedAt !== expectedUpdatedAt);
       if (conflict) {
         const error = new Error('笔记已在其他标签页修改');
         error.conflict = true;
@@ -693,20 +695,27 @@ export async function saveConflictCopy(record) {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = txStores(db, [NOTES], 'readwrite');
-    const createdAt = Number(record.createdAt) || Number(record.updatedAt) || Date.now();
-    const updatedAt = Number(record.updatedAt) || createdAt;
-    tx.objectStore(NOTES).put({
-      ...record,
-      id: record.id,
-      conflict: true,
-      conflictOf: record.conflictOf,
-      title: typeof record.title === 'string' ? record.title : '',
-      excerpt: typeof record.excerpt === 'string' ? record.excerpt : '',
-      fallbackTitle: typeof record.fallbackTitle === 'string' ? record.fallbackTitle : '',
-      createdAt,
-      updatedAt,
-      refs: Array.isArray(record.refs) ? record.refs : [],
-    });
+    const notes = tx.objectStore(NOTES);
+    const read = notes.get(record.id);
+    read.onsuccess = () => {
+      const existing = read.result;
+      const createdAt = existing?.createdAt ?? (Number(record.createdAt) || Number(record.updatedAt) || Date.now());
+      const previous = existing?.updatedAt || 0;
+      // Overwriting the same conflict copy stays monotonic (max(now, previous+1)).
+      const updatedAt = Math.max(Number(record.updatedAt) || 0, previous + 1);
+      notes.put({
+        ...record,
+        id: record.id,
+        conflict: true,
+        conflictOf: record.conflictOf,
+        title: typeof record.title === 'string' ? record.title : '',
+        excerpt: typeof record.excerpt === 'string' ? record.excerpt : '',
+        fallbackTitle: typeof record.fallbackTitle === 'string' ? record.fallbackTitle : '',
+        createdAt,
+        updatedAt,
+        refs: Array.isArray(record.refs) ? record.refs : [],
+      });
+    };
     tx.oncomplete = () => resolve(record.id);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);

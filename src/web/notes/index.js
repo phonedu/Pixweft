@@ -31,6 +31,9 @@ export function initNotes(nextDeps) {
   deps = nextDeps;
   initialized = true;
 
+  // Headless seam (node tests): storage/sync write paths work without a DOM.
+  if (typeof document === 'undefined') return;
+
   home = createNotesHome({
     store: deps.store,
     host: deps.host,
@@ -67,7 +70,7 @@ export function notesCommands() {
 }
 
 export async function openNotesHome(options = {}) {
-  if (!initialized) return false;
+  if (!initialized || !home) return false;
   if (page && page.isOpen()) {
     const closed = await page.close();
     if (!closed) return false;
@@ -77,7 +80,7 @@ export async function openNotesHome(options = {}) {
 }
 
 export async function openNote(noteId) {
-  if (!initialized || !noteId) return false;
+  if (!initialized || !noteId || !page) return false;
   const ok = await page.open(noteId);
   if (ok && home) void home.refresh();
   return ok;
@@ -89,7 +92,7 @@ export async function closeNotes() {
 }
 
 export async function createAndOpenNewNote() {
-  if (!initialized) return null;
+  if (!initialized || !page) return null;
   let built;
   try {
     built = buildNewNoteRecord(deps.normalize);
@@ -135,7 +138,10 @@ function normalizeBytes(bytes) {
   const text = decoder().decode(bytes);
   const normalized = deps.normalize(text);
   const doc = JSON.parse(normalized.json);
-  return { text, normalized, doc };
+  const readOnly = Boolean(normalized.readOnly);
+  // Future schema versions are read-only: keep the original JSON text verbatim
+  // instead of the canonical rewrite (which may reorder keys or restamp).
+  return { text, normalized, doc, readOnly, json: readOnly ? text : normalized.json };
 }
 
 function recordFromDoc(doc, docJson) {
@@ -189,10 +195,31 @@ export async function notesSaveConflictCopy({ conflictKey, noteId, bytes } = {})
   } catch {
     return null;
   }
-  const { doc, normalized } = parsed;
+  const { doc } = parsed;
   if (doc.id && doc.id !== noteId) return null;
+  let docJson = parsed.json;
+  let storedDoc = doc;
+  if (!parsed.readOnly) {
+    // Contract: conflict copies compute max(now, existing + 1) then normalize.
+    let existingConflict;
+    try {
+      existingConflict = await deps.store.loadNote(conflictKey);
+    } catch {
+      // Do not guess the existing stamp: a row we failed to read could be
+      // ahead of Date.now() and the stored row stamp would drift from doc.
+      return null;
+    }
+    const stamp = Math.max(Date.now(), (Number(existingConflict?.updatedAt) || 0) + 1);
+    try {
+      const normalized = deps.normalize(JSON.stringify({ ...doc, updatedAt: stamp }));
+      docJson = normalized.json;
+      storedDoc = JSON.parse(normalized.json);
+    } catch {
+      return null;
+    }
+  }
   const record = {
-    ...recordFromDoc({ ...doc, id: noteId }, normalized.json),
+    ...recordFromDoc({ ...storedDoc, id: noteId }, docJson),
     id: conflictKey,
     conflict: true,
     conflictOf: noteId,
@@ -219,12 +246,30 @@ export async function notesApplyRemoteNote({ noteId, bytes, doc } = {}) {
   }
   if (parsed.doc.id !== noteId) return { ok: false, reason: 'id-mismatch' };
   const existing = await deps.store.loadNote(noteId);
+  if (parsed.readOnly) {
+    // Read-only future version: store the remote bytes exactly as pulled and
+    // never restamp updatedAt (which would rewrite the document).
+    const record = recordFromDoc(parsed.doc, parsed.json);
+    try {
+      const updatedAt = await deps.store.saveNote(record, existing ? existing.updatedAt : null);
+      // Report the hash of the bytes actually stored so the sync baseline
+      // never disagrees with what is on disk.
+      const hash = await sha256Hex(encoder().encode(record.doc));
+      if (home) void home.refresh();
+      return { ok: true, updatedAt, hash };
+    } catch (error) {
+      if (error && error.conflict) return { ok: false, reason: 'conflict' };
+      return { ok: false, reason: 'storage' };
+    }
+  }
   let effective = parsed;
   if (existing && parsed.doc.updatedAt <= (Number(existing.updatedAt) || 0)) {
-    // Keep the row stamp and NoteDoc.updatedAt identical even when a remote
-    // clock is behind or both versions share a millisecond; saveNote's row
-    // lock token must not drift away from the canonical JSON.
-    const bumped = { ...parsed.doc, updatedAt: (Number(existing.updatedAt) || 0) + 1 };
+    // Contract: max(now, existing + 1) keeps the row stamp and the canonical
+    // JSON aligned even when a remote clock is behind.
+    const bumped = {
+      ...parsed.doc,
+      updatedAt: Math.max(Date.now(), (Number(existing.updatedAt) || 0) + 1),
+    };
     try {
       const normalized = deps.normalize(JSON.stringify(bumped));
       effective = { doc: JSON.parse(normalized.json), normalized };
@@ -235,8 +280,9 @@ export async function notesApplyRemoteNote({ noteId, bytes, doc } = {}) {
   const record = recordFromDoc(effective.doc, effective.normalized.json);
   try {
     const updatedAt = await deps.store.saveNote(record, existing ? existing.updatedAt : null);
+    const hash = await sha256Hex(encoder().encode(record.doc));
     if (home) void home.refresh();
-    return { ok: true, updatedAt };
+    return { ok: true, updatedAt, hash };
   } catch (error) {
     if (error && error.conflict) return { ok: false, reason: 'conflict' };
     return { ok: false, reason: 'storage' };
@@ -246,18 +292,16 @@ export async function notesApplyRemoteNote({ noteId, bytes, doc } = {}) {
 /** Export non-conflict notes as canonical JSON bytes for a full backup. */
 export async function notesExportForBackup() {
   if (!initialized) return [];
-  let metas = [];
-  try {
-    metas = await deps.store.listNotes();
-  } catch {
-    return [];
-  }
+  // Read failures throw so a backup can never look complete while notes are
+  // silently missing from it.
+  const metas = await deps.store.listNotes();
   const out = [];
   for (const meta of metas) {
     if (!meta || meta.conflict || !meta.id) continue;
-    let rec = null;
-    try { rec = await deps.store.loadNote(meta.id); } catch { rec = null; }
-    if (!rec || typeof rec.doc !== 'string') continue;
+    const rec = await deps.store.loadNote(meta.id);
+    if (!rec || typeof rec.doc !== 'string') {
+      throw new Error(`笔记 ${meta.id} 读取失败，已取消备份`);
+    }
     out.push({
       id: rec.id,
       title: typeof rec.title === 'string' ? rec.title : '',
@@ -281,11 +325,23 @@ export async function notesImportBackup(entries = []) {
       if (existing) { skipped += 1; continue; }
       const parsed = normalizeBytes(entry.bytes);
       if (parsed.doc.id !== entry.id) { failed += 1; continue; }
-      await deps.store.saveNote(recordFromDoc(parsed.doc, parsed.normalized.json), null);
+      let docJson = parsed.json;
+      let storedDoc = parsed.doc;
+      if (!parsed.readOnly) {
+        // Restored notes follow the same monotonic stamp contract.
+        const stamp = Math.max(Date.now(), (Number(parsed.doc.updatedAt) || 0) + 1);
+        const normalized = deps.normalize(JSON.stringify({ ...parsed.doc, updatedAt: stamp }));
+        docJson = normalized.json;
+        storedDoc = JSON.parse(normalized.json);
+      }
+      // Restoring only fills new ids: the absent guard rejects a row created by
+      // another tab between the load above and this write.
+      await deps.store.saveNote(recordFromDoc(storedDoc, docJson), "absent");
       await deps.store.removeNoteTombstone(entry.id);
       imported += 1;
-    } catch {
-      failed += 1;
+    } catch (error) {
+      if (error && error.conflict) skipped += 1;
+      else failed += 1;
     }
   }
   if (home) void home.refresh();
@@ -306,6 +362,22 @@ export async function notesKeepConflictCopy(conflictId) {
   const originalId = rec.conflictOf || parsed.doc.id;
   if (!originalId) return { ok: false, reason: 'invalid' };
   const existingMain = await deps.store.loadNote(originalId);
+  if (parsed.readOnly) {
+    // Read-only future version: keep the conflict copy bytes verbatim as the
+    // main note; never bump revision/updatedAt or re-canonicalize. A future
+    // document may omit `id`; the conflict record's conflictOf owns the key.
+    if (parsed.doc.id && parsed.doc.id !== originalId) return { ok: false, reason: 'invalid' };
+    const record = recordFromDoc({ ...parsed.doc, id: originalId }, parsed.json);
+    try {
+      await deps.store.saveNote(record, existingMain ? existingMain.updatedAt : null);
+    } catch (error) {
+      return { ok: false, reason: error && error.conflict ? 'conflict' : 'storage' };
+    }
+    await deps.store.removeNote(conflictId);
+    await deps.store.removeNoteTombstone(originalId);
+    if (home) void home.refresh();
+    return { ok: true, noteId: originalId, removedConflictKey: conflictId };
+  }
   let mainRevision = 0;
   let mainCreatedAt = parsed.doc.createdAt;
   if (existingMain && existingMain.doc) {

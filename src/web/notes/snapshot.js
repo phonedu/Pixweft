@@ -69,8 +69,11 @@ export function refAriaLabel(view) {
  * @param {(ref: object) => Promise<string|null>} opts.renderThumbnail host renderer
  */
 export function createSnapshotManager({ store, host, noteId, renderThumbnail }) {
-  const refs = new Map();       // refId -> ref (input order = editor order maintained by page)
-  const views = new Map();      // refId -> view
+  // Ref ids are UUIDs: input is case-insensitive and canonical output is
+  // lowercase (contract IV-03), so every map/cache key is lowercased.
+  const refKey = (id) => (typeof id === 'string' ? id.toLowerCase() : '');
+  const refs = new Map();       // lower(refId) -> ref (input order = editor order maintained by page)
+  const views = new Map();      // lower(refId) -> view
   const thumbCallbacks = new Map();
   const thumbInflight = new Map();
   let quotaWarned = false;
@@ -81,27 +84,30 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
     const keep = new Set();
     for (const ref of Array.isArray(list) ? list : []) {
       if (!ref || typeof ref.id !== 'string' || !ref.id) continue;
-      if (keep.has(ref.id)) continue;
-      keep.add(ref.id);
+      const key = refKey(ref.id);
+      if (keep.has(key)) continue;
+      keep.add(key);
       next.push(ref);
     }
-    for (const id of [...refs.keys()]) {
-      if (!keep.has(id)) {
-        thumbInflight.delete(id);
-        thumbCallbacks.delete(id);
+    for (const key of [...refs.keys()]) {
+      if (!keep.has(key)) {
+        thumbInflight.delete(key);
+        thumbCallbacks.delete(key);
       }
     }
     const nextViews = new Map();
     for (const ref of next) {
-      const prev = views.get(ref.id);
+      const key = refKey(ref.id);
+      const prev = views.get(key);
       const view = prev && prev.ref === ref ? prev : (prev ? { ...prev, ref } : makePendingView(ref));
-      nextViews.set(ref.id, view);
+      nextViews.set(key, view);
     }
     refs.clear();
     views.clear();
     for (const ref of next) {
-      refs.set(ref.id, ref);
-      views.set(ref.id, nextViews.get(ref.id));
+      const key = refKey(ref.id);
+      refs.set(key, ref);
+      views.set(key, nextViews.get(key));
     }
   }
 
@@ -122,26 +128,29 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
   }
 
   function addRef(ref) {
-    refs.set(ref.id, ref);
+    const key = refKey(ref.id);
+    refs.set(key, ref);
     const view = makePendingView(ref);
-    views.set(ref.id, view);
+    views.set(key, view);
     return view;
   }
 
   function replaceRef(ref) {
     if (!ref || !ref.id) return;
-    const prev = views.get(ref.id);
-    refs.set(ref.id, ref);
-    views.set(ref.id, prev ? { ...prev, ref } : makePendingView(ref));
+    const key = refKey(ref.id);
+    const prev = views.get(key);
+    refs.set(key, ref);
+    views.set(key, prev ? { ...prev, ref } : makePendingView(ref));
   }
 
   function removeRef(refId) {
-    refs.delete(refId);
-    views.delete(refId);
-    thumbInflight.delete(refId);
-    thumbCallbacks.delete(refId);
+    const key = refKey(refId);
+    refs.delete(key);
+    views.delete(key);
+    thumbInflight.delete(key);
+    thumbCallbacks.delete(key);
     if (store && typeof store.removeNoteSnapshot === 'function') {
-      void Promise.resolve(store.removeNoteSnapshot(refId)).catch(() => {});
+      void Promise.resolve(store.removeNoteSnapshot(key || refId)).catch(() => {});
     }
   }
 
@@ -149,7 +158,7 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
     if (!ref || ref.kind !== 'snapshot') {
       const view = makePendingView(ref || {});
       view.status = 'unsupported';
-      if (ref && ref.id) views.set(ref.id, view);
+      if (ref && ref.id) views.set(refKey(ref.id), view);
       return view;
     }
     let info = null;
@@ -185,12 +194,12 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
       sourceStamp,
       updatedAt: info && info.updatedAt != null ? info.updatedAt : null,
     };
-    if (refs.has(ref.id)) views.set(ref.id, view);
+    if (refs.has(refKey(ref.id))) views.set(refKey(ref.id), view);
     return view;
   }
 
   function getView(refId) {
-    return views.get(refId) || null;
+    return views.get(refKey(refId)) || null;
   }
 
   function getRefs() {
@@ -208,11 +217,12 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
   }
 
   async function refreshOne(refId) {
-    const ref = refs.get(refId);
+    const key = refKey(refId);
+    const ref = refs.get(key);
     if (!ref) return null;
     const view = await resolveOne(ref);
     // The cached thumbnail may now be invalid; drop callbacks so decorate reruns.
-    thumbInflight.delete(refId);
+    thumbInflight.delete(key);
     return view;
   }
 
@@ -225,8 +235,9 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
   }
 
   function settleThumb(refId, dataUrl) {
-    const callbacks = thumbCallbacks.get(refId);
-    thumbCallbacks.delete(refId);
+    const key = refKey(refId);
+    const callbacks = thumbCallbacks.get(key);
+    thumbCallbacks.delete(key);
     if (!callbacks) return;
     for (const cb of callbacks) {
       try { cb(dataUrl); } catch { /* view already gone */ }
@@ -239,56 +250,67 @@ export function createSnapshotManager({ store, host, noteId, renderThumbnail }) 
    */
   function ensureThumbnail(refId, cb) {
     if (disposed) { cb(null); return; }
-    const ref = refs.get(refId);
-    const view = views.get(refId);
+    const key = refKey(refId);
+    const ref = refs.get(key);
+    const view = views.get(key);
     if (!ref || ref.kind !== 'snapshot' || !view) { cb(null); return; }
     if (view.status !== 'ok' && view.status !== 'stale') { cb(null); return; }
 
     const stamp = view.sourceStamp;
-    if (thumbInflight.has(refId)) {
-      const pendingList = thumbCallbacks.get(refId) || [];
+    if (thumbInflight.has(key)) {
+      const pendingList = thumbCallbacks.get(key) || [];
       pendingList.push(cb);
-      thumbCallbacks.set(refId, pendingList);
+      thumbCallbacks.set(key, pendingList);
       return;
     }
     const list = [cb];
-    thumbCallbacks.set(refId, list);
-    thumbInflight.set(refId, true);
+    thumbCallbacks.set(key, list);
+    thumbInflight.set(key, true);
 
     (async () => {
       let cached = null;
       try {
-        cached = await store.getNoteSnapshot(refId);
+        cached = await store.getNoteSnapshot(key);
       } catch { cached = null; }
+      if (disposed || !refs.has(key)) {
+        thumbInflight.delete(key);
+        return;
+      }
       if (cached && cached.dataUrl && cached.sourceStamp === stamp) {
-        thumbInflight.delete(refId);
-        settleThumb(refId, cached.dataUrl);
+        thumbInflight.delete(key);
+        settleThumb(key, cached.dataUrl);
         return;
       }
       let dataUrl = null;
       try {
         dataUrl = await renderThumbnail(ref);
       } catch { dataUrl = null; }
-      if (dataUrl) {
+      if (dataUrl && !disposed && refs.has(key)) {
         try {
           await store.saveNoteSnapshot({
-            refId,
+            refId: key,
             noteId,
             projectId: ref.projectId || '',
             dataUrl,
             sourceStamp: stamp,
           });
+          // The ref may have been removed while the write was in flight: drop
+          // the row instead of leaving an orphan cache entry behind.
+          if (disposed || !refs.has(key)) {
+            try { await store.removeNoteSnapshot(key); } catch { /* ignore */ }
+          }
         } catch { warnQuotaOnce(); }
       }
-      thumbInflight.delete(refId);
-      settleThumb(refId, dataUrl || null);
+      thumbInflight.delete(key);
+      settleThumb(key, disposed || !refs.has(key) ? null : (dataUrl || null));
     })();
   }
 
   function dropThumbnailsFor(ids) {
     for (const id of ids) {
-      thumbInflight.delete(id);
-      thumbCallbacks.delete(id);
+      const key = refKey(id);
+      thumbInflight.delete(key);
+      thumbCallbacks.delete(key);
     }
   }
 

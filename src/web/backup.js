@@ -30,6 +30,11 @@ export const MAX_BACKUP_MANIFEST_BYTES = 1024 * 1024;
 
 const NOTE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Note record id rule shared by the backup writer and the parser. */
+export function isBackupNoteId(value) {
+  return NOTE_ID_RE.test(String(value || ''));
+}
+
 export function isZipBytes(bytes) {
   return (
     bytes instanceof Uint8Array &&

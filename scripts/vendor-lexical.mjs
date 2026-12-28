@@ -55,6 +55,13 @@ if (/\bnew Function\b/.test(text) || /\beval\s*\(/.test(text)) {
 
 mkdirSync(dirname(outFile), { recursive: true });
 writeFileSync(outFile, text, 'utf8');
+// Ship the upstream MIT license texts next to the bundle for redistribution.
+for (const [source, name] of [
+  ['node_modules/lexical/LICENSE', 'LICENSE.lexical.txt'],
+  ['node_modules/@preact/signals-core/LICENSE', 'LICENSE.signals-core.txt'],
+]) {
+  writeFileSync(join(root, 'src/web/vendor', name), readFileSync(join(root, source), 'utf8'), 'utf8');
+}
 const gzip = gzipSync(Buffer.from(text)).length;
 console.log(
   `vendor/lexical.mjs: ${(Buffer.byteLength(text) / 1024).toFixed(1)} KB min / ${(gzip / 1024).toFixed(1)} KB gzip (Lexical ${VERSION})`,
