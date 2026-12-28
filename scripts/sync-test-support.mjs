@@ -258,11 +258,10 @@ export function createFakeGiteeServer({ maxBytes = 2 * 1024 * 1024, dir = 'proje
       return jsonResponse(method === 'POST' ? 201 : 200, { sha });
     }
     if (method === 'DELETE') {
-      let payload;
-      try {
-        payload = JSON.parse(init.body || '{}');
-      } catch {
-        return fail(400, 'invalid json');
+      const query = new URL(url).searchParams;
+      let payload = { sha: query.get('sha') || '', message: query.get('message') || '' };
+      if (!payload.sha && init.body) {
+        try { payload = JSON.parse(init.body); } catch { return fail(400, 'invalid json'); }
       }
       const existing = files.get(mapKey);
       if (!existing) return fail(404, 'not found');
