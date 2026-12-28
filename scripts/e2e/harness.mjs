@@ -141,6 +141,8 @@ async function closeSettings(page) {
 async function newCanvas(page, width, height, name) {
   // Most checks are single-document; close extra tabs so they stay isolated.
   await page.evaluate(() => window.__pt.closeOtherTabs());
+  // Panel tabs persist across documents; start each scenario on the layer tab.
+  await page.evaluate(() => document.querySelector("#panel-tab-layers")?.click());
   const previousId = await page.evaluate(() => window.__pt.session().project_id());
   await openMore(page);
   await page.locator("#btn-new").click();

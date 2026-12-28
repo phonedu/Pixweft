@@ -654,7 +654,11 @@ export async function run(ctx) {
       // backdrop-filtered panel confuses Playwright's hit test even when hidden.
       await page.evaluate(() => window.__setTimelineOpen(false));
       await page.locator("#color-pin").click({ force: true });
-      assert(await page.locator("#color-popover").isVisible(), "colour flyout did not open");
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "color",
+        "colour pin did not select the colour tab"
+      );
+      assert(await page.locator("#panel-color").isVisible(), "colour pane did not open");
 
       // Add the current foreground color at the end.
       await page.locator("#palette-add").click();
@@ -728,36 +732,39 @@ export async function run(ctx) {
       assert(metaText.includes("Name: Demo"), "gpl name did not survive save/reopen");
       assert(metaText.includes("Columns: 4"), "gpl columns did not survive save/reopen");
 
-      // Phone: palette actions stay inside the colour flyout.
+      // Phone: palette actions stay inside the colour panel's tab bar menu.
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.evaluate(() => document.querySelector("#color-popover").hidden = true);
+      await page.waitForTimeout(220);
       await page.locator("#color-pin").click();
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(260);
       await page.locator("#color-more").click();
       const fit = await page.evaluate(() => {
-        const pop = document.querySelector("#color-popover").getBoundingClientRect();
+        const panel = document.querySelector("#panels").getBoundingClientRect();
         const more = document.querySelector("#color-more").getBoundingClientRect();
         const importBtn = document.querySelector("#palette-import").getBoundingClientRect();
         return {
-          popLeft: pop.left,
-          popRight: pop.right,
-          popTop: pop.top,
-          popBottom: pop.bottom,
+          panelLeft: panel.left,
+          panelRight: panel.right,
+          panelTop: panel.top,
+          panelBottom: panel.bottom,
           moreLeft: more.left,
           moreRight: more.right,
           importLeft: importBtn.left,
           importRight: importBtn.right,
+          importTop: importBtn.top,
+          importBottom: importBtn.bottom,
         };
       });
       assert(
-        fit.importLeft >= fit.popLeft - 1 && fit.importRight <= fit.popRight + 1,
-        "gpl menu overflows the phone colour flyout"
+        fit.importLeft >= fit.panelLeft - 1 && fit.importRight <= fit.panelRight + 1
+          && fit.importTop >= fit.panelTop - 1 && fit.importBottom <= fit.panelBottom + 1,
+        "gpl menu overflows the phone colour panel"
       );
       assert(
-        fit.moreLeft >= fit.popLeft - 1 && fit.moreRight <= fit.popRight + 1,
-        "more button overflows the phone colour flyout"
+        fit.moreLeft >= fit.panelLeft - 1 && fit.moreRight <= fit.panelRight + 1,
+        "more button overflows the phone colour panel"
       );
-      assert(fit.popTop >= 0 && fit.popBottom <= 844 + 1, "colour flyout leaves the viewport");
+      assert(fit.panelTop >= 0 && fit.panelBottom <= 844 + 1, "colour panel leaves the viewport");
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.waitForTimeout(120);
       await page.evaluate(() => window.__setTimelineOpen(true));

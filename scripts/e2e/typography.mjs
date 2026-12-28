@@ -44,7 +44,7 @@ export async function run(ctx) {
   await tctx.route("https://raw.githubusercontent.com/**", (route) => route.abort());
 
   try {
-    await runStep("T-304 title hierarchy matches B on desktop light and narrow dark", async () => {
+    await runStep("title hierarchy matches the agreed scale on desktop light and narrow dark", async () => {
       await p.goto(`${base}/?debug=1`);
       await waitSession(p);
       await newCanvas(p, 32, 32, "Typography");
@@ -112,7 +112,7 @@ export async function run(ctx) {
       const desktopEditor = await measure(p, {
         tab: ".doc-tab.active",
         tabName: ".doc-tab.active .name",
-        panel: ".panel h2",
+        panel: '.panel-tab[aria-selected="true"]',
       });
       assertRole(desktopEditor.tab,
         { size: 13, weight: 400, lineHeight: 13 * 1.4 },
@@ -120,8 +120,8 @@ export async function run(ctx) {
       assert(desktopEditor.tabName?.weight === 600,
         `active doc tab name should be semibold: ${JSON.stringify(desktopEditor.tabName)}`);
       assertRole(desktopEditor.panel,
-        { size: 14, weight: 600, lineHeight: 14 * 1.4 },
-        "desktop panel heading");
+        { size: 12, weight: 500, lineHeight: 12 * 1.4 },
+        "desktop panel tab label");
 
       await p.locator("#btn-home").click();
       await p.waitForSelector("#projects-dialog:not([hidden])");

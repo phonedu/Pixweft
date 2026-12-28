@@ -402,13 +402,19 @@ export async function run(ctx) {
         "color pin is not at the bottom of the tool rail"
       );
 
-      // The pinned colour chip opens the colour flyout and follows the foreground.
+      // The pinned colour chip opens the right drawer on the colour tab and follows the foreground.
       await page.locator("#color-pin").click();
-      await page.waitForFunction(() => !document.querySelector("#color-popover").hidden);
-      const popoverWidth = await page
-        .locator("#color-popover")
+      await page.waitForTimeout(260);
+      assert(
+        (await page.evaluate(() => document.querySelector("#panels").classList.contains("open")))
+          && (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "color",
+        "phone colour pin did not open the colour tab"
+      );
+      assert(await page.locator("#panel-color").isVisible(), "phone colour pane is hidden");
+      const panelWidth = await page
+        .locator("#panels")
         .evaluate((el) => el.getBoundingClientRect().width);
-      assert(popoverWidth <= 300, `phone colour flyout is too wide (${popoverWidth}px)`);
+      assert(panelWidth <= 320, `phone colour panel is too wide (${panelWidth}px)`);
       await page.locator("#fg-color").evaluate((el) => {
         el.value = "#ff0000";
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -417,7 +423,8 @@ export async function run(ctx) {
         .locator("#color-pin .pin-fg")
         .evaluate((el) => getComputedStyle(el).backgroundColor);
       assert(pinFg.includes("255, 0, 0"), "color pin did not follow the foreground");
-      await page.keyboard.press("Escape");
+      await page.locator("#panels-close").click();
+      await page.waitForTimeout(260);
 
       await page.evaluate(() => window.__setTimelineOpen(true));
       await page.waitForTimeout(150);
@@ -781,6 +788,130 @@ export async function run(ctx) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.waitForTimeout(200);
       await page.evaluate(() => window.__setTimelineOpen(true));
+
+      const touchContext = await browser.newContext({
+        acceptDownloads: true,
+        serviceWorkers: "block",
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        hasTouch: true,
+        isMobile: true,
+      });
+      const touchPage = await touchContext.newPage();
+      touchPage.on("pageerror", (error) => pageErrors.push(String(error)));
+      try {
+        await touchPage.goto(`${base}/?debug=1`);
+        await waitSession(touchPage);
+        await newCanvas(touchPage, 16, 16, "touch-sheet");
+        await touchPage.evaluate(() => window.__setTimelineOpen(true));
+        await touchPage.waitForTimeout(260);
+        const cdp = await touchContext.newCDPSession(touchPage);
+        await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+        const sendTouch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: type === "touchEnd" ? [] : [{ x: Math.round(x), y: Math.round(y), id: 1 }],
+        });
+        const dragTouch = async (fromX, fromY, toX, toY, steps = 16) => {
+          await sendTouch("touchStart", fromX, fromY);
+          for (let i = 1; i <= steps; i += 1) {
+            const t = i / steps;
+            await sendTouch("touchMove", fromX + (toX - fromX) * t, fromY + (toY - fromY) * t);
+            await touchPage.waitForTimeout(15);
+          }
+          await sendTouch("touchEnd", toX, toY);
+        };
+        const sheet = await touchPage.evaluate(() => {
+          const timeline = document.querySelector("#timeline").getBoundingClientRect();
+          const grip = document.querySelector("#timeline-resize").getBoundingClientRect();
+          const bar = document.querySelector(".timeline-toolbar");
+          const barRect = bar.getBoundingClientRect();
+          const style = getComputedStyle(bar);
+          return {
+            coarse: matchMedia("(pointer: coarse)").matches,
+            height: Math.round(timeline.height),
+            top: timeline.top,
+            grip: { x: grip.x, y: grip.y, w: grip.width, h: grip.height },
+            bar: {
+              y: barRect.y + barRect.height / 2,
+              clientW: bar.clientWidth,
+              scrollW: bar.scrollWidth,
+              scrollLeft: bar.scrollLeft,
+              overflowX: style.overflowX,
+              touchAction: style.touchAction,
+              overscroll: style.overscrollBehaviorX,
+            },
+          };
+        });
+        assert(sheet.coarse, "touch timeline context did not match coarse pointer");
+        assert(sheet.grip.w >= 140 && sheet.grip.h >= 44,
+          `coarse timeline grip hit area is ${sheet.grip.w}×${sheet.grip.h}`);
+        assert(sheet.bar.overflowX === "auto" && sheet.bar.touchAction === "pan-x"
+          && sheet.bar.overscroll === "contain",
+          `touch timeline toolbar cannot swipe horizontally: ${JSON.stringify(sheet.bar)}`);
+        assert(sheet.bar.scrollW > sheet.bar.clientW + 40,
+          `portrait timeline toolbar has nothing to scroll: ${JSON.stringify(sheet.bar)}`);
+
+        const cx = sheet.grip.x + sheet.grip.w / 2;
+        await dragTouch(cx, sheet.grip.y + sheet.grip.h / 2, cx, 20, 20);
+        await touchPage.waitForTimeout(120);
+        const maxHeight = await touchPage.locator("#timeline").evaluate((el) => Math.round(el.getBoundingClientRect().height));
+        assert(maxHeight >= 560, `touch drag did not maximize the sheet: ${maxHeight}`);
+        const atMax = await touchPage.evaluate(() => {
+          const rect = (selector) => {
+            const box = document.querySelector(selector).getBoundingClientRect();
+            return { top: box.top, x: box.x, w: box.width };
+          };
+          return { timeline: rect("#timeline"), grip: rect("#timeline-resize") };
+        });
+        await touchPage.evaluate(() => {
+          window.__touchHeights = [];
+          const timeline = document.querySelector("#timeline");
+          window.__touchRO?.disconnect();
+          window.__touchRO = new ResizeObserver(() => window.__touchHeights.push(Math.round(timeline.getBoundingClientRect().height)));
+          window.__touchRO.observe(timeline);
+        });
+        // Start on the visible bar at the sheet's top edge, as a user would.
+        await dragTouch(atMax.grip.x + atMax.grip.w / 2, atMax.timeline.top,
+          atMax.grip.x + atMax.grip.w / 2, atMax.timeline.top + 200, 20);
+        await touchPage.waitForTimeout(160);
+        const afterPull = await touchPage.evaluate(() => ({
+          height: Math.round(document.querySelector("#timeline").getBoundingClientRect().height),
+          samples: window.__touchHeights,
+          persisted: Number(localStorage.getItem("pixeltool:timelineHeightMobile")),
+        }));
+        assert(afterPull.height <= maxHeight - 150,
+          `touch pull-down from the maximized sheet did not shrink: ${maxHeight} → ${afterPull.height}`);
+        assert(afterPull.samples.length >= 10
+          && afterPull.samples.every((value, index) => index === 0 || value <= afterPull.samples[index - 1]),
+          `touch timeline resize was not smooth/monotonic: ${JSON.stringify(afterPull.samples)}`);
+        assert(afterPull.persisted === afterPull.height,
+          `touch timeline height was not persisted: ${afterPull.persisted} vs ${afterPull.height}`);
+
+        const barAfter = await touchPage.evaluate(() => {
+          const bar = document.querySelector(".timeline-toolbar");
+          const rect = bar.getBoundingClientRect();
+          return { y: rect.y + rect.height / 2, clientW: bar.clientWidth, scrollW: bar.scrollWidth };
+        });
+        assert(barAfter.scrollW > barAfter.clientW + 40,
+          `shrunk timeline toolbar has nothing to scroll: ${JSON.stringify(barAfter)}`);
+        await dragTouch(200, barAfter.y, 60, barAfter.y, 12);
+        await touchPage.waitForTimeout(220);
+        const swiped = await touchPage.evaluate(() => {
+          const bar = document.querySelector(".timeline-toolbar");
+          return {
+            scrollLeft: bar.scrollLeft,
+            timelineOpen: document.querySelector("#timeline").classList.contains("open"),
+            moreOpen: !document.querySelector("#timeline-more").hidden,
+            frames: JSON.parse(window.__pt.session().frames_json()).length,
+          };
+        });
+        assert(swiped.scrollLeft >= 40,
+          `timeline toolbar did not scroll horizontally by touch: ${JSON.stringify(swiped)}`);
+        assert(swiped.timelineOpen && !swiped.moreOpen && swiped.frames === 1,
+          `toolbar swipe triggered a control: ${JSON.stringify(swiped)}`);
+      } finally {
+        await touchContext.close();
+      }
     });
     await runStep("duration edits persist and FPS stays local", async () => {
       await newCanvas(page, 32, 32, "timing");

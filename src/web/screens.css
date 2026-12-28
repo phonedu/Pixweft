@@ -265,6 +265,80 @@
   #panels { width: min(264px, 82vw); }
 }
 
+/* B0 phones: the layers dock is a floating right card clamped between the
+   one-layer height (min) and the four-layer height (max). It grows with its
+   content between those two sizes, scrolls the layer list past four layers,
+   locks its own header and inspector, and keeps clear of the viewport and the
+   timeline sheet when that opens. */
+@media (max-width: 480px) {
+  #panels {
+    --phone-panel-fit: calc(100% - var(--topbar-h-mobile) - env(safe-area-inset-top) - var(--space-40) - var(--space-20) - var(--space-8) - env(safe-area-inset-bottom));
+    top: calc(var(--topbar-h-mobile) + env(safe-area-inset-top) + var(--space-8));
+    bottom: auto;
+    min-height: min(292px, var(--phone-panel-fit));
+    max-height: min(437px, var(--phone-panel-fit));
+    width: min(312px, calc(100vw - 76px));
+    border-radius: var(--radius-14);
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
+  }
+  #panels .panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  #panels .panel-tabs {
+    min-height: var(--control-44);
+    padding: 0 var(--space-6) 0 var(--space-8);
+  }
+  #panels .panel-tab { height: var(--control-32); }
+  #panels .color-pane,
+  #panels .reference-pane {
+    padding: var(--space-12);
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  #panels .color-pane::-webkit-scrollbar,
+  #panels .reference-pane::-webkit-scrollbar { display: none; }
+  #layer-list {
+    flex: 1;
+    min-height: 0;
+    gap: var(--space-4);
+    padding: var(--space-8);
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  #layer-list::-webkit-scrollbar { display: none; }
+  #panels .layer-inspector {
+    flex: none;
+    max-height: 50%;
+    margin: 0;
+    padding: var(--space-10) var(--space-12) var(--space-12);
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  #panels .layer-inspector::-webkit-scrollbar { display: none; }
+  #panel-scrim {
+    top: calc(var(--topbar-h-mobile) + env(safe-area-inset-top));
+    bottom: 0;
+  }
+  html.timeline-open #panels {
+    --phone-panel-fit: calc(100% - var(--timeline-sheet-h, 320px) - var(--topbar-h-mobile) - env(safe-area-inset-top) - var(--space-16));
+  }
+  html.timeline-open #panel-scrim {
+    bottom: var(--timeline-sheet-h, 320px);
+  }
+  /* Keep the single-row timeline toolbar horizontally scrollable by touch
+     without letting an end-of-scroll swipe trigger the host back gesture. */
+  .timeline-toolbar {
+    touch-action: pan-x;
+    overscroll-behavior-x: contain;
+  }
+}
+
 /* The open timeline sheet is a bottom layer; keep the tool rail above it. */
 @media (max-width: 820px) {
   html.timeline-open #tools {
@@ -295,9 +369,10 @@
     position: absolute;
     inset: -6px -4px;
   }
-  .tbtn, .mini, .doc-tab-close, #doc-new-tab, .settings-back,
+  .tbtn, .mini, .panel-tab, .doc-tab-close, #doc-new-tab, .settings-back,
   .settings-head .icon-btn, .tl-eye, .tl-lock, #btn-save,
   #status-zoom { position: relative; }
+  .panel-tab::before { content: ""; position: absolute; inset: -6px -2px; }
   .timeline-close { position: absolute; }
   #status-zoom::before {
     content: "";
