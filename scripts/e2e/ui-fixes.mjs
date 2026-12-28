@@ -1,4 +1,4 @@
-// T-305 UI findings U1–U9: Home rename targets, menu Esc handling, modal
+// UI regression checks: Home rename targets, menu Esc handling, modal
 // focus scopes, panel inert/focus, card semantics and coarse touch targets.
 import * as harness from "./harness.mjs";
 
