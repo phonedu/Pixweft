@@ -24,6 +24,11 @@
 
 ### 变更
 
+- 标题层级对比定案，采用 B 版「放开字号/行高、仅系统字体」（去 AI 味第五刀，BUILD `20261228.26`）：
+  - 新增字号 `--font-20` / `--font-28` / `--font-32`、行高 `--leading-hero`（1.15）/ `--leading-title`（1.2）/ `--leading-snug`（1.35）与设置小节字距 `--tracking-section`（0.04em）；`--leading-display`（1.1）保留给紧凑单行与图标数字；字重上限仍为 600，不引入字体/图标外部资源，不改颜色、间距与布局结构。
+  - 首页工程库标题 32px / 1.15（窄屏 28px / 1.2），继续绘制标题 17px（窄屏 15px），工程卡标题 14px / 1.35；设置页内容标题、移动根页/子页顶栏标题与对话框标题 20px / 1.3，设置小节标题 13px / 600 / 0.04em，主题卡片标题 14px；编辑器文档标签 13px（激活字重 600），图层面板标题 14px。
+  - 同步更新设计系统文档、UI 规范与版本号；e2e 更新首页/移动设置标题断言并新增标题层级检查（1280/390、浅/深色、首页/设置/对话框/编辑器，含无横向溢出检查）。
+
 - 语义颜色状态组与交互层级（去 AI 味第四刀，BUILD `20261228.25`）：
   - 四类状态补齐角色槽：浅底（`--status-success-bg` / `--status-warning-bg` / `--status-danger-bg` / `--status-info-bg`）、描边（`--status-success-border` / `--status-warning-border` / `--status-danger-border` / `--status-info-border`）、文字（`--status-success-text` / `--status-warning-text` / `--status-danger-text` / `--status-info-text`）与危险按钮 hover/active（`--status-danger-fill-hover` / `--status-danger-fill-active`）；同步状态卡、主题编辑器错误/无效输入、危险菜单与按钮等使用点，警告/信息状态组纳入令牌与对比度校验、不强行新增页面使用点。
   - 交互层级收敛：菜单、设置、工程卡、选择条与对话框的禁用态统一改用 `--state-disabled` + `--line-hairline` + `--text-disabled`（不再整控件降 opacity），hover/active 统一消费状态叠加、危险浅底与主/危险按钮三态；hover 有边框控件提至 `--line-strong`。

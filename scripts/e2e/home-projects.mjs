@@ -783,8 +783,8 @@ export async function run(ctx) {
         const headCenters = Object.values(deskLayout.centers).filter((value) => value !== null);
         assert(Math.max(...headCenters) - Math.min(...headCenters) <= 0.6,
           `library title, count and right tools should share one vertical center: ${JSON.stringify(deskLayout.centers)}`);
-        assert(deskLayout.titleFont === "26px" && deskLayout.titleMarginBottom === "0px",
-          `library title should use the 26px display heading without dialog margins: ${deskLayout.titleFont}/${deskLayout.titleMarginBottom}`);
+        assert(deskLayout.titleFont === "32px" && deskLayout.titleMarginBottom === "0px",
+          `library title should use the 32px hero heading without dialog margins: ${deskLayout.titleFont}/${deskLayout.titleMarginBottom}`);
 
         // Grid columns follow the prototype width tiers.
         const columnCount = () => p.evaluate(() => {
@@ -1094,6 +1094,7 @@ export async function run(ctx) {
             moreVisible: getComputedStyle(document.querySelector("#libMore")).display !== "none",
             newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
             title: document.querySelector("#libTitle").textContent.trim(),
+            titleFont: getComputedStyle(document.querySelector("#libTitle")).fontSize,
             chipAddLabel: document.querySelector(".lib-chip-add-txt")
               ? getComputedStyle(document.querySelector(".lib-chip-add-txt")).display : "",
             cols: list.classList.contains("home-grid")
@@ -1107,7 +1108,7 @@ export async function run(ctx) {
         assert(narrow.sortText === "编辑时间 新→旧" && narrow.sortWidth >= 70 && narrow.moreRight <= narrow.viewport - 8
           && !narrow.overflow,
           `narrow library toolbar should fit sort and more without overflow: ${JSON.stringify(narrow)}`);
-        assert(narrow.title === "全部工程" && narrow.chipAddLabel === "none" && narrow.cols === 2,
+        assert(narrow.title === "全部工程" && narrow.titleFont === "28px" && narrow.chipAddLabel === "none" && narrow.cols === 2,
           `narrow library layout wrong: ${JSON.stringify(narrow)}`);
         await p.locator("#libSort").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
