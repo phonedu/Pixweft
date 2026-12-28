@@ -9,7 +9,7 @@
 ```text
 manifest.json                    # 文档结构（主索引）
 palette.json                     # 调色板颜色与可选元数据
-cels/<layerId>_<frameIndex>.png  # 每个独立 Cel：画布尺寸 RGBA8 PNG
+cels/<layerId>_<frameIndex>.png  # 每个独立 Cel：RGBA8 PNG（可自由尺寸，默认同画布）
 cels/links/<groupId>.png         # 链接 Cel 的共享图像（每组一份）
 （其他未知安全条目）              # 原样保留，不解释
 ```
@@ -56,6 +56,7 @@ camelCase 字段：
 - `tags` 可选且空时省略；`from`/`to` 为稳定 FrameId（含端点）；颜色 `#RRGGBBAA`；方向 `forward`/`reverse`/`ping_pong`/`ping_pong_reverse`（读取兼容 `pingpong` 别名）；删除帧会移除引用标签。
 - `author` 可选：`name`/`handle`/`homepage`/`license`/`copyright`；去首尾空白，空可选字段省略。**不参与文档哈希与撤销**；壳层保存时从本机作者档案写入。
 - `cels` 的 `image` 指向容器内 PNG；`offset` 可为负/画布外（绝对值 ≤1,000,000）；`linkGroup` 可选；没有 Cel 的图层×帧视为透明，不写显式 Empty。
+- 独立 Cel 的 PNG 尺寸不要求等于画布：允许自由尺寸（像素积 1..=1,048,576），`offset` 仍按画布坐标系定位；链接 Cel 同组共享同一尺寸与像素。
 - `projectId` 可选，字符集 `[A-Za-z0-9_-]{1,64}`；同步/身份 key，不参与哈希、不进撤销；缺省不写。
 - 未知字段：按对象/按 `id` 合并保留；已清空的已知可选字段不会从旧 extras 复活；新增/删除实体只带自己的未知字段。
 

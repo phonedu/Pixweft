@@ -12,7 +12,7 @@
 - `check:release`：打包目标（NSIS/deb/AppImage/APK）、许可/图标、`release.yml` 触发/权限/产物路径与 Android secrets、三段发布说明校验。
 - `check:ui-doc`：`src/web/tokens.css` 的 `:root` 令牌与 `docs/UI-SYSTEM.md` 令牌清单一致，文档中出现的令牌都存在。
 - `check:ui-raw`：组件/屏幕 CSS 不得直接写颜色/圆角字面量，只能引用 token（允许 `0`/`50%`）。
-- `test:persistence`：自动保存协调器（节流、串行、代际守卫、快照、冲突副本、同步入队）、`.aseprite` 导入持久化与副本/文件夹导入持久化、无 DOM 导出策略与交付档案（预设、包名、README/LICENSE/manifest 字段与回退）、备份 ZIP 解析与文件夹导入过滤/帧解码单测（`scripts/save-coordinator.test.mjs`、`scripts/persistence.test.mjs`、`scripts/export-policy.test.mjs`、`scripts/delivery.test.mjs`、`scripts/backup.test.mjs`、`scripts/folder-import.test.mjs`、`scripts/project-copies.test.mjs`）。
+- `test:persistence`：自动保存协调器（节流、串行、代际守卫、快照、冲突副本、同步入队）、`.aseprite` 导入持久化与副本/文件夹导入持久化、无 DOM 导出策略与交付档案（预设、包名、README/LICENSE/manifest 字段与回退）、备份 ZIP 解析与文件夹导入过滤/帧解码单测（`scripts/save-coordinator.test.mjs`、`scripts/persistence.test.mjs`、`scripts/export-policy.test.mjs`、`scripts/delivery.test.mjs`、`scripts/backup.test.mjs`、`scripts/folder-import.test.mjs`、`scripts/project-copies.test.mjs`、`scripts/publish.test.mjs`）。
 - `test:release`：发布产物稳定别名规范化与重复防护单测（带版本名重命名为稳定别名、只允许稳定别名进入 `SHA256SUMS`、重复/未映射产物校验失败；`scripts/release-artifacts.test.mjs`）。
 - `test:ai`：先构建 `pixel-ai`，再由 `scripts/pixel-ai-eval.mjs` 启动真实二进制通过 `POST /mcp` 跑 30 条离线评测（协议、25 个工具、diff/QA、事务原子性、撤销/重做哈希、首连/覆盖/批量确认）；通过率阈值 80%，当前 30/30。`cargo test -p pixel-ai` 另含 8 项真实二进制协议/安全/全流程集成测试。
 - `test:sync`：同步核心、provider 与矩阵测试（三态决策/冲突 key/守卫、v2 多后端状态与旧单后端迁移、条件写冲突、后端切换保留基线与认领、旧 name-key 兼容；内存 provider/fake Gitee HTTP/fake GitHub Contents API/fake WebDAV 条件请求，以及首同步/双设备收敛与冲突/断网重试/删除守卫/切换后端去重矩阵；WebDAV provider 的 MKCOL、ETag 条件写、HEAD/GET、PROPFIND、DELETE 与凭据边界，WebDAV 仅桌面/Android 壳可用、网页/PWA 不可用的平台开关，以及原生传输 adapter 的请求白名单、URL/凭据校验、base64 编解码与 fake WebDAV 端到端）；`npm run check:desktop`/`cargo test -p pixel-desktop` 覆盖 Rust 传输命令的方法/URL/请求头/大小上限校验，以及本地 mock HTTP 的条件 PUT 往返与响应头/base64 映射。
@@ -24,7 +24,7 @@
 
 `npm run check:desktop`（完整桌面门禁）：在静态检查之外运行 `cargo clippy -p pixel-desktop --all-targets -- -D warnings` 与 `cargo test -p pixel-desktop --lib`（含诊断日志行校验、2 MB 轮转最多两份、`read_diag_files` 只保留两个固定文件中的合法行与 `~` 主目录缩写单测，共 16 项）；需要 Windows WebView2 或 Linux webkit2gtk/GTK 开发库。
 
-`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（编辑与导出、选择与工具、首页工程与同步、时间轴动画、图层、交互守卫、工具与设置、主题与背景、画布视图工具、元数据性能与移动端/离线）。当前包含 140 项检查（以脚本输出为准；帮助与反馈场景覆盖桌面/390px 诊断开关、脱敏记录、最近记录、可编辑 Markdown 预览、复制、ZIP 导出内容与不含最近记录时的导出、关于页运行日志入口、二次确认清除与其它 localStorage 键隔离；导出场景覆盖署名与溯源总开关关闭后不写水印/元数据/追踪 ID、交付档案仍保留作者许可与 390px 布局）。
+`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（`core-editor`、`selection-tools`、`home-projects`、`timeline-animation`、`layers`、`interaction-guards`、`tools-settings`、`settings-mobile`、`typography`、`help-feedback`、`themes-backgrounds`、`canvas-tools`、`panel-capabilities`、`publish`、`ui-fixes`、`metadata-performance`）。当前包含 160 项检查（以脚本输出为准；帮助与反馈场景覆盖桌面/390px 诊断开关、脱敏记录、最近记录、可编辑 Markdown 预览、复制、ZIP 导出内容与不含最近记录时的导出、关于页运行日志入口、二次确认清除与其它 localStorage 键隔离；导出场景覆盖署名与溯源总开关关闭后不写水印/元数据/追踪 ID、交付档案仍保留作者许可与 390px 布局）。
 
 `npm run check:full` = `check` + `test:e2e`。门禁红即停；未执行的门禁不得写成通过。
 
