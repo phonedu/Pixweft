@@ -9,7 +9,7 @@
 同一份 `.pxproj` 工程在 Windows、Linux、macOS 与 Android 软件间接着改；官网只保留一个简化在线测试入口（非正式产品形态，不提供 PWA 服务）。支持只读导入 `.aseprite`；本地优先、无账号、无后端、无遥测，MPL-2.0 开源免费。
 
 [![License](https://img.shields.io/badge/license-MPL--2.0-3b82f6.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.1.13-56a8ff.svg)](https://github.com/phonedu/Pixweft/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.14-56a8ff.svg)](https://github.com/phonedu/Pixweft/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Web%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-555.svg)](https://github.com/phonedu/Pixweft/releases)
 [![Rust + WASM](https://img.shields.io/badge/core-Rust%20%2B%20WASM-orange.svg)](https://www.rust-lang.org/)
 

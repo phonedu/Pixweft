@@ -11,7 +11,7 @@ Keep working on the same `.pxproj` project across Windows, Linux, macOS and Andr
 <sub>Formerly named Dotweave; renamed to Pixweft in December 2026. Current releases, docs and downloads use Pixweft.</sub>
 
 [![License](https://img.shields.io/badge/license-MPL--2.0-3b82f6.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.1.13-56a8ff.svg)](https://github.com/phonedu/Pixweft/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.14-56a8ff.svg)](https://github.com/phonedu/Pixweft/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-555.svg)](https://github.com/phonedu/Pixweft/releases)
 [![Rust + WASM](https://img.shields.io/badge/core-Rust%20%2B%20WASM-orange.svg)](https://www.rust-lang.org/)
 
