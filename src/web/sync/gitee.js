@@ -199,11 +199,9 @@ export function createGiteeProvider({
 
   async function remove(key, sha) {
     if (!sha) throw new SyncError(SYNC_ERROR.CONFLICT, '删除远端文件需要 sha');
-    const res = await request(fileUrl(key), {
-      method: 'DELETE',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ message: `sync: remove ${key}`, sha }),
-    });
+    // Gitee rejects DELETE with a JSON body (406); sha/message must be query params.
+    const url = `${fileUrl(key)}?sha=${encodeURIComponent(sha)}&message=${encodeURIComponent(`sync: remove ${key}`)}`;
+    const res = await request(url, { method: 'DELETE' });
     if (res.status === 404) return;
     if (!res.ok) throw errorFor(res.status, '删除');
   }

@@ -128,7 +128,8 @@ test('remove sends DELETE with sha and tolerates 404', async () => {
   const fetch = fakeFetch(() => json(200));
   await provider(fetch).remove('p-1', 'sha');
   assert.equal(fetch.calls[0].init.method, 'DELETE');
-  assert.equal(JSON.parse(fetch.calls[0].init.body).sha, 'sha');
+  assert.equal(new URL(fetch.calls[0].url).searchParams.get('sha'), 'sha');
+  assert.equal(fetch.calls[0].init.body, undefined);
 
   const missing = fakeFetch(() => json(404));
   await provider(missing).remove('p-1', 'sha');
