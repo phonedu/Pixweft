@@ -257,6 +257,131 @@ async function parseDownload(download) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+function createFakeGiteeStore() {
+  const files = new Map();
+  const requests = [];
+  let seq = 0;
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "*",
+    "access-control-allow-methods": "*",
+  };
+  async function handle(route) {
+    const req = route.request();
+    const method = req.method();
+    const url = new URL(req.url());
+    const marker = "/contents/";
+    const at = url.pathname.indexOf(marker);
+    const rel = decodeURIComponent(at >= 0 ? url.pathname.slice(at + marker.length) : url.pathname);
+    requests.push({ method, path: rel });
+    if (method === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    const json = (status, body) => route.fulfill({
+      status,
+      contentType: "application/json",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (method === "GET") {
+      if (!rel.includes("/")) {
+        const prefix = `${rel}/`;
+        const items = [...files.entries()]
+          .filter(([key]) => key.startsWith(prefix) && !key.slice(prefix.length).includes("/"))
+          .map(([key, value]) => ({
+            type: "file", name: key.slice(prefix.length), sha: value.sha, size: value.bytes.length,
+          }));
+        await json(200, items);
+        return;
+      }
+      const file = files.get(rel);
+      if (!file) {
+        await json(200, []);
+        return;
+      }
+      await json(200, { content: file.bytes.toString("base64"), sha: file.sha, size: file.bytes.length });
+      return;
+    }
+    if (method === "POST" || method === "PUT") {
+      const body = JSON.parse(req.postData() || "{}");
+      const existing = files.get(rel);
+      if (existing) {
+        if (!body.sha || body.sha !== existing.sha) {
+          await json(400, { message: "conflict" });
+          return;
+        }
+      } else if (method === "PUT") {
+        await json(404, { message: "not found" });
+        return;
+      }
+      const bytes = Buffer.from(String(body.content || ""), "base64");
+      const sha = `sha-${++seq}`;
+      files.set(rel, { bytes, sha });
+      await json(200, { sha });
+      return;
+    }
+    if (method === "DELETE") {
+      const body = JSON.parse(req.postData() || "{}");
+      const existing = files.get(rel);
+      if (existing && body.sha && body.sha !== existing.sha) {
+        await json(400, { message: "conflict" });
+        return;
+      }
+      files.delete(rel);
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    await json(405, { message: "method not allowed" });
+  }
+  return { files, requests, handle };
+}
+
+function waitForCondition(check, label, timeout = 12000) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const tick = () => {
+      let value = null;
+      try { value = check(); } catch { value = null; }
+      if (value) { resolve(value); return; }
+      if (Date.now() - started > timeout) { reject(new Error(`timed out waiting for ${label}`)); return; }
+      setTimeout(tick, 60);
+    };
+    tick();
+  });
+}
+
+async function configureFakeGiteeSync(page) {
+  await page.evaluate(() => window.__openSettings("sync"));
+  await page.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+  await page.locator("#sync-repo").fill("owner/repo");
+  await page.locator("#sync-token").fill("token");
+  await page.locator("#sync-save").click();
+  await waitToast(page, "同步已启用");
+}
+
+async function clickSyncAllAndConfirm(page, { expectPreview = false } = {}) {
+  const previousToast = await page.locator("#toast").innerText().catch(() => "");
+  await page.locator("#sync-all").click();
+  await page.waitForFunction((previous) => {
+    const preview = document.querySelector("#sync-preview");
+    const toast = document.querySelector("#toast")?.textContent || "";
+    const settled = toast && toast !== previous && /同步完成|同步失败|同步未配置/.test(toast);
+    return (preview && !preview.hidden) || settled;
+  }, previousToast, { timeout: 15000 });
+  const previewVisible = await page.locator("#sync-preview").evaluate((el) => !el.hidden);
+  if (expectPreview) assert(previewVisible, "first sync should show the preview before writing");
+  if (previewVisible) {
+    await page.locator("#sync-preview-confirm").click();
+    await page.waitForFunction(() => document.querySelector("#sync-preview").hidden, undefined, { timeout: 20000 });
+  }
+  await wait(60);
+  await page.waitForFunction(() => !document.querySelector("#sync-all").disabled, undefined, { timeout: 30000 });
+  const toast = await page.locator("#toast").innerText();
+  assert(!/同步失败|同步未配置/.test(toast), `notes sync failed: ${toast}`);
+  await closeSettings(page);
+}
+
 export async function run(ctx) {
   const coreContext = await makeContext(ctx);
   const page = await coreContext.newPage();
@@ -1612,6 +1737,222 @@ export async function run(ctx) {
     });
   } finally {
     await backupContext.close();
+  }
+
+  // --- App-level notes sync (fake Gitee backend via Playwright route) ---
+  const syncBackend = createFakeGiteeStore();
+  const syncRoute = "**/api/v5/repos/owner/repo/contents/**";
+  const syncAContext = await makeContext(ctx);
+  const syncAPage = await syncAContext.newPage();
+  await attachPage(syncAPage, ctx, "sync-a");
+  const syncBContext = await makeContext(ctx);
+  const syncBPage = await syncBContext.newPage();
+  await attachPage(syncBPage, ctx, "sync-b");
+  await syncAPage.route(syncRoute, (route) => syncBackend.handle(route));
+  await syncBPage.route(syncRoute, (route) => syncBackend.handle(route));
+  let syncNoteId = "";
+  try {
+    await runStep("notes: app-level sync previews, uploads, imports on a second device and keeps conflict copies", async () => {
+      await syncAPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(syncAPage);
+      await goHome(syncAPage);
+      await showNotesHome(syncAPage);
+      await syncAPage.locator("#projects-new").click();
+      await syncAPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      const dbA = await waitDb(syncAPage, (data) => data.notes.length === 1, "sync A note created");
+      const noteId = dbA.notes[0].id;
+      syncNoteId = noteId;
+      await syncAPage.locator(".notes-title").fill("同步笔记");
+      await syncAPage.locator(".note-editor-root").click();
+      await syncAPage.keyboard.type("云端同步正文");
+      await waitNote(syncAPage, noteId, (rec) => noteText(rec) === "云端同步正文", "sync A note saved");
+      await closeNote(syncAPage);
+
+      await configureFakeGiteeSync(syncAPage);
+      const writesBefore = syncBackend.requests.filter((item) => item.method !== "GET" && item.method !== "OPTIONS").length;
+      await syncAPage.locator("#sync-all").click();
+      await syncAPage.waitForSelector("#sync-preview:not([hidden])", { timeout: 15000 });
+      const previewText = await syncAPage.locator("#sync-preview-list").innerText();
+      assert(previewText.includes("同步笔记"), `notes first sync preview missing note: ${previewText}`);
+      const writesAtPreview = syncBackend.requests.filter((item) => item.method !== "GET" && item.method !== "OPTIONS").length;
+      assert(writesAtPreview === writesBefore, "first notes sync uploaded before the preview was confirmed");
+      await syncAPage.locator("#sync-preview-confirm").click();
+      await syncAPage.waitForFunction(() => document.querySelector("#sync-preview").hidden, undefined, { timeout: 20000 });
+      await waitForCondition(() => syncBackend.files.has(`notes/${noteId}.json`), "note uploaded to remote");
+      await wait(80);
+      await syncAPage.waitForFunction(() => !document.querySelector("#sync-all").disabled, undefined, { timeout: 30000 });
+      await closeSettings(syncAPage);
+      const remoteDoc = JSON.parse(syncBackend.files.get(`notes/${noteId}.json`).bytes.toString("utf8"));
+      assert(remoteDoc.id === noteId && remoteDoc.title === "同步笔记"
+        && remoteDoc.blocks[0].text === "云端同步正文", `remote note bytes mismatch: ${JSON.stringify(remoteDoc)}`);
+
+      // Second device imports from the same fake remote.
+      await syncBPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(syncBPage);
+      await goHome(syncBPage);
+      await showNotesHome(syncBPage);
+      await configureFakeGiteeSync(syncBPage);
+      await clickSyncAllAndConfirm(syncBPage, { expectPreview: true });
+      const dbB = await waitDb(syncBPage, (data) => data.notes.some((item) => item.id === noteId && !item.conflict), "sync B note imported", 12000);
+      const imported = dbB.notes.find((item) => item.id === noteId);
+      assert(imported.title === "同步笔记" && noteText(imported) === "云端同步正文", "second device did not import remote note correctly");
+
+      // Both devices edit the same note: A uploads its version, then B syncs into a conflict copy.
+      await showNotesHome(syncAPage);
+      await clickNoteByTitle(syncAPage, "同步笔记");
+      await syncAPage.locator(".note-editor-root").click();
+      await syncAPage.keyboard.type("A改");
+      await waitNote(syncAPage, noteId, (rec) => noteText(rec) === "云端同步正文A改", "sync A edit saved");
+      await closeNote(syncAPage);
+      await syncAPage.evaluate(() => window.__openSettings("sync"));
+      await syncAPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncAPage);
+      await waitForCondition(() => JSON.parse(syncBackend.files.get(`notes/${noteId}.json`).bytes.toString("utf8")).blocks[0].text === "云端同步正文A改",
+        "device A uploaded its edit", 8000);
+
+      await showNotesHome(syncBPage);
+      await clickNoteByTitle(syncBPage, "同步笔记");
+      await syncBPage.locator(".note-editor-root").click();
+      await syncBPage.keyboard.type("B改");
+      await waitNote(syncBPage, noteId, (rec) => noteText(rec) === "云端同步正文B改", "sync B edit saved");
+      await closeNote(syncBPage);
+      await syncBPage.evaluate(() => window.__openSettings("sync"));
+      await syncBPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncBPage);
+      const conflicted = await waitDb(syncBPage, (data) => {
+        const main = data.notes.find((item) => item.id === noteId && !item.conflict);
+        const copy = data.notes.find((item) => item.conflict && item.conflictOf === noteId);
+        return Boolean(main && copy && noteText(main) === "云端同步正文A改" && noteText(copy) === "云端同步正文B改");
+      }, "sync B conflict copy kept and remote main applied", 12000);
+      assert(conflicted.notes.some((item) => item.conflict && item.conflictOf === noteId), "conflict copy missing after sync");
+      const conflictRemote = [...syncBackend.files.keys()].find((key) => key.startsWith(`notes/${noteId}-conflict-`) && key.endsWith(".json"));
+      assert(Boolean(conflictRemote), "remote conflict copy was not uploaded");
+    });
+
+    await runStep("notes: app-level sync keeps future-version bytes read-only and tombstones never resurrect", async () => {
+      const futureId = "00000000-0000-4000-8000-0000000000f2";
+      const futureRaw = `{"zebra":1,"schemaVersion":2,"format":"pixweft-note","id":"${futureId}","title":"未来笔记","revision":1,"createdAt":50,"updatedAt":100,"blocks":[],"refs":[]}`;
+      syncBackend.files.set(`notes/${futureId}.json`, {
+        bytes: Buffer.from(futureRaw, "utf8"), sha: "future-sha-1",
+      });
+      await syncBPage.evaluate(() => window.__openSettings("sync"));
+      await syncBPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      const futureWrites = () => syncBackend.requests.filter((item) => item.path === `notes/${futureId}.json` && item.method !== "GET" && item.method !== "OPTIONS").length;
+      const writesBefore = futureWrites();
+      await clickSyncAllAndConfirm(syncBPage);
+      const futureDb = await waitDb(syncBPage, (data) => data.notes.some((item) => item.id === futureId), "future remote note imported as read-only", 12000);
+      const storedFuture = futureDb.notes.find((item) => item.id === futureId);
+      assert(storedFuture.doc === futureRaw, `future note bytes were rewritten: ${storedFuture.doc}`);
+      assert(futureWrites() === writesBefore, "future note was uploaded back on first sync");
+      await syncBPage.evaluate(() => window.__openSettings("sync"));
+      await syncBPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncBPage);
+      assert(futureWrites() === writesBefore, "future note was rewritten/uploaded on second sync");
+
+      // A note created on A, imported on B, deleted on B: remote file stays and no resurrection.
+      await showNotesHome(syncAPage);
+      await syncAPage.locator("#projects-new").click();
+      await syncAPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      const beforeA = await waitDb(syncAPage, (data) => data.notes.filter((item) => !item.conflict && item.id !== syncNoteId).length === 1, "tombstone note created on A");
+      const tombId = beforeA.notes.find((item) => !item.conflict && item.id !== syncNoteId).id;
+      await syncAPage.locator(".notes-title").fill("墓碑笔记");
+      await syncAPage.locator(".note-editor-root").click();
+      await syncAPage.keyboard.type("之后删除");
+      await waitNote(syncAPage, tombId, (rec) => noteText(rec) === "之后删除", "tombstone note saved on A");
+      await closeNote(syncAPage);
+      await syncAPage.evaluate(() => window.__openSettings("sync"));
+      await syncAPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncAPage);
+      await waitForCondition(() => syncBackend.files.has(`notes/${tombId}.json`), "tombstone note uploaded");
+      await syncBPage.evaluate(() => window.__openSettings("sync"));
+      await syncBPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncBPage);
+      await waitDb(syncBPage, (data) => data.notes.some((item) => item.id === tombId && !item.conflict), "tombstone note imported on B", 12000);
+      await showNotesHome(syncBPage);
+      await clickNoteByTitle(syncBPage, "墓碑笔记");
+      await syncBPage.locator(".notes-more").click();
+      await syncBPage.locator('.notes-more-item[data-action="delete"]').click();
+      await syncBPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await syncBPage.locator("#project-action-ok").click();
+      await waitToast(syncBPage, "已删除笔记");
+      await syncBPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      await waitDb(syncBPage, (data) => !data.notes.some((item) => item.id === tombId)
+        && data.tombstones.some((item) => item.noteId === tombId), "tombstone written on B");
+      await syncBPage.evaluate(() => window.__openSettings("sync"));
+      await syncBPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      const deletesBefore = syncBackend.requests.filter((item) => item.method === "DELETE").length;
+      await clickSyncAllAndConfirm(syncBPage);
+      assert(syncBackend.files.has(`notes/${tombId}.json`), "tombstoned note remote file was deleted");
+      assert(syncBackend.requests.filter((item) => item.method === "DELETE").length === deletesBefore, "sync tried to DELETE a tombstoned note");
+      const afterSync = await dbAll(syncBPage);
+      assert(!afterSync.notes.some((item) => item.id === tombId), "tombstoned note was resurrected by sync");
+    });
+
+    await runStep("notes: not-here snapshot pulls a single remote project and opens it", async () => {
+      const sourceContext = await makeContext(ctx);
+      const sourcePage = await sourceContext.newPage();
+      await attachPage(sourcePage, ctx, "sync-source");
+      let source;
+      try {
+        await sourcePage.goto(`${ctx.base}/?debug=1`);
+        await waitSession(sourcePage);
+        await newCanvas(sourcePage, 32, 32, "远端工程");
+        await drawStroke(sourcePage);
+        await saveNow(sourcePage);
+        source = await sourcePage.evaluate(() => {
+          const session = window.__pt.session();
+          return {
+            projectId: session.project_id(),
+            bytes: Array.from(session.to_bytes()),
+            frameId: JSON.parse(session.frames_json())[0].id,
+          };
+        });
+      } finally {
+        await sourceContext.close();
+      }
+      syncBackend.files.set(`projects/${source.projectId}.pxproj`, {
+        bytes: Buffer.from(source.bytes), sha: "project-sha-1",
+      });
+      const pullNoteId = "00000000-0000-4000-8000-0000000000c3";
+      const pullRefId = "00000000-0000-4000-8000-0000000000c4";
+      const pullBlockId = "00000000-0000-4000-8000-0000000000c5";
+      const now = Date.now();
+      const pullRef = {
+        id: pullRefId, kind: "snapshot", projectId: source.projectId, frameId: source.frameId,
+        layerId: null, frameIndex: 0, canvasW: 32, canvasH: 32, labelSnapshot: "远端工程",
+      };
+      const pullDoc = {
+        format: "pixweft-note", schemaVersion: 1, id: pullNoteId, title: "远端快照笔记", revision: 1,
+        createdAt: now, updatedAt: now,
+        blocks: [{ id: pullBlockId, type: "snapshot", ref: pullRefId }],
+        refs: [pullRef],
+      };
+      await seedRecords(syncBPage, { notes: [{
+        id: pullNoteId, title: "远端快照笔记", excerpt: "", fallbackTitle: "",
+        createdAt: now, updatedAt: now, refs: [pullRef], doc: JSON.stringify(pullDoc),
+      }] });
+      await syncBPage.reload();
+      await waitSession(syncBPage);
+      await goHome(syncBPage);
+      await showNotesHome(syncBPage);
+      await clickNoteByTitle(syncBPage, "远端快照笔记");
+      await syncBPage.waitForSelector(`.notes-ref-card[data-ref-id="${pullRefId}"]`);
+      await syncBPage.waitForFunction((refId) => {
+        const card = document.querySelector(`.notes-ref-card[data-ref-id="${refId}"]`);
+        return card && card.dataset.status === "not-here";
+      }, pullRefId, { timeout: 10000 });
+      await syncBPage.locator(`.notes-ref-card[data-ref-id="${pullRefId}"]`).click();
+      await syncBPage.waitForSelector("#noteReturnChip:not([hidden])", { timeout: 15000 });
+      await syncBPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      const pulledDb = await dbAll(syncBPage);
+      const pulledProject = pulledDb.projects.find((item) => item.id === source.projectId);
+      assert(Boolean(pulledProject), "single-project pull did not import the remote project into the library");
+      assert(syncBackend.requests.some((item) => item.method === "GET" && item.path === `projects/${source.projectId}.pxproj`),
+        "single-project pull did not read the remote .pxproj file");
+    });
+  } finally {
+    await syncAContext.close();
+    await syncBContext.close();
   }
 
   // --- Performance budgets ---
