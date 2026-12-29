@@ -2805,6 +2805,12 @@ button.project-name { appearance: none; -webkit-appearance: none; border: 0; bac
   box-shadow: var(--shadow-float);
   z-index: 73;
 }
+/* The full-screen notes editor is a modal overlay above Home; keep the
+   mobile navigation capsule out of its way (and out of its touch targets). */
+#notesLayer:not([hidden]) ~ #home-nav.home-capsule {
+  display: none;
+}
+
 .home-capsule-indicator {
   position: absolute;
   top: 4px;

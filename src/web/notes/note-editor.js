@@ -6,6 +6,8 @@ import {
   createEditor,
   registerRichText,
   registerHistory,
+  registerList,
+  registerCheckList,
   createEmptyHistoryState,
   createState,
   $getState,
@@ -619,6 +621,8 @@ export async function createNoteEditor(container, doc, host) {
 
   registerRichText(editor);
   registerHistory(editor, createEmptyHistoryState(), 500);
+  const unregisterList = registerList(editor);
+  const unregisterCheckList = registerCheckList(editor);
 
   // Every block keeps a stable notes block id.
   const ensurePidTransform = (node) => {
@@ -821,6 +825,69 @@ export async function createNoteEditor(container, doc, host) {
     }, 0);
   };
 
+  function matchInputRule(text) {
+    let match;
+    if ((match = /^(#{1,6})$/.exec(text))) return { type: 'heading', attrs: { level: match[1].length } };
+    if (/^[-*+]$/.test(text)) return { type: 'list', attrs: { ordered: false } };
+    if (/^\d+\.$/.test(text)) return { type: 'list', attrs: { ordered: true } };
+    if (/^\[\s?\]$/.test(text)) return { type: 'todo', attrs: { checked: false } };
+    if (text === '>') return { type: 'quote', attrs: {} };
+    if ((match = /^```([a-zA-Z0-9_+-]*)$/.exec(text))) return { type: 'code', attrs: { language: match[1] } };
+    return null;
+  }
+
+  function tryMarkdownInputRule() {
+    if (destroyed || composing) return false;
+    let matched = null;
+    let targetPid = '';
+    editor.getEditorState().read(() => {
+      const sel = $getSelection();
+      if (!$isRangeSelection(sel) || !sel.isCollapsed()) return;
+      const anchor = sel.anchor.getNode();
+      if (!$isTextNode(anchor)) return;
+      let top = anchor;
+      while (top && top.getParent() && top.getParent().getType() !== 'root') top = top.getParent();
+      if (!$isParagraphNode(top)) return;
+      if (top.getChildrenSize() !== 1 || top.getFirstChild() !== anchor) return;
+      const text = anchor.getTextContent();
+      if (sel.anchor.offset !== text.length) return;
+      matched = matchInputRule(text);
+      if (!matched) return;
+      targetPid = $pid(top);
+    });
+    if (!matched) return false;
+    editor.update(() => {
+      const top = targetPid ? $findBlockByPid($getRoot(), targetPid) : null;
+      if (!$isParagraphNode(top)) return;
+      const pidValue = targetPid || newId();
+      let replacement;
+      let focusItem = null;
+      if (matched.type === 'heading') {
+        replacement = $createHeadingNode(`h${matched.attrs.level || 1}`);
+      } else if (matched.type === 'list' || matched.type === 'todo') {
+        const listType = matched.type === 'todo' ? 'check' : (matched.attrs.ordered ? 'number' : 'bullet');
+        replacement = $createListNode(listType);
+        focusItem = $createListItemNode(undefined, matched.type === 'todo' ? Boolean(matched.attrs.checked) : undefined);
+        $setPid(focusItem, pidValue);
+        replacement.append(focusItem);
+      } else if (matched.type === 'quote') {
+        replacement = $createQuoteNode();
+      } else if (matched.type === 'code') {
+        replacement = $createCodeNode(matched.attrs.language || undefined);
+      } else {
+        return;
+      }
+      $setPid(replacement, pidValue);
+      top.replace(replacement);
+      if (focusItem) focusItem.selectStart();
+      else if (replacement.selectStart) replacement.selectStart();
+      lastActiveBlockId = pidValue;
+    }, { discrete: true });
+    scheduleReportActive();
+    scheduleFormatState();
+    return true;
+  }
+
   // --- Keyboard guards: no rich formatting; browser history not doubled ---
   const onRootKeyDown = (event) => {
     const mod = event.ctrlKey || event.metaKey;
@@ -838,6 +905,13 @@ export async function createNoteEditor(container, doc, host) {
         return;
       }
       if (key === 'u') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
+    if (event.key === ' ' && !mod && !event.altKey && !event.isComposing && !composing) {
+      if (tryMarkdownInputRule()) {
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
@@ -897,6 +971,8 @@ export async function createNoteEditor(container, doc, host) {
   const cleanups = [
     unregisterUpdate,
     ...unregisterTransforms,
+    unregisterList,
+    unregisterCheckList,
     editor.registerCommand(PASTE_COMMAND, (event) => {
       let text = '';
       try {
@@ -913,6 +989,7 @@ export async function createNoteEditor(container, doc, host) {
       } catch {
         text = '';
       }
+      text = text.replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
       if (event && event.preventDefault) event.preventDefault();
       if (new TextEncoder().encode(text).length > PASTE_SOFT_LIMIT) {
         if (runtime && typeof runtime.onPasteTooLarge === 'function') runtime.onPasteTooLarge();
@@ -1100,12 +1177,17 @@ export async function createNoteEditor(container, doc, host) {
       if (runtime && typeof runtime.onActiveBlockChange === 'function') {
         runtime.onActiveBlockChange(null, null);
       }
+      scheduleFormatState();
     }, 0);
   };
   const onContainerFocusIn = () => {
     scheduleReportActive();
+    scheduleFormatState();
   };
-  const onViewportChange = () => scheduleReportActive();
+  const onViewportChange = () => {
+    scheduleReportActive();
+    scheduleFormatState();
+  };
 
   document.addEventListener('selectionchange', onSelectionChange);
   container.addEventListener('focusout', onContainerFocusOut);
@@ -1294,6 +1376,18 @@ export async function createNoteEditor(container, doc, host) {
       if (!node) return;
       if (node instanceof SnapshotNode) info = { type: 'snapshot', refId: node.getRefId() };
       else if (node instanceof UnsupportedNode) info = { type: 'unsupported' };
+      else if ($isHeadingNode(node)) {
+        const match = /^h([1-6])$/.exec(node.getTag());
+        info = { type: 'heading', level: match ? Number(match[1]) : 1 };
+      } else if ($isListNode(node)) {
+        const listType = node.getListType();
+        const item = node.getChildren().find($isListItemNode);
+        info = listType === 'check'
+          ? { type: 'todo', checked: item ? Boolean(item.getChecked()) : false, indent: $listIndent(node) }
+          : { type: 'list', ordered: listType === 'number', indent: $listIndent(node) };
+      } else if ($isQuoteNode(node)) info = { type: 'quote' };
+      else if ($isCodeNode(node)) info = { type: 'code', language: node.getLanguage() || '' };
+      else if ($isHorizontalRuleNode(node)) info = { type: 'divider' };
       else info = { type: 'text' };
     });
     return info;
@@ -1323,6 +1417,20 @@ export async function createNoteEditor(container, doc, host) {
       suppressChange = false;
     }
     scheduleReportActive();
+  }
+
+  function focusEditor() {
+    if (destroyed) return;
+    editor.focus();
+    scheduleReportActive();
+    scheduleFormatState();
+  }
+
+  function blurEditor() {
+    if (destroyed) return;
+    try { container.blur(); } catch { /* ignore */ }
+    scheduleReportActive();
+    scheduleFormatState();
   }
 
   function undo() {
@@ -1382,6 +1490,31 @@ export async function createNoteEditor(container, doc, host) {
       } else {
         return;
       }
+      if (type === 'divider') {
+        // Never discard text while turning a block into a divider: keep the
+        // current block when it has content and place the divider after it.
+        const plain = codeText || $runsPlainText(runs);
+        if (plain) {
+          const rule = $createHorizontalRuleNode();
+          $setPid(rule, newId());
+          const next = $createParagraphNode();
+          $setPid(next, newId());
+          top.insertAfter(rule);
+          rule.insertAfter(next);
+          next.selectStart();
+          focusPid = $pid(next);
+          return;
+        }
+        const rule = $createHorizontalRuleNode();
+        $setPid(rule, pidValue);
+        top.replace(rule);
+        const next = $createParagraphNode();
+        $setPid(next, newId());
+        rule.insertAfter(next);
+        next.selectStart();
+        focusPid = $pid(next);
+        return;
+      }
       let replacement = null;
       if (type === 'text') {
         replacement = $createParagraphNode();
@@ -1404,8 +1537,6 @@ export async function createNoteEditor(container, doc, host) {
       } else if (type === 'code') {
         replacement = $createCodeNode(typeof attrs.language === 'string' && attrs.language ? attrs.language : undefined);
         if (codeText || runs.length) replacement.append($createTextNode(codeText || $runsPlainText(runs)));
-      } else if (type === 'divider') {
-        replacement = $createHorizontalRuleNode();
       } else {
         return;
       }
@@ -1422,10 +1553,13 @@ export async function createNoteEditor(container, doc, host) {
   function computeFormatState() {
     const state = {
       marks: [],
+      mixed: [],
       blockType: 'text',
       blockAttrs: {},
       linkHref: null,
       canFormat: false,
+      hasSelection: false,
+      focused: document.activeElement === container || container.contains(document.activeElement),
       selectionRect: null,
     };
     try {
@@ -1433,18 +1567,44 @@ export async function createNoteEditor(container, doc, host) {
         const sel = $getSelection();
         if (!$isRangeSelection(sel)) return;
         state.canFormat = true;
-        for (const [contract, lexical] of [['bold', 'bold'], ['italic', 'italic'], ['strike', 'strikethrough'], ['code', 'code']]) {
+        state.hasSelection = !sel.isCollapsed();
+        const formatPairs = [['bold', 'bold'], ['italic', 'italic'], ['strike', 'strikethrough'], ['code', 'code']];
+        for (const [contract, lexical] of formatPairs) {
           if (sel.hasFormat(lexical)) state.marks.push(contract);
         }
         const anchor = sel.anchor.getNode ? sel.anchor.getNode() : $getNodeByKey(sel.anchor.key);
         let cur = anchor;
+        let linkHref = null;
         while (cur) {
           if ($isLinkNode(cur)) {
-            state.marks.push('link');
-            state.linkHref = cur.getURL() || null;
+            linkHref = cur.getURL() || null;
             break;
           }
           cur = cur.getParent();
+        }
+        if (linkHref) {
+          state.marks.push('link');
+          state.linkHref = linkHref;
+        }
+        if (state.hasSelection) {
+          const nodes = sel.getNodes();
+          const textNodes = nodes.filter((node) => $isTextNode(node));
+          for (const [contract, lexical] of formatPairs) {
+            const some = textNodes.some((node) => node.hasFormat(lexical));
+            const all = textNodes.length > 0 && textNodes.every((node) => node.hasFormat(lexical));
+            if (some && !all && !state.mixed.includes(contract)) state.mixed.push(contract);
+          }
+          const linked = nodes.filter((node) => {
+            let item = node;
+            while (item) {
+              if ($isLinkNode(item)) return true;
+              item = item.getParent();
+            }
+            return false;
+          });
+          if (linked.length && linked.length < nodes.length && linkHref === null) {
+            if (!state.mixed.includes('link')) state.mixed.push('link');
+          }
         }
         let top = anchor;
         while (top && top.getParent() && top.getParent().getType() !== 'root') top = top.getParent();
@@ -1473,7 +1633,7 @@ export async function createNoteEditor(container, doc, host) {
       return state;
     }
     try {
-      const selection = window.getSelection();
+      const selection = document.getSelection();
       if (selection && selection.rangeCount && !selection.isCollapsed) {
         const range = selection.getRangeAt(0);
         if (container.contains(range.startContainer) || container.contains(range.endContainer)) {
@@ -1559,6 +1719,8 @@ export async function createNoteEditor(container, doc, host) {
     setLink,
     setBlockType,
     getFormatState,
+    focusEditor,
+    blurEditor,
     refreshRefs,
     rememberSelection,
     refocus,

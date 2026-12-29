@@ -12,6 +12,11 @@ import {
   assembleRef,
   copySnapshotCache,
 } from './snapshot.js';
+import {
+  createNoteFormatUI,
+  appendBlockTypeItems,
+  blockTypeKeyFor,
+} from './note-format-bar.js';
 
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
@@ -47,6 +52,26 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   // Shared page DOM, built lazily on first open.
   let dom = null;
   let overlayUnregister = null;
+  let formatUI = null;
+  const coarseQuery = window.matchMedia ? window.matchMedia('(pointer: coarse), (hover: none)') : null;
+  let touchMode = Boolean(coarseQuery && coarseQuery.matches);
+  let lastPointerType = '';
+
+  function setTouchMode(next) {
+    const value = Boolean(next);
+    if (value === touchMode) return;
+    touchMode = value;
+    if (dom) dom.page.classList.toggle('is-touch', touchMode);
+    if (formatUI) formatUI.setContext({ touch: touchMode });
+    if (state && state.adapter) state.adapter.reportActiveBlock();
+  }
+  if (coarseQuery) {
+    const onCoarseChange = () => {
+      if (!lastPointerType) setTouchMode(Boolean(coarseQuery.matches));
+    };
+    if (typeof coarseQuery.addEventListener === 'function') coarseQuery.addEventListener('change', onCoarseChange);
+    else if (typeof coarseQuery.addListener === 'function') coarseQuery.addListener(onCoarseChange);
+  }
 
   function buildDom() {
     if (dom) return dom;
@@ -154,7 +179,19 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       conflictBar, keepBtn, discardBtn,
       tools, addBtn, moreBlockBtn, blockMenu,
     };
+    page.classList.toggle('is-touch', touchMode);
     wireStaticDom();
+    formatUI = createNoteFormatUI(page, {
+      getAdapter: () => (state ? state.adapter : null),
+      getState: () => state,
+      canInsertSnapshot: (kind) => Boolean(canCapture(kind)),
+      onInsertSnapshot: (kind) => { void insertSnapshotKind(kind); },
+      onLayoutChange: () => {
+        syncViewportInset();
+        if (state && state.adapter) state.adapter.reportActiveBlock();
+      },
+    });
+    formatUI.setContext({ touch: touchMode });
     return dom;
   }
 
@@ -257,6 +294,11 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   }
 
   function onDocPointerDown(event) {
+    if (event.pointerType === 'touch' || event.pointerType === 'mouse' || event.pointerType === 'pen') {
+      lastPointerType = event.pointerType;
+      if (event.pointerType === 'touch') setTouchMode(true);
+      else if (event.pointerType === 'mouse') setTouchMode(false);
+    }
     if (!dom) return;
     const target = event.target;
     if (!target || typeof target.closest !== 'function') return;
@@ -301,9 +343,13 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
 
   const vv = window.visualViewport || null;
   function syncViewportInset() {
-    if (!state || !dom) return;
+    if (!dom) return;
     const inset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
-    dom.editorScroll.style.paddingBottom = `${Math.max(96, inset + 72)}px`;
+    dom.page.style.setProperty('--notes-kb-inset', `${Math.round(inset)}px`);
+    if (!state) return;
+    const mobile = dom.page.classList.contains('has-mobile-format');
+    const extra = mobile ? 176 : 96;
+    dom.editorScroll.style.paddingBottom = `${Math.max(extra, inset + extra - 24)}px`;
   }
   if (vv) {
     vv.addEventListener('resize', syncViewportInset);
@@ -390,6 +436,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       hideTools();
       return;
     }
+    if ((touchMode && state.mobileFormatActive) || state.formatSelection) {
+      hideTools();
+      return;
+    }
     dom.tools.hidden = false;
     const width = dom.tools.offsetWidth || 44;
     const height = dom.tools.offsetHeight || 92;
@@ -401,6 +451,30 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.tools.style.top = `${Math.round(top)}px`;
     // Keep the open menu anchored when scrolling/repositioning.
     if (!dom.blockMenu.hidden) positionBlockMenu();
+  }
+
+  const EDITABLE_FORMAT_BLOCKS = new Set(['text', 'heading', 'list', 'todo', 'quote', 'code']);
+
+  function handleFormatState(fs) {
+    if (!dom || !state || !formatUI) return;
+    state.lastFormat = fs;
+    const showBubble = Boolean(
+      !touchMode && fs && !state.readOnly && !state.composing
+      && fs.focused && fs.hasSelection && fs.selectionRect
+    );
+    const mobileActive = Boolean(
+      touchMode && fs && !state.readOnly && !state.composing
+      && fs.focused && fs.canFormat && EDITABLE_FORMAT_BLOCKS.has(fs.blockType)
+    );
+    const prevSel = state.formatSelection;
+    const prevMobile = state.mobileFormatActive;
+    state.formatSelection = showBubble;
+    state.mobileFormatActive = mobileActive;
+    formatUI.updateFormatState(fs);
+    if (prevSel !== showBubble || prevMobile !== mobileActive) {
+      if (showBubble || mobileActive) hideTools();
+      else if (state.adapter) state.adapter.reportActiveBlock();
+    }
   }
 
   function anchorMenu(menu, anchor, preferRight = true) {
@@ -466,6 +540,21 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     const menu = dom.blockMenu;
     menu.dataset.mode = 'block';
     const info = state.adapter.getBlockInfo(state.activeBlockId);
+    const blockKey = info ? blockTypeKeyFor(info.type, info) : '';
+    if (blockKey) {
+      appendBlockTypeItems(menu, {
+        currentKey: blockKey,
+        onPick: (item) => {
+          closeBlockMenu();
+          if (!state || !state.adapter) return;
+          state.adapter.setBlockType(item.type, item.attrs || {});
+          state.adapter.focusEditor?.();
+        },
+      });
+      const sep = el('div', 'notes-block-menu-sep');
+      sep.setAttribute('role', 'separator');
+      menu.appendChild(sep);
+    }
     if (info && info.type === 'snapshot') {
       const view = state.manager.getView(info.refId);
       if (view && view.status === 'stale') {
@@ -986,6 +1075,11 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.more.setAttribute('aria-expanded', 'false');
     closeBlockMenu();
     hideTools();
+    if (formatUI) {
+      formatUI.updateFormatState({});
+      formatUI.setOpen(true, { readOnly: Boolean(normalized.readOnly || record.conflict) });
+      formatUI.setContext({ touch: touchMode, composing: false });
+    }
     dom.title.disabled = false;
     dom.more.disabled = false;
     dom.readonlyTip.hidden = true;
@@ -1011,6 +1105,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       activeBlockId: null,
       returnedToProject: false,
       overlayUnregister: null,
+      mobileFormatActive: false,
+      formatSelection: false,
+      composing: false,
+      lastFormat: null,
     };
 
     if (state.readOnly) {
@@ -1040,10 +1138,13 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
         if (state && state.noteStore) state.noteStore.markDirty();
       },
       onCompositionChange: (active) => {
+        if (state) state.composing = Boolean(active);
         if (state && state.noteStore) state.noteStore.setComposing(active);
+        if (formatUI) formatUI.setContext({ composing: Boolean(active) });
       },
       onOpenRef: (refId) => { void handleOpenRef(refId); },
       onActiveBlockChange: (blockId, rect) => handleActiveBlock(blockId, rect),
+      onFormatStateChange: (fs) => handleFormatState(fs),
       getMeta: () => (state && state.noteStore ? state.noteStore.getMeta() : { id: doc.id, title: doc.title, revision: doc.revision, createdAt: doc.createdAt, updatedAt: record.updatedAt || doc.updatedAt }),
       onPasteTooLarge: () => toast('粘贴内容过大，已取消粘贴', { kind: 'error' }),
       toast: (message, options) => toast(message, options),
@@ -1121,6 +1222,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     try { current.manager?.dispose?.(); } catch { /* ignore */ }
     try { current.overlayUnregister?.(); } catch { /* ignore */ }
     if (chip) chip.hidden = true;
+    if (formatUI) formatUI.setOpen(false);
     if (dom) {
       hideTools();
       closeMoreMenu();

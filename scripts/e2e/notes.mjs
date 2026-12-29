@@ -56,6 +56,8 @@ async function makeContext(ctx, opts = {}) {
     acceptDownloads: opts.acceptDownloads !== false,
     serviceWorkers: opts.serviceWorkers || "block",
     viewport: opts.viewport || { width: 1280, height: 800 },
+    hasTouch: Boolean(opts.hasTouch),
+    isMobile: Boolean(opts.isMobile),
   });
   if (!opts.noRoute) {
     await context.route("**/*", async (route) => {
@@ -593,6 +595,403 @@ export async function run(ctx) {
       assert(docOf(rec).revision === docOf(beforeTitle).revision + 1, "title-only save should bump revision once");
       assert(rec.excerpt === "AB中文Z拼 尾巴!", "excerpt should remain derived from blocks");
       seeded.title = "星点设定·改";
+    });
+
+    await runStep("notes: format bar, selection bubble, link popover, block menu and markdown input rules", async () => {
+      const baselineDoc = docOf((await dbAll(page)).notes.find((item) => item.id === seeded.noteId));
+      const firstBlockId = baselineDoc.blocks[0].id;
+      const firstText = "AB中文Z拼 尾巴!";
+
+      await page.locator(".note-editor-root p").first().click();
+      await page.keyboard.press("End");
+      await page.waitForSelector(".notes-format-dock:not([hidden]) .notes-formatbar");
+      const barInfo = await page.evaluate(() => {
+        const bar = document.querySelector(".notes-formatbar");
+        return {
+          role: bar.getAttribute("role"),
+          label: bar.getAttribute("aria-label"),
+          marks: [...bar.querySelectorAll("[data-fmt]")].map((btn) => btn.dataset.fmt),
+          actions: [...bar.querySelectorAll("[data-fmtaction]")].map((btn) => btn.dataset.fmtaction),
+          blockLabel: bar.querySelector(".notes-fmt-blocklabel")?.textContent || "",
+        };
+      });
+      assert(barInfo.role === "toolbar" && barInfo.label === "文本格式", "desktop format bar should expose toolbar semantics");
+      assert(barInfo.marks.join(",") === "bold,italic,strike,code", `format bar marks mismatch: ${barInfo.marks}`);
+      assert(["block-menu", "link", "undo", "redo", "collapse"].every((a) => barInfo.actions.includes(a)),
+        `format bar actions missing: ${barInfo.actions}`);
+      assert(barInfo.blockLabel === "段落", `format bar block label mismatch: ${barInfo.blockLabel}`);
+
+      // Collapse preference hides the bar and keeps an explicit expand button.
+      await page.locator('.notes-formatbar [data-fmtaction="collapse"]').click();
+      assert(await page.locator(".notes-formatbar").evaluate((el) => el.hidden), "collapsed format bar should hide");
+      await page.waitForSelector(".notes-format-expand:not([hidden])");
+      assert(await page.evaluate(() => localStorage.getItem("pixweft:notes:formatbar")) === "collapsed",
+        "format bar collapse preference should persist locally");
+      await page.locator(".notes-format-expand").click();
+      await page.waitForSelector(".notes-formatbar:not([hidden])");
+      assert(await page.evaluate(() => localStorage.getItem("pixweft:notes:formatbar")) === "expanded",
+        "expanding format bar should persist local preference");
+
+      // New paragraph for applying formats; keep the original block untouched for later steps.
+      await page.locator(".note-editor-root p").first().click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelectorAll(".note-editor-root > *").length === 2);
+      await page.keyboard.type("甲");
+      let rec = await waitNote(page, seeded.noteId,
+        (item) => docOf(item).blocks.length === 2 && noteText(item).endsWith("甲"), "second paragraph saved");
+
+      // Collapsed caret: bold sets pending format for the next typed text, not the block.
+      const barBold = page.locator('.notes-formatbar [data-fmt="bold"]');
+      const boldAlreadyPending = (await barBold.getAttribute("aria-pressed")) === "true";
+      if (!boldAlreadyPending) {
+        await barBold.click();
+        await page.waitForFunction(() => document.querySelector('.notes-formatbar [data-fmt="bold"]')?.getAttribute("aria-pressed") === "true");
+      }
+      await page.keyboard.type("乙");
+      rec = await waitNote(page, seeded.noteId,
+        (item) => (docOf(item).blocks[1]?.runs || []).some((run) => (run.text || "").includes("乙")
+          && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "pending bold applied to next typed text");
+      const untouchedFirst = docOf(rec).blocks[0].runs || [];
+      assert(!untouchedFirst.some((run) => (run.text || "").includes("AB") && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "collapsed pending bold must not format the current block's existing text");
+      assert(docOf(rec).blocks[0].id === firstBlockId && blockPlain(docOf(rec).blocks[0]) === firstText,
+        "formatting should not alter the original paragraph");
+
+      await barBold.click();
+      await page.waitForFunction(() => document.querySelector('.notes-formatbar [data-fmt="bold"]')?.getAttribute("aria-pressed") === "false");
+      await page.keyboard.type("丙");
+      rec = await waitNote(page, seeded.noteId,
+        (item) => blockPlain(docOf(item).blocks[1]) === "甲乙丙"
+          && (docOf(item).blocks[1].runs || []).some((run) => (run.text || "").includes("丙")
+            && !(Array.isArray(run.marks) && run.marks.includes("bold"))),
+        "typing after toggling bold off stays plain");
+
+      // Select the last two characters through the keyboard; selection bubble appears above it.
+      await page.keyboard.press("End");
+      await page.keyboard.press("Shift+ArrowLeft");
+      await page.keyboard.press("Shift+ArrowLeft");
+      await page.waitForSelector(".notes-sel-bubble:not([hidden])");
+      const bubbleInfo = await page.evaluate(() => {
+        const bubble = document.querySelector(".notes-sel-bubble");
+        const rect = bubble.getBoundingClientRect();
+        const sel = window.getSelection();
+        const range = sel.rangeCount ? sel.getRangeAt(0) : null;
+        const selRect = range ? range.getBoundingClientRect() : null;
+        return {
+          markCount: bubble.querySelectorAll("[data-fmt]").length,
+          hasLink: Boolean(bubble.querySelector('[data-fmtaction="link"]')),
+          text: sel ? sel.toString() : "",
+          rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+          selRect: selRect ? { left: selRect.left, top: selRect.top, right: selRect.right, bottom: selRect.bottom } : null,
+          vw: window.innerWidth,
+          vh: window.innerHeight,
+        };
+      });
+      assert(bubbleInfo.markCount === 4 && bubbleInfo.hasLink, "selection bubble should carry 4 marks and link");
+      assert(bubbleInfo.text === "乙丙", `selection should cover the last two characters: ${bubbleInfo.text}`);
+      const overlap = bubbleInfo.selRect ? !(
+        bubbleInfo.rect.bottom <= bubbleInfo.selRect.top
+        || bubbleInfo.rect.top >= bubbleInfo.selRect.bottom
+        || bubbleInfo.rect.right <= bubbleInfo.selRect.left
+        || bubbleInfo.rect.left >= bubbleInfo.selRect.right
+      ) : false;
+      assert(!overlap, "selection bubble must not cover the selected text");
+      assert(bubbleInfo.rect.left >= 0 && bubbleInfo.rect.right <= bubbleInfo.vw
+        && bubbleInfo.rect.top >= 0 && bubbleInfo.rect.bottom <= bubbleInfo.vh,
+        "selection bubble should stay inside the visual viewport");
+
+      // pointerdown preventDefault keeps selection and editor focus while clicking a bubble button.
+      await page.locator('.notes-sel-bubble [data-fmt="bold"]').click();
+      rec = await waitNote(page, seeded.noteId,
+        (item) => (docOf(item).blocks[1].runs || []).some((run) => (run.text || "").includes("丙")
+          && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "selection bubble bold applied");
+      const afterBubbleClick = await page.evaluate(() => ({
+        collapsed: window.getSelection().isCollapsed,
+        text: window.getSelection().toString(),
+        active: document.activeElement === document.querySelector(".note-editor-root"),
+      }));
+      assert(!afterBubbleClick.collapsed && afterBubbleClick.text === "乙丙" && afterBubbleClick.active,
+        `bubble click should keep selection and editor focus: ${JSON.stringify(afterBubbleClick)}`);
+
+      // Undo/redo buttons are single-step Lexical transactions over the same selection.
+      await page.locator('.notes-formatbar [data-fmtaction="undo"]').click();
+      await waitNote(page, seeded.noteId,
+        (item) => !(docOf(item).blocks[1].runs || []).some((run) => (run.text || "").includes("丙")
+          && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "undo button reverts bold on selection");
+      await page.locator('.notes-formatbar [data-fmtaction="redo"]').click();
+      rec = await waitNote(page, seeded.noteId,
+        (item) => (docOf(item).blocks[1].runs || []).some((run) => (run.text || "").includes("丙")
+          && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "redo button restores bold on selection");
+
+      // Link popover: invalid schemes and overlength are rejected without closing.
+      await page.locator('.notes-sel-bubble [data-fmtaction="link"]').click();
+      await page.waitForSelector(".notes-link-pop:not([hidden])");
+      assert(await page.evaluate(() => document.activeElement?.id === "notesLinkUrl"), "link popover should focus the URL input");
+      await page.locator("#notesLinkUrl").fill("javascript:alert(1)");
+      await page.locator(".notes-link-apply").click();
+      await page.waitForSelector(".notes-link-error:not([hidden])");
+      assert((await page.locator(".notes-link-error").innerText()).includes("仅支持"),
+        "invalid link scheme should show an immediate error");
+      assert(!(await page.locator(".notes-link-pop").evaluate((el) => el.hidden)), "invalid link must keep popover open");
+      await page.locator("#notesLinkUrl").fill(`https://example.com/${"a".repeat(2050)}`);
+      await page.locator(".notes-link-apply").click();
+      await page.waitForFunction(() => (document.querySelector(".notes-link-error")?.textContent || "").includes("2048"));
+      await page.locator("#notesLinkUrl").fill("https://example.com/path");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelector(".notes-link-pop").hidden);
+      rec = await waitNote(page, seeded.noteId,
+        (item) => (docOf(item).blocks[1].runs || []).some((run) => (run.text || "").includes("丙")
+          && Array.isArray(run.marks) && run.marks.includes("link") && run.href === "https://example.com/path"),
+        "link mark saved");
+      assert(await page.evaluate(() => document.activeElement === document.querySelector(".note-editor-root")),
+        "applying link should return focus to the editor");
+      await page.waitForSelector(".notes-sel-bubble:not([hidden])");
+
+      // Esc closes the popover, returns focus and leaves the existing link untouched.
+      await page.locator('.notes-sel-bubble [data-fmtaction="link"]').click();
+      await page.waitForSelector(".notes-link-pop:not([hidden])");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => document.querySelector(".notes-link-pop").hidden);
+      const escState = await page.evaluate(() => ({
+        active: document.activeElement === document.querySelector(".note-editor-root"),
+        popHidden: document.querySelector(".notes-link-pop").hidden,
+      }));
+      assert(escState.active && escState.popHidden, "Escape should close link popover and refocus editor");
+      assert((docOf(rec).blocks[1].runs || []).some((run) => run.href === "https://example.com/path"),
+        "Escape must not remove the existing link");
+
+      // Remove link via the popover.
+      await page.locator('.notes-sel-bubble [data-fmtaction="link"]').click();
+      await page.waitForSelector(".notes-link-pop:not([hidden])");
+      assert(!(await page.locator(".notes-link-remove").evaluate((el) => el.hidden)), "remove action should show for an existing link");
+      await page.locator(".notes-link-remove").click();
+      await page.waitForFunction(() => document.querySelector(".notes-link-pop").hidden);
+      await waitNote(page, seeded.noteId,
+        (item) => !(docOf(item).blocks[1].runs || []).some((run) => Array.isArray(run.marks) && run.marks.includes("link")),
+        "link removed from selection");
+      assert(await page.evaluate(() => document.activeElement === document.querySelector(".note-editor-root")),
+        "removing link should return focus to the editor");
+
+      // Collapse selection, then convert block type from the constant bar Aa menu.
+      await page.locator(".note-editor-root p").nth(1).click();
+      await page.keyboard.press("End");
+      await page.waitForFunction(() => document.querySelector(".notes-sel-bubble").hidden);
+      const blockId2 = docOf(rec).blocks[1].id;
+      await page.locator('.notes-formatbar [data-fmtaction="block-menu"]').click();
+      await page.waitForSelector('.notes-format-menu:not([hidden]) [data-blocktype="h2"]');
+      assert(await page.locator('.notes-format-menu [data-blocktype="text"]').getAttribute("aria-checked") === "true",
+        "block menu should mark the current block type");
+      await page.locator('.notes-format-menu [data-blocktype="h2"]').click();
+      await page.waitForSelector(".note-editor-root h2");
+      rec = await waitNote(page, seeded.noteId,
+        (item) => docOf(item).blocks[1]?.type === "heading" && docOf(item).blocks[1]?.level === 2
+          && docOf(item).blocks[1]?.id === blockId2
+          && (docOf(item).blocks[1]?.runs || []).some((run) => (run.text || "").includes("乙")
+            && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "paragraph converted to heading 2 keeping id and inline marks");
+      assert((await page.locator(".note-editor-root h2").innerText()).trim() === "甲乙丙",
+        "heading conversion should keep text");
+      assert(await page.evaluate(() => document.activeElement === document.querySelector(".note-editor-root")),
+        "block conversion should keep editor focus");
+
+      // Block handle menu shares the same block type items (convert back to paragraph).
+      await page.waitForSelector(".notes-blocktools:not([hidden])");
+      await page.locator(".notes-tool-more").click();
+      await page.waitForSelector('.notes-block-menu:not([hidden]) [data-blocktype="text"]');
+      await page.locator('.notes-block-menu [data-blocktype="text"]').click();
+      await page.waitForSelector('.note-editor-root > p:has-text("甲乙丙")');
+      rec = await waitNote(page, seeded.noteId,
+        (item) => docOf(item).blocks[1]?.type === "text" && docOf(item).blocks[1]?.id === blockId2
+          && (docOf(item).blocks[1]?.runs || []).some((run) => (run.text || "").includes("乙")
+            && Array.isArray(run.marks) && run.marks.includes("bold")),
+        "block handle menu converts heading back to text preserving id/marks");
+
+      // Divider conversion never discards existing text: it inserts after the block.
+      await page.locator('.notes-formatbar [data-fmtaction="block-menu"]').click();
+      await page.waitForSelector('.notes-format-menu:not([hidden]) [data-blocktype="divider"]');
+      await page.locator('.notes-format-menu [data-blocktype="divider"]').click();
+      await page.waitForSelector(".note-editor-root > hr");
+      rec = await waitNote(page, seeded.noteId,
+        (item) => docOf(item).blocks.length === 4
+          && docOf(item).blocks[1]?.type === "text" && blockPlain(docOf(item).blocks[1]) === "甲乙丙"
+          && docOf(item).blocks[2]?.type === "divider" && docOf(item).blocks[3]?.type === "text",
+        "divider inserted after the preserved text block");
+      assert(await page.locator(".note-editor-root > hr").count() === 1, "exactly one divider should be inserted");
+      await page.keyboard.press("Control+z");
+      await waitNote(page, seeded.noteId,
+        (item) => docOf(item).blocks.length === 2 && docOf(item).blocks.every((block) => block.type === "text"),
+        "divider insertion undo should restore the two text blocks");
+      assert(await page.locator(".note-editor-root > hr").count() === 0, "undo should remove the divider");
+
+      // Markdown-style input rules in temporary blocks; delete each afterwards.
+      const rules = [
+        { keys: ["#", "Space"], selector: ".note-editor-root h1", label: "heading 1",
+          check: (block) => block.type === "heading" && block.level === 1 },
+        { keys: ["-", "Space"], selector: '.note-editor-root ul > li:not([role="checkbox"])', label: "bullet list",
+          check: (block) => block.type === "list" && block.ordered === false },
+        { keys: ["1.", "Space"], selector: ".note-editor-root ol > li", label: "ordered list",
+          check: (block) => block.type === "list" && block.ordered === true },
+        { keys: ["[", "Space", "]", "Space"], selector: '.note-editor-root ul > li[role="checkbox"]', label: "todo",
+          check: (block) => block.type === "todo" && block.checked === false },
+        { keys: [">", "Space"], selector: ".note-editor-root blockquote", label: "quote",
+          check: (block) => block.type === "quote" },
+        { keys: ["```", "Space"], selector: ".note-editor-root > code", label: "code",
+          check: (block) => block.type === "code" },
+      ];
+      for (const rule of rules) {
+        await page.locator(".note-editor-root > p").last().click();
+        await page.keyboard.press("End");
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => {
+          const root = document.querySelector(".note-editor-root");
+          return root && root.children.length === 3 && root.lastElementChild?.tagName === "P";
+        });
+        for (const token of rule.keys) {
+          if (token === "Space") await page.keyboard.press("Space");
+          else await page.keyboard.type(token);
+        }
+        await page.waitForSelector(rule.selector);
+        rec = await waitNote(page, seeded.noteId,
+          (item) => docOf(item).blocks.length === 3 && rule.check(docOf(item).blocks[2]),
+          `${rule.label} input rule saved`);
+        if (rule.label === "todo") {
+          const cbBox = await page.locator(rule.selector).first().boundingBox();
+          await page.mouse.click(cbBox.x + 8, cbBox.y + cbBox.height / 2);
+          rec = await waitNote(page, seeded.noteId,
+            (item) => docOf(item).blocks.length === 3 && docOf(item).blocks[2]?.type === "todo"
+              && docOf(item).blocks[2]?.checked === true,
+            "todo checkbox toggle saved");
+        }
+        await page.waitForSelector(".notes-blocktools:not([hidden])");
+        await page.locator(".notes-tool-more").click();
+        await page.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="delete"]');
+        await page.locator('.notes-block-menu [data-blockact="delete"]').click();
+        await waitNote(page, seeded.noteId, (item) => docOf(item).blocks.length === 2,
+          `${rule.label} test block removed`);
+      }
+
+      // Remove the temporary second paragraph so later steps see the original note again.
+      await page.locator(".note-editor-root > p").nth(1).click();
+      await page.waitForSelector(".notes-blocktools:not([hidden])");
+      await page.locator(".notes-tool-more").click();
+      await page.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="delete"]');
+      await page.locator('.notes-block-menu [data-blockact="delete"]').click();
+      rec = await waitNote(page, seeded.noteId,
+        (item) => docOf(item).blocks.length === 1 && blockPlain(docOf(item).blocks[0]) === firstText,
+        "temporary formatting paragraph removed");
+      assert(docOf(rec).blocks[0].id === firstBlockId, "original block id should survive all format actions");
+      assert(await page.locator(".note-editor-root > p").count() === 1, "only the original paragraph should remain");
+    });
+
+    await runStep("notes: mobile format bar panels, touch targets and outside/done behavior", async () => {
+      const mobileContext = await makeContext(ctx, {
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+      });
+      const mpage = await mobileContext.newPage();
+      await attachPage(mpage, ctx, "mobile-format");
+      try {
+        await mpage.goto(`${ctx.base}/?debug=1`);
+        await waitSession(mpage);
+        await goHome(mpage);
+        await mpage.locator("#libSegNotes").click();
+        await mpage.waitForSelector("#notes-home-view:not([hidden]) .notes-empty");
+        await mpage.locator("#projects-new").click();
+        await mpage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+        const box = await mpage.locator(".note-editor-root p").first().boundingBox();
+        assert(Boolean(box), "mobile editor paragraph should have a bounding box");
+        await mpage.touchscreen.tap(box.x + Math.max(8, box.width / 2), box.y + Math.max(8, box.height / 2));
+        await mpage.waitForSelector(".notes-mobile-dock:not([hidden]) .notes-mobile-bar");
+        const mobileInfo = await mpage.evaluate(() => {
+          const dock = document.querySelector(".notes-format-dock");
+          const bar = document.querySelector(".notes-mobile-bar");
+          const buttons = [...bar.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
+          return {
+            dockHidden: dock.hidden || getComputedStyle(dock).display === "none",
+            labels: [...bar.querySelectorAll(".notes-mobile-key-label")].map((el) => el.textContent),
+            rects: buttons.map((btn) => {
+              const rect = btn.getBoundingClientRect();
+              return { w: rect.width, h: rect.height };
+            }),
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        assert(mobileInfo.dockHidden, "touch mode should hide the desktop constant bar");
+        assert(["插入", "文本", "文字", "列表", "撤销", "重做", "完成"].every((label) => mobileInfo.labels.includes(label)),
+          `mobile main bar labels missing: ${mobileInfo.labels}`);
+        assert(mobileInfo.rects.length >= 7 && mobileInfo.rects.every((rect) => rect.w >= 44 && rect.h >= 44),
+          `mobile format keys should be at least 44x44: ${JSON.stringify(mobileInfo.rects)}`);
+        assert(mobileInfo.overflow <= 1, `mobile note page should not overflow: ${mobileInfo.overflow}`);
+
+        // Marks panel opens above the main bar; tapping bold keeps focus/selection and toggles state.
+        await mpage.locator('.notes-mobile-bar [data-mobilepanel="marks"]').tap();
+        await mpage.waitForSelector(".notes-mobile-panel:not([hidden])");
+        const panelLayout = await mpage.evaluate(() => {
+          const panel = document.querySelector(".notes-mobile-panel").getBoundingClientRect();
+          const bar = document.querySelector(".notes-mobile-bar").getBoundingClientRect();
+          const buttons = [...document.querySelectorAll(".notes-mobile-panel button")].filter((btn) => btn.offsetParent !== null);
+          return {
+            panelBottom: panel.bottom,
+            barTop: bar.top,
+            rects: buttons.map((btn) => {
+              const rect = btn.getBoundingClientRect();
+              return { w: rect.width, h: rect.height };
+            }),
+          };
+        });
+        assert(panelLayout.panelBottom <= panelLayout.barTop + 1, "mobile panel should sit directly above the main bar");
+        assert(panelLayout.rects.every((rect) => rect.w >= 44 && rect.h >= 44),
+          `mobile panel keys should be at least 44x44: ${JSON.stringify(panelLayout.rects)}`);
+        await mpage.locator('.notes-mobile-panel [data-fmt="bold"]').tap();
+        await mpage.waitForFunction(() => document.querySelector('.notes-mobile-panel [data-fmt="bold"]')?.getAttribute("aria-pressed") === "true");
+        assert(await mpage.evaluate(() => document.activeElement === document.querySelector(".note-editor-root")),
+          "tapping a mobile format key should keep editor focus");
+        await mpage.keyboard.type("M");
+        const mdbNote = await waitDb(mpage, (data) => data.notes.length === 1
+          && (docOf(data.notes[0]).blocks[0]?.runs || []).some((run) => (run.text || "").includes("M")
+            && Array.isArray(run.marks) && run.marks.includes("bold")), "mobile bold text saved");
+        const mobileNoteId = mdbNote.notes[0].id;
+
+        // Block panel converts the block to heading 2.
+        await mpage.locator('.notes-mobile-bar [data-mobilepanel="block"]').tap();
+        await mpage.waitForSelector('.notes-mobile-panel:not([hidden]) [data-mobile-block="h2"]');
+        await mpage.locator('.notes-mobile-panel [data-mobile-block="h2"]').tap();
+        await mpage.waitForSelector(".note-editor-root h2");
+        await waitNote(mpage, mobileNoteId,
+          (item) => docOf(item).blocks[0]?.type === "heading" && docOf(item).blocks[0]?.level === 2,
+          "mobile block panel converts to heading 2");
+
+        // Insert panel lists snapshot entries and closes on outside touch.
+        await mpage.locator('.notes-mobile-bar [data-mobilepanel="insert"]').tap();
+        await mpage.waitForSelector(".notes-mobile-panel:not([hidden])");
+        const insertInfo = await mpage.evaluate(() => ({
+          hasFrame: Boolean(document.querySelector('[data-mobileinsert="snapshot-frame"]')),
+          hasLayer: Boolean(document.querySelector('[data-mobileinsert="snapshot-layer"]')),
+          hasDivider: Boolean(document.querySelector('[data-mobile-block="divider"]')),
+        }));
+        assert(insertInfo.hasFrame && insertInfo.hasLayer && insertInfo.hasDivider,
+          `mobile insert panel entries missing: ${JSON.stringify(insertInfo)}`);
+        const headBox = await mpage.locator(".notes-head").boundingBox();
+        await mpage.touchscreen.tap(headBox.x + headBox.width / 2, headBox.y + 12);
+        await mpage.waitForFunction(() => document.querySelector(".notes-mobile-panel").hidden);
+
+        // Refocus the editor if the header tap blurred it, then Done dismisses the bar.
+        const pBox = await mpage.locator(".note-editor-root h2").boundingBox();
+        await mpage.touchscreen.tap(pBox.x + Math.max(8, pBox.width / 2), pBox.y + Math.max(8, pBox.height / 2));
+        await mpage.waitForSelector(".notes-mobile-dock:not([hidden])");
+        await mpage.locator('.notes-mobile-bar [data-fmtaction="done"]').tap();
+        await mpage.waitForFunction(() => document.querySelector(".notes-mobile-dock").hidden);
+        assert(await mpage.evaluate(() => document.activeElement !== document.querySelector(".note-editor-root")),
+          "Done should blur the editor and hide the mobile format bar");
+      } finally {
+        await mobileContext.close();
+      }
     });
 
     await runStep("notes: snapshot blocks, states, jump/return caret, keyboard card actions and command palette", async () => {

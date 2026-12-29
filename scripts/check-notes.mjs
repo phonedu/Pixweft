@@ -25,7 +25,7 @@ const relToWeb = (abs) => path.relative(WEB, abs).split(path.sep).join("/");
 // no editor). Interaction owns DOM/UI and receives the editor factory via DI.
 // Editor is the only layer allowed to touch Lexical.
 const APP_SERVICE = new Set(["note-store.js", "snapshot.js", "note-index.js", "markdown.js"]);
-const INTERACTION = new Set(["note-page.js", "notes-home.js"]);
+const INTERACTION = new Set(["note-page.js", "note-format-bar.js", "notes-home.js"]);
 const EDITOR = new Set(["note-editor.js"]);
 const FACADE_FILE = "index.js";
 
@@ -276,8 +276,9 @@ for (const file of noteFiles.filter((f) => f.endsWith(".js"))) {
       fail(`${file}: window.${m[1]} is outside the allowed browser-API allowlist`);
     }
   }
-  if (/\blocalStorage\b|\bsessionStorage\b/.test(code) && file !== "notes/notes-home.js") {
-    fail(`${file}: only notes-home.js may use localStorage for its local-only UI memory`);
+  const LOCAL_UI_MEMORY = new Set(["notes/notes-home.js", "notes/note-format-bar.js"]);
+  if (/\blocalStorage\b|\bsessionStorage\b/.test(code) && !LOCAL_UI_MEMORY.has(file)) {
+    fail(`${file}: only notes-home.js / note-format-bar.js may use localStorage for local-only UI memory`);
   }
 }
 
