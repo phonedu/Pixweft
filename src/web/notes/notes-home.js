@@ -182,6 +182,7 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
 
   function applyNotesChrome() {
     if (!active || !dialog || dialog.hidden) return;
+    dialog.dataset.notesActive = '1';
     if (homeLib) {
       homeLib.dataset.sel = '0';
       homeLib.dataset.notesActive = '1';
@@ -231,6 +232,7 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
       search.setAttribute('aria-label', parked.searchAria);
     }
     if (searchLabel) searchLabel.classList.toggle('has-val', Boolean(parked.searchValue));
+    if (dialog) delete dialog.dataset.notesActive;
     if (homeLib) {
       homeLib.dataset.sel = '0';
       homeLib.dataset.notesActive = '0';
@@ -743,6 +745,7 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
         enterNotes({ persist: false });
       } else {
         paintSeg('projects');
+        if (dialog) delete dialog.dataset.notesActive;
         if (homeLib) homeLib.dataset.notesActive = '0';
       }
     } else {

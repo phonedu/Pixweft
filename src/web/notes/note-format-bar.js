@@ -299,6 +299,7 @@ export function createNoteFormatUI(page, opts = {}) {
   linkCancel.dataset.linkact = 'cancel';
   linkRow.append(linkApply, linkRemove, linkCancel);
   linkPop.append(linkLabel, linkInput, linkError, linkRow);
+  keepSelection(linkPop);
 
   // --- Mobile keyboard-above format bar + in-place panels ---
   const mobileDock = el('div', 'notes-mobile-dock');
@@ -590,13 +591,15 @@ export function createNoteFormatUI(page, opts = {}) {
 
   function openLinkPop(trigger) {
     if (ctx.readOnly || !formatState.canFormat || !formatState.hasSelection) return;
+    // Capture the trigger rect before closing the mobile panel that owns it.
+    const triggerRect = trigger && trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : null;
     closeFormatMenu();
     if (ctx.touch) closeMobilePanel();
     linkOpen = true;
     linkError.hidden = true;
     linkError.textContent = '';
-    linkAnchor = trigger && trigger.getBoundingClientRect
-      ? trigger.getBoundingClientRect()
+    linkAnchor = triggerRect && (triggerRect.width || triggerRect.height)
+      ? triggerRect
       : { left: window.innerWidth / 2 - 140, top: window.innerHeight / 2, bottom: window.innerHeight / 2, right: window.innerWidth / 2 };
     linkInput.value = formatState.linkHref || '';
     linkRemove.hidden = !formatState.linkHref;

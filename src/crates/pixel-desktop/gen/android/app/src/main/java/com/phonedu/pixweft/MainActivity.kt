@@ -4,12 +4,15 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -17,6 +20,20 @@ import java.io.ByteArrayOutputStream
 class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
   private var folderRequestId: String? = null
+  private var lastKeyboardInsetCss = -1
+  private val keyboardHandler = Handler(Looper.getMainLooper())
+  private val keyboardPoll = object : Runnable {
+    override fun run() {
+      val webView = appWebView
+      if (webView != null) {
+        val raw = window?.decorView?.rootWindowInsets ?: webView.rootWindowInsets
+        if (raw != null) {
+          handleKeyboardInsets(WindowInsetsCompat.toWindowInsetsCompat(raw))
+        }
+      }
+      keyboardHandler.postDelayed(this, 150L)
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -28,6 +45,36 @@ class MainActivity : TauriActivity() {
     appWebView = webView
     webView.addJavascriptInterface(SystemBarsBridge(), "pixweftSystemBars")
     webView.addJavascriptInterface(FolderBridge(), "pixweftFolder")
+    keyboardHandler.removeCallbacks(keyboardPoll)
+    keyboardHandler.post(keyboardPoll)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    keyboardHandler.removeCallbacks(keyboardPoll)
+    keyboardHandler.post(keyboardPoll)
+  }
+
+  override fun onPause() {
+    keyboardHandler.removeCallbacks(keyboardPoll)
+    super.onPause()
+  }
+
+  // Edge-to-edge keeps the WebView at full height when the IME opens; poll the
+  // root window insets and report the IME inset in CSS pixels to the web shell.
+  private fun handleKeyboardInsets(insets: WindowInsetsCompat) {
+    val imePx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+    val cssInset = Math.round(imePx / resources.displayMetrics.density)
+    if (cssInset != lastKeyboardInsetCss) {
+      lastKeyboardInsetCss = cssInset
+      dispatchKeyboardInset(cssInset)
+    }
+  }
+
+  private fun dispatchKeyboardInset(cssInset: Int) {
+    val webView = appWebView ?: return
+    val script = "document.dispatchEvent(new CustomEvent('pixweft-keyboard-inset',{detail:$cssInset}));"
+    webView.post { webView.evaluateJavascript(script, null) }
   }
 
   // Edge-to-edge makes the system bars transparent over the WebView; their icon

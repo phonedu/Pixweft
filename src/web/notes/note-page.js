@@ -342,9 +342,11 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   document.addEventListener('visibilitychange', onVisibility);
 
   const vv = window.visualViewport || null;
+  let nativeKeyboardInset = null;
   function syncViewportInset() {
     if (!dom) return;
-    const inset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    const vvInset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    const inset = Math.max(vvInset, nativeKeyboardInset === null ? 0 : nativeKeyboardInset);
     dom.page.style.setProperty('--notes-kb-inset', `${Math.round(inset)}px`);
     if (!state) return;
     const mobile = dom.page.classList.contains('has-mobile-format');
@@ -355,6 +357,14 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     vv.addEventListener('resize', syncViewportInset);
     vv.addEventListener('scroll', syncViewportInset);
   }
+  // Android edge-to-edge WebView does not shrink visualViewport for the IME;
+  // MainActivity reports the IME inset in CSS pixels through this event.
+  document.addEventListener('pixweft-keyboard-inset', (event) => {
+    const value = Number(event && event.detail);
+    if (!Number.isFinite(value) || value < 0) return;
+    nativeKeyboardInset = value;
+    syncViewportInset();
+  });
 
   // --- Status & saved handling ---
   function paintStatus(statusInfo) {

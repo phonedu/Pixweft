@@ -446,6 +446,17 @@ export async function run(ctx) {
         "notes search placeholder should switch");
       assert(await page.evaluate(() => localStorage.getItem("pixweft:notes:tab")) === "notes",
         "entering notes segment should persist the tab");
+      const notesChrome = await page.evaluate(() => ({
+        list: getComputedStyle(document.querySelector("#projects-list")).display,
+        chips: getComputedStyle(document.querySelector("#home-lib .lib-chips-wrap")).display,
+        sidebar: getComputedStyle(document.querySelector("#home-sidebar")).display,
+        inspector: getComputedStyle(document.querySelector("#home-inspector")).display,
+        dialogNotes: document.querySelector("#projects-dialog").dataset.notesActive,
+      }));
+      assert(notesChrome.list === "none" && notesChrome.chips === "none"
+        && notesChrome.sidebar === "none" && notesChrome.inspector === "none"
+        && notesChrome.dialogNotes === "1",
+        `notes segment must hide project library chrome: ${JSON.stringify(notesChrome)}`);
 
       await page.setViewportSize({ width: 390, height: 844 });
       await wait(200);
