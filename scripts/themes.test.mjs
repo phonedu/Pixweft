@@ -186,6 +186,27 @@ test("custom themes derive status groups and button states without new core fiel
   assert.deepEqual(validateTheme(theme()).colors, valid.colors);
 });
 
+test("custom themes fill missing canvas roles from their base theme without overriding explicit ones", () => {
+  const dark = buildThemeVars({ base: "dark", colors: COLORS, options: {} });
+  assert.equal(dark["--checker-a"], "#2F333A");
+  assert.equal(dark["--checker-b"], "#3C4149");
+  assert.equal(dark["--canvas-edge"], "rgba(255, 255, 255, .42)");
+  const light = buildThemeVars({ base: "light", colors: COLORS, options: {} });
+  assert.equal(light["--checker-a"], "#FFFFFF");
+  assert.equal(light["--canvas-edge"], "rgba(27, 29, 32, .26)");
+  const hc = buildThemeVars({ base: "hc", colors: COLORS, options: {} });
+  assert.equal(hc["--checker-a"], "#191612");
+  assert.equal(hc["--canvas-grid"], "rgba(244, 235, 221, .20)");
+  const custom = buildThemeVars({
+    base: "dark",
+    colors: { ...COLORS, "checker-a": "#101010", "canvas-edge": "#FFFFFF80" },
+    options: {},
+  });
+  assert.equal(custom["--checker-a"], "#101010");
+  assert.equal(custom["--canvas-edge"], "#FFFFFF80");
+  assert.equal(custom["--checker-b"], "#3C4149");
+});
+
 test("custom themes derive layered shadows for light/dark/hc and scale strength", () => {
   const layers = (value) => (value.match(/rgba?\(/g) || []).length;
   for (const base of ["light", "dark", "hc"]) {

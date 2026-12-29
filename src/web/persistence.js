@@ -1369,10 +1369,41 @@ export async function openStoredProject(id) {
   toast(`已打开「${rec.name || '未命名'}」`);
 }
 
+// On narrow Home the bottom capsule sits above the dialog in the stacking
+// order, so a card menu opened near the bottom would be covered by it. The
+// open menu is temporarily portalled to <body> and positioned fixed above the
+// capsule; closing restores it to its card wrapper.
+let floatingProjectMenu = null;
+
+function detachProjectMenu(menu) {
+  const wrap = projectMenuWrapOf(menu);
+  if (!wrap || !wrap.classList.contains('project-menu-wrap')) return;
+  floatingProjectMenu = { menu, wrap };
+  if (menu.parentElement !== document.body) document.body.appendChild(menu);
+  menu.classList.add('is-fixed');
+}
+
+function restoreProjectMenu(menu) {
+  if (floatingProjectMenu?.menu !== menu) return;
+  const { wrap } = floatingProjectMenu;
+  floatingProjectMenu = null;
+  menu.classList.remove('is-fixed');
+  menu.style.left = '';
+  menu.style.top = '';
+  menu.style.maxHeight = '';
+  wrap.appendChild(menu);
+}
+
+function projectMenuWrapOf(menu) {
+  return floatingProjectMenu?.menu === menu ? floatingProjectMenu.wrap : menu.parentElement;
+}
+
 function closeProjectMenus() {
-  document.querySelectorAll('#projects-list .project-menu').forEach((menu) => {
+  document.querySelectorAll('.project-menu').forEach((menu) => {
+    const wrap = projectMenuWrapOf(menu);
+    restoreProjectMenu(menu);
     menu.hidden = true;
-    menu.parentElement?.querySelector('.project-menu-btn')?.setAttribute('aria-expanded', 'false');
+    wrap?.querySelector('.project-menu-btn')?.setAttribute('aria-expanded', 'false');
   });
 }
 
@@ -1381,15 +1412,15 @@ function bindProjectMenuDismiss() {
   if (projectMenuDismissBound) return;
   projectMenuDismissBound = true;
   document.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('.project-menu-wrap')) return;
+    if (event.target.closest('.project-menu-wrap') || event.target.closest('.project-menu')) return;
     closeProjectMenus();
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    const openMenu = [...document.querySelectorAll('#projects-list .project-menu')]
+    const openMenu = [...document.querySelectorAll('.project-menu')]
       .find((menu) => !menu.hidden);
     if (!openMenu) return;
-    const wrap = openMenu.parentElement;
+    const wrap = projectMenuWrapOf(openMenu);
     const active = document.activeElement;
     const inside = active instanceof Element && Boolean(wrap?.contains(active));
     const trigger = wrap?.querySelector('.project-menu-btn');
@@ -1399,6 +1430,20 @@ function bindProjectMenuDismiss() {
     event.stopPropagation();
     trigger?.focus({ preventScroll: true });
   }, true);
+  document.addEventListener('scroll', (event) => {
+    if (!floatingProjectMenu) return;
+    const { menu, wrap } = floatingProjectMenu;
+    if (event.target instanceof Element && event.target.closest('.project-menu')) return;
+    const rect = wrap.getBoundingClientRect();
+    if (!wrap.isConnected || rect.bottom < 0 || rect.top > window.innerHeight) {
+      closeProjectMenus();
+      return;
+    }
+    placeProjectMenu(menu);
+  }, true);
+  window.addEventListener('resize', () => {
+    if (floatingProjectMenu) closeProjectMenus();
+  });
 }
 
 let projectActionHandler = null;
@@ -2107,6 +2152,7 @@ function createProjectItem(rec, meta) {
     event.stopPropagation();
     if (!actions.hidden) {
       setMenuOpen(false);
+      restoreProjectMenu(actions);
       return;
     }
     closeProjectMenus();
@@ -2141,8 +2187,33 @@ function createProjectItem(rec, meta) {
 /** Flip the card menu upward when it would leave the library scroll area. */
 function placeProjectMenu(actions) {
   actions.classList.remove('is-up');
-  const wrap = actions.parentElement;
+  const wrap = projectMenuWrapOf(actions);
   if (!wrap) return;
+  const capsule = document.querySelector('#home-nav.home-capsule');
+  const capsuleShown = Boolean(capsule && getComputedStyle(capsule).display !== 'none');
+  if (capsuleShown) {
+    detachProjectMenu(actions);
+    const pad = 8;
+    const gap = 4;
+    const capBox = capsule.getBoundingClientRect();
+    const wrapBox = wrap.getBoundingClientRect();
+    const viewW = window.innerWidth;
+    const viewH = window.innerHeight;
+    const topLimit = pad;
+    const bottomLimit = Math.min(viewH - pad, capBox.top - pad);
+    const firstBox = actions.getBoundingClientRect();
+    const width = firstBox.width;
+    const left = Math.min(Math.max(pad, wrapBox.right - width), Math.max(pad, viewW - pad - width));
+    const available = Math.max(120, bottomLimit - topLimit);
+    if (firstBox.height > available) actions.style.maxHeight = `${Math.round(available)}px`;
+    const height = actions.getBoundingClientRect().height;
+    let top = wrapBox.bottom + gap;
+    if (top + height > bottomLimit) top = wrapBox.top - gap - height;
+    top = Math.min(Math.max(topLimit, top), Math.max(topLimit, bottomLimit - height));
+    actions.style.left = `${Math.round(left)}px`;
+    actions.style.top = `${Math.round(top)}px`;
+    return;
+  }
   const box = actions.getBoundingClientRect();
   const wrapBox = wrap.getBoundingClientRect();
   const host = actions.closest('#projects-list');

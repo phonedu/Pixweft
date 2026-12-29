@@ -74,6 +74,40 @@ export async function run(ctx) {
       }
       assert(lightEdge && darkEdge.join(",") !== lightEdge.join(","),
         `canvas edge did not repaint on theme switch: ${darkEdge.join(",")} -> ${lightEdge?.join(",")}`);
+      const darkCanvas = await page.evaluate(() => {
+        const cs = getComputedStyle(document.documentElement);
+        const rgb = (value) => {
+          const m = /^#([0-9a-f]{6})$/i.exec(value.trim());
+          if (!m) return null;
+          const n = parseInt(m[1], 16);
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        };
+        const alpha = (value) => {
+          const m = /rgba\([^)]*,\s*([\d.]+)\)/.exec(value.trim());
+          return m ? parseFloat(m[1]) : 1;
+        };
+        const lum = (c) => {
+          const ch = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+        };
+        const ratio = (a, b) => {
+          const la = lum(rgb(a)), lb = lum(rgb(b));
+          return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+        };
+        const desk = cs.getPropertyValue("--surface-desk");
+        const a = cs.getPropertyValue("--checker-a");
+        const b = cs.getPropertyValue("--checker-b");
+        return {
+          desk, a, b,
+          deskVsA: ratio(desk, a),
+          aVsB: ratio(a, b),
+          edgeAlpha: alpha(cs.getPropertyValue("--canvas-edge")),
+          gridAlpha: alpha(cs.getPropertyValue("--canvas-grid")),
+        };
+      });
+      assert(darkCanvas.deskVsA >= 1.3 && darkCanvas.aVsB >= 1.15
+        && darkCanvas.edgeAlpha >= 0.38 && darkCanvas.gridAlpha >= 0.13,
+        `dark theme canvas tokens are too close to the desk or each other: ${JSON.stringify(darkCanvas)}`);
       assert(await page.evaluate(() => window.__themeSwitchGuard > 0),
         "theme switch did not disable colour transitions");
       assert(await page.evaluate(() => document.documentElement.dataset.themeSwitching === undefined),

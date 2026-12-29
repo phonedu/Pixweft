@@ -186,6 +186,48 @@ export const ADVANCED_TOKENS = [
 
 export const ALL_TOKENS = [...CORE_TOKENS, ...ADVANCED_TOKENS];
 
+// Older or hand-written themes may omit the optional canvas roles. They fall
+// back to the built-in theme values for their base so transparent canvases stay
+// readable instead of inheriting the dark :root defaults on a light theme.
+const CANVAS_FALLBACK = {
+  dark: {
+    'checker-a': '#2F333A',
+    'checker-b': '#3C4149',
+    'canvas-grid': 'rgba(255, 255, 255, .15)',
+    'canvas-edge': 'rgba(255, 255, 255, .42)',
+    'select-ink': '#FFFFFF',
+    'select-ink-alt': '#000000',
+    'cursor-ink': 'rgba(0, 0, 0, .55)',
+    'onion-prev': '#FF6B6B',
+    'onion-next': '#5AA7F0',
+    guide: 'rgba(111, 166, 234, .65)',
+  },
+  light: {
+    'checker-a': '#FFFFFF',
+    'checker-b': '#E6E8EC',
+    'canvas-grid': 'rgba(27, 29, 32, .10)',
+    'canvas-edge': 'rgba(27, 29, 32, .26)',
+    'select-ink': '#000000',
+    'select-ink-alt': '#FFFFFF',
+    'cursor-ink': 'rgba(0, 0, 0, .55)',
+    'onion-prev': '#C0392B',
+    'onion-next': '#2F6FD6',
+    guide: 'rgba(47, 111, 214, .55)',
+  },
+  hc: {
+    'checker-a': '#191612',
+    'checker-b': '#221D18',
+    'canvas-grid': 'rgba(244, 235, 221, .20)',
+    'canvas-edge': 'rgba(244, 235, 221, .45)',
+    'select-ink': '#F4EBDD',
+    'select-ink-alt': '#0E0D0B',
+    'cursor-ink': 'rgba(0, 0, 0, .65)',
+    'onion-prev': '#E4572E',
+    'onion-next': '#6FB7B0',
+    guide: 'rgba(228, 87, 46, .80)',
+  },
+};
+
 const GROUPS = [
   { id: 'surface', label: '表面', mode: 'simple', names: ['surface-desk', 'surface-chrome', 'surface-panel', 'surface-menu', 'surface-status'] },
   { id: 'text', label: '文字', mode: 'simple', names: ['text-primary', 'text-secondary', 'text-tertiary', 'text-disabled', 'on-brand'] },
@@ -689,6 +731,10 @@ export function buildThemeVars(theme) {
   }
   const options = sanitizeOptions(theme?.base, theme?.options);
   const vars = {};
+  const fallback = CANVAS_FALLBACK[theme?.base] || CANVAS_FALLBACK.dark;
+  for (const entry of ADVANCED_TOKENS) {
+    if (!colors[entry.name]) vars[`--${entry.name}`] = fallback[entry.name];
+  }
   for (const [name, value] of Object.entries(colors)) vars[`--${name}`] = value;
 
   if (colors['surface-panel']) vars['--surface-panel-alpha'] = withAlpha(colors['surface-panel'], options.panelAlpha);

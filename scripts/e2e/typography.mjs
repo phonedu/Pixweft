@@ -17,11 +17,23 @@ function measure(page, selectors) {
         weight: Number(cs.fontWeight),
         lineHeight: parseFloat(cs.lineHeight),
         tracking: cs.letterSpacing === "normal" ? 0 : parseFloat(cs.letterSpacing),
+        color: cs.color,
         text: (el.textContent || "").trim().slice(0, 32),
       };
     }
     return out;
   }, selectors);
+}
+
+function tokenColor(page, token) {
+  return page.evaluate((name) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(--${name})`;
+    document.body.appendChild(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, token);
 }
 
 function close(actual, expected, tolerance = 0.06) {
@@ -77,17 +89,42 @@ export async function run(ctx) {
       await p.waitForTimeout(80);
       const desktopSettings = await measure(p, {
         head: "#settings-dialog .settings-panel.on .settings-page-head h1",
+        headDesc: "#settings-dialog .settings-panel.on .settings-page-head p",
         section: "#settings-dialog .settings-panel.on .settings-section",
+        sectionDesc: "#settings-dialog .settings-panel.on .settings-section-desc",
         theme: "#settings-dialog .theme-copy b",
+        rowTitle: "#settings-dialog .settings-panel.on .settings-row-copy > span",
+        rowDesc: "#settings-dialog .settings-panel.on .settings-row-copy > small",
       });
+      const lightPrimary = await tokenColor(p, "text-primary");
+      const lightTertiary = await tokenColor(p, "text-tertiary");
       assertRole(desktopSettings.head,
         { size: 20, weight: 600, lineHeight: 20 * 1.3 },
         "desktop settings page heading");
       assertRole(desktopSettings.section,
         { size: 13, weight: 600, lineHeight: 13 * 1.4, tracking: 13 * 0.04 },
         "desktop settings section");
-      assert(desktopSettings.theme?.size === 14,
+      assert(desktopSettings.theme?.size === 14 && desktopSettings.theme?.weight === 600,
         `desktop theme card title should be 14px: ${JSON.stringify(desktopSettings.theme)}`);
+      assertRole(desktopSettings.rowTitle,
+        { size: 15, weight: 600, lineHeight: 15 * 1.3 },
+        "desktop settings row title");
+      assert(desktopSettings.rowTitle?.color === lightPrimary,
+        `desktop settings row title must use text-primary: ${JSON.stringify(desktopSettings.rowTitle)}`);
+      assertRole(desktopSettings.rowDesc,
+        { size: 12, weight: 400, lineHeight: 12 * 1.4 },
+        "desktop settings row description");
+      assert(desktopSettings.rowDesc?.color === lightTertiary,
+        `desktop settings row description must use text-tertiary: ${JSON.stringify(desktopSettings.rowDesc)}`);
+      assertRole(desktopSettings.sectionDesc,
+        { size: 12, weight: 400, lineHeight: 12 * 1.5 },
+        "desktop settings section description");
+      assert(desktopSettings.sectionDesc?.color === lightTertiary,
+        `desktop settings section description must use text-tertiary: ${JSON.stringify(desktopSettings.sectionDesc)}`);
+      assert(desktopSettings.headDesc?.color === lightTertiary,
+        `desktop settings page heading note must use text-tertiary: ${JSON.stringify(desktopSettings.headDesc)}`);
+      assert(desktopSettings.rowTitle?.color !== desktopSettings.rowDesc?.color,
+        "settings row title and description must not share one text colour");
       await p.locator("#settings-close").click();
       await p.waitForFunction(() => document.querySelector("#settings-dialog").hidden);
 
@@ -171,15 +208,28 @@ export async function run(ctx) {
         title: "#settings-title",
         section: "#settings-dialog .settings-panel.on .settings-section",
         theme: "#settings-dialog .theme-copy b",
+        rowTitle: "#settings-dialog .settings-panel.on .settings-row-copy > span",
+        rowDesc: "#settings-dialog .settings-panel.on .settings-row-copy > small",
+        sectionDesc: "#settings-dialog .settings-panel.on .settings-section-desc",
       });
+      const darkTertiary = await tokenColor(p, "text-tertiary");
       assertRole(mobileDetail.title,
         { size: 20, weight: 600, lineHeight: 20 * 1.3 },
         "mobile settings detail title");
       assertRole(mobileDetail.section,
         { size: 13, weight: 600, lineHeight: 13 * 1.4, tracking: 13 * 0.04 },
         "mobile settings section");
-      assert(mobileDetail.theme?.size === 14,
+      assert(mobileDetail.theme?.size === 14 && mobileDetail.theme?.weight === 600,
         `mobile theme card title should be 14px: ${JSON.stringify(mobileDetail.theme)}`);
+      assert(mobileDetail.rowTitle?.weight === 600,
+        `mobile settings row title should be semibold: ${JSON.stringify(mobileDetail.rowTitle)}`);
+      assertRole(mobileDetail.rowDesc,
+        { size: 12, weight: 400, lineHeight: 12 * 1.4 },
+        "mobile settings row description");
+      assert(mobileDetail.rowDesc?.color === darkTertiary,
+        `mobile settings row description must use text-tertiary: ${JSON.stringify(mobileDetail.rowDesc)}`);
+      assert(mobileDetail.sectionDesc?.size === 12 && mobileDetail.sectionDesc?.color === darkTertiary,
+        `mobile settings section description must stay small and tertiary: ${JSON.stringify(mobileDetail.sectionDesc)}`);
       const detailOverflow = await p.evaluate(() => {
         const content = document.querySelector("#settings-dialog .settings-content");
         return content.scrollWidth - content.clientWidth;

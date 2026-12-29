@@ -109,10 +109,10 @@
   --shadow-dot: rgba(0, 0, 0, .30);
 
   /* ---------- canvas overlays ---------- */
-  --checker-a: #1C1E21;
-  --checker-b: #23262A;
-  --canvas-grid: rgba(255, 255, 255, .07);
-  --canvas-edge: rgba(255, 255, 255, .20);
+  --checker-a: #2F333A;
+  --checker-b: #3C4149;
+  --canvas-grid: rgba(255, 255, 255, .15);
+  --canvas-edge: rgba(255, 255, 255, .42);
   --select-ink: #ffffff;
   --select-ink-alt: #000000;
   --cursor-ink: rgba(0, 0, 0, .55);
@@ -252,7 +252,7 @@ html[data-theme="light"] {
   --surface-status: rgba(242, 243, 245, .94);
   --text-primary: #1B1D20;
   --text-secondary: #494E56;
-  --text-tertiary: #575C64;
+  --text-tertiary: #626770;
   --text-disabled: #8A8F97;
   --on-brand: #FFFFFF;
   --brand: #2F6FD6;
@@ -380,7 +380,7 @@ html[data-theme="hc"] {
   --shadow-dot: rgba(0, 0, 0, .50);
   --checker-a: #191612;
   --checker-b: #221D18;
-  --canvas-grid: rgba(244, 235, 221, .13);
+  --canvas-grid: rgba(244, 235, 221, .20);
   --canvas-edge: rgba(244, 235, 221, .45);
   --select-ink: #F4EBDD;
   --select-ink-alt: #0E0D0B;

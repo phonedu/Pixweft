@@ -1372,6 +1372,69 @@ export async function run(ctx) {
         await fresh.close();
       }
     });
+    await runStep("narrow home card menu avoids the bottom capsule and stays clickable", async () => {
+      const mctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+      try {
+        const p = await mctx.newPage();
+        p.on("pageerror", (error) => pageErrors.push(`home-menu: ${String(error)}`));
+        await p.goto(`${base}/?debug=1`);
+        await waitSession(p);
+        for (const [w, h, name] of [[16, 16, "菜单甲"], [20, 20, "菜单乙"], [24, 24, "菜单丙"]]) {
+          await newCanvas(p, w, h, name);
+          await saveNow(p);
+        }
+        await p.locator("#btn-home").click();
+        await p.waitForSelector("#projects-dialog:not([hidden])");
+        await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
+        await p.setViewportSize({ width: 390, height: 844 });
+        await p.waitForSelector(".home-capsule");
+        await p.waitForTimeout(200);
+        await p.evaluate(() => {
+          const shell = document.querySelector("#projects-dialog .home-shell");
+          if (shell) shell.scrollTop = shell.scrollHeight;
+        });
+        await p.waitForTimeout(120);
+        const last = p.locator("#projects-list .project-card").last();
+        await last.scrollIntoViewIfNeeded();
+        await last.locator(".project-menu-btn").click();
+        await p.waitForSelector(".project-menu.is-fixed:not([hidden])");
+        const info = await p.evaluate(() => {
+          const menu = document.querySelector(".project-menu.is-fixed:not([hidden])");
+          const cap = document.querySelector(".home-capsule").getBoundingClientRect();
+          const box = menu.getBoundingClientRect();
+          const actions = [...menu.querySelectorAll(".project-action")];
+          return {
+            portal: menu.parentElement === document.body,
+            box: { left: box.left, right: box.right, top: box.top, bottom: box.bottom, height: box.height },
+            capTop: cap.top,
+            vw: innerWidth,
+            vh: innerHeight,
+            hits: actions.map((b) => {
+              const r = b.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return hit === b || b.contains(hit);
+            }),
+          };
+        });
+        assert(info.portal && info.box.left >= 7.5 && info.box.right <= info.vw - 7.5
+          && info.box.top >= 7.5 && info.box.bottom <= info.capTop - 3.5
+          && info.hits.length === 7 && info.hits.every(Boolean),
+          `narrow card menu must stay above the capsule and hit-test true: ${JSON.stringify(info)}`);
+        await p.locator(".project-menu.is-fixed .project-action.danger").click();
+        await p.waitForSelector("#project-action-dialog:not([hidden])");
+        await p.locator("#project-action-cancel").click();
+        await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden);
+        await last.locator(".project-menu-btn").click();
+        await p.waitForSelector(".project-menu.is-fixed:not([hidden])");
+        await p.keyboard.press("Escape");
+        await p.waitForFunction(() => !document.querySelector(".project-menu.is-fixed"));
+        assert(await last.locator(".project-menu-btn").evaluate((el) => el.getAttribute("aria-expanded")) === "false"
+          && await p.evaluate(() => document.activeElement?.classList.contains("project-menu-btn")),
+          "Escape should close the narrow card menu and restore trigger focus");
+      } finally {
+        await mctx.close();
+      }
+    });
     await runStep("mobile Home bottom capsule navigates, dedupes and respects themes and dialogs", async () => {
       const mctx = await browser.newContext({
         viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1,
