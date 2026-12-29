@@ -26,7 +26,50 @@ import * as uiFixes from "./e2e/ui-fixes.mjs";
 
 const { WEB, serve, assert, passed } = harness;
 
+const MODULES = {
+  coreEditor,
+  selectionTools,
+  homeProjects,
+  homeWide,
+  timelineAnimation,
+  layers,
+  interactionGuards,
+  toolsSettings,
+  settingsMobile,
+  typography,
+  helpFeedback,
+  themesBackgrounds,
+  canvasTools,
+  panelCapabilities,
+  publishExport,
+  notes,
+  uiFixes,
+  metadataPerformance,
+};
+
+// CI runs two shards in parallel with E2E_SHARD=1/2 or 2/2. A local run with
+// no E2E_SHARD executes every module in the original order.
+const SHARDS = {
+  "1/2": [
+    "coreEditor", "selectionTools", "interactionGuards", "timelineAnimation",
+    "layers", "toolsSettings", "canvasTools", "metadataPerformance",
+  ],
+  "2/2": [
+    "homeProjects", "homeWide", "themesBackgrounds", "settingsMobile", "typography",
+    "helpFeedback", "panelCapabilities", "publishExport", "notes", "uiFixes",
+  ],
+};
+
+function selectModules() {
+  const shard = process.env.E2E_SHARD;
+  if (!shard) return { names: Object.keys(MODULES), shard: "" };
+  const names = SHARDS[shard];
+  if (!names) throw new Error(`unknown E2E_SHARD=${shard} (expected ${Object.keys(SHARDS).join(" or ")})`);
+  return { names, shard };
+}
+
 async function main() {
+  const { names, shard } = selectModules();
   if (!existsSync(path.join(WEB, "pkg/pixel_wasm.js"))) {
     throw new Error("web/pkg missing: run npm run build:web first");
   }
@@ -110,24 +153,15 @@ async function main() {
   };
 
   try {
-    await coreEditor.run(ctx);
-    await selectionTools.run(ctx);
-    await homeProjects.run(ctx);
-    await homeWide.run(ctx);
-    await timelineAnimation.run(ctx);
-    await layers.run(ctx);
-    await interactionGuards.run(ctx);
-    await toolsSettings.run(ctx);
-    await settingsMobile.run(ctx);
-    await typography.run(ctx);
-    await helpFeedback.run(ctx);
-    await themesBackgrounds.run(ctx);
-    await canvasTools.run(ctx);
-    await panelCapabilities.run(ctx);
-    await publishExport.run(ctx);
-    await notes.run(ctx);
-    await uiFixes.run(ctx);
-    await metadataPerformance.run(ctx);
+    // Modules outside coreEditor share the runner page and expect the app to
+    // be mounted with a wasm session; boot it once before a non-core shard.
+    if (shard && names[0] !== "coreEditor") {
+      await page.goto(`${base}/?debug=1`);
+      await harness.waitSession(page);
+    }
+    for (const name of names) {
+      await MODULES[name].run(ctx);
+    }
 
     assert(externalRequests.length === 0, `unexpected external requests: ${externalRequests.join(" | ")}`);
     assert(pageErrors.length === 0, `page errors: ${pageErrors.join(" | ")}`);
@@ -138,7 +172,7 @@ async function main() {
   }
 
   console.log(`
-${passed.length} browser checks passed`);
+${passed.length} browser checks passed${shard ? ` (shard ${shard})` : ""}`);
 }
 
 main().catch((error) => {

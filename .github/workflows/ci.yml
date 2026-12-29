@@ -46,8 +46,12 @@ jobs:
           PIXWEFT_PRIVACY_EXTRA: ${{ secrets.PIXWEFT_PRIVACY_EXTRA }}
 
   e2e:
-    name: Browser acceptance
+    name: Browser acceptance (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,4 +79,4 @@ jobs:
 
       - run: npx playwright install --with-deps chromium
 
-      - run: npm run test:e2e
+      - run: E2E_SHARD=${{ matrix.shard }} npm run test:e2e

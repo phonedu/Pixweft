@@ -213,7 +213,8 @@ export async function run(ctx) {
       );
     });
     await runStep("hostile files are rejected quickly and leave the editor usable", async () => {
-      // The corrupt-PNG step already acknowledged the import loss dialog.
+      // Acknowledge the import loss dialog so PNG-rejection cases reach the error toast.
+      await page.evaluate(() => localStorage.setItem("lossAck:import-png", "1"));
       const pixelPng = rgbaPng(4, 4, Buffer.alloc(64));
       const manyEntries = Array.from({ length: 8200 }, (_, i) => ({
         name: `x/${i}.txt`,
