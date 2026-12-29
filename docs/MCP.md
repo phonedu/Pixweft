@@ -137,7 +137,7 @@ npm run mcp:uninstall  # 只移除 mcp.servers.pixweft，保留其他 server
 
 | 工具 | 参数 | 结果与说明 |
 |---|---|---|
-| `document.create` | `width?`、`height?`（1..1024，默认 64）、`name?`（1..200 字节，默认 `Untitled`）、`confirm?` | 新建空白工程：白色背景、1 个图层 `L1`、1 个帧 `F0`、1 个透明 Cel `C0`、默认调色板。成功更新基线为干净状态、清空历史与快照，返回 `revision`、`documentHash`、`dirty:false`、`history` 与 `document` 摘要 |
+| `document.create` | `width?`、`height?`（1..1024，默认 64）、`name?`（1..200 字节，默认 `Untitled`）、`detail?`（`full`/`summary`，默认 `full`）、`confirm?` | 新建空白工程：白色背景、1 个图层 `L1`、1 个帧 `F0`、1 个透明 Cel `C0`、默认调色板。成功更新基线为干净状态、清空历史与快照，返回 `revision`、`documentHash`、`dirty:false`、`history` 与 `document` 摘要；`detail:summary` 时 `document` 省略 `layers`/`frames` 数组（与 `document.inspect` 语义一致） |
 | `document.inspect` | `detail?`（`full`/`summary`，默认 `full`）、`sections?`（`document`/`tags`/`palette`/`history` 的数组，默认全部） | 返回 `ok`、`baselineHash`、`snapshotRevisions` 与所选分节：`history`（`revision`/`documentHash`/`dirty`/`history {undo,redo,bytes}`）、`document`（与 CLI `inspect` 同结构）、`tags`、`palette.colors`。`detail:summary` 时 `document` 省略 `layers`/`frames` 数组；`sections` 未含 `history` 时不返回 `revision`/`documentHash`/`dirty`/`history` |
 | `document.render` | `frame?`（默认 0）、`scale?`（`1`/`2`/`4`，默认 1）、`background?`（默认 `false`）、`metadataOnly?`（默认 `false`） | 渲染一帧 PNG 图片块 + 文本元数据（`frame/scale/width/height/bytes/pixelHash/background/revision`）；`background:true` 时按工程背景色合成；`metadataOnly:true` 只返回文本元数据、不返回图片块 |
 | `document.export` | `frame?`、`scale?`、`background?`（默认 `true`，与 `pixel-cli export` 一致）、`metadataOnly?`（默认 `false`） | 不写文件，返回 `width/height/bytes/pixelHash/pngBase64/background/revision`；`metadataOnly:true` 省略 `pngBase64` |

@@ -347,6 +347,14 @@ fn protocol_initialize_list_call_ping_notifications_and_errors() {
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert!(tool.get("description").and_then(Value::as_str).is_some());
     }
+    let create = tools
+        .iter()
+        .find(|t| t["name"] == "document.create")
+        .expect("document.create");
+    let detail = &create["inputSchema"]["properties"]["detail"];
+    assert_eq!(detail["type"], "string");
+    assert_eq!(detail["enum"], json!(["full", "summary"]));
+    assert_eq!(detail["default"], "full");
     // Direct command schemas carry only the definitions they reference.
     let stroke = tools
         .iter()
@@ -759,6 +767,110 @@ fn full_workflow_create_draw_diff_undo_export_and_qa() {
     let (is_error, old_missing) = tool(&server, "document.diff", json!({ "fromRevision": 999 }));
     assert!(is_error);
     assert_eq!(old_missing["error"]["code"], "not_found");
+}
+
+#[test]
+fn document_create_detail_summary_trims_document_without_changing_creation() {
+    let server = start_server(&[]);
+    initialize(&server);
+
+    // Default detail=full keeps the embedded layer/frame arrays.
+    let (is_error, full) = tool(
+        &server,
+        "document.create",
+        json!({ "width": 12, "height": 10, "name": "full" }),
+    );
+    assert!(!is_error, "full create failed: {full}");
+    assert_eq!(full["ok"], true);
+    assert_eq!(full["revision"], 1);
+    assert_eq!(full["dirty"], false);
+    assert_eq!(full["document"]["path"], "mcp://session");
+    assert_eq!(full["document"]["name"], "full");
+    assert_eq!(
+        full["document"]["canvas"],
+        json!({ "width": 12, "height": 10 })
+    );
+    assert_eq!(full["document"]["colorMode"], "rgba8");
+    assert_eq!(full["document"]["layerCount"], 1);
+    assert_eq!(full["document"]["frameCount"], 1);
+    assert_eq!(full["document"]["celCount"], 1);
+    assert!(full["document"]["paletteColorCount"].as_u64().unwrap() > 0);
+    assert_eq!(full["document"]["layers"].as_array().unwrap().len(), 1);
+    assert_eq!(full["document"]["frames"].as_array().unwrap().len(), 1);
+
+    // detail=summary drops only the arrays; metadata and counts stay.
+    let (is_error, summary) = tool(
+        &server,
+        "document.create",
+        json!({ "width": 16, "height": 24, "name": "summary", "detail": "summary" }),
+    );
+    assert!(!is_error, "summary create failed: {summary}");
+    assert_eq!(summary["ok"], true);
+    assert_eq!(summary["revision"], 1);
+    assert_eq!(summary["dirty"], false);
+    assert_eq!(summary["document"]["path"], "mcp://session");
+    assert_eq!(summary["document"]["name"], "summary");
+    assert_eq!(
+        summary["document"]["canvas"],
+        json!({ "width": 16, "height": 24 })
+    );
+    assert_eq!(summary["document"]["colorMode"], "rgba8");
+    assert_eq!(summary["document"]["layerCount"], 1);
+    assert_eq!(summary["document"]["frameCount"], 1);
+    assert_eq!(summary["document"]["celCount"], 1);
+    assert_eq!(
+        summary["document"]["paletteColorCount"],
+        full["document"]["paletteColorCount"]
+    );
+    assert!(summary["document"].get("layers").is_none());
+    assert!(summary["document"].get("frames").is_none());
+    assert_eq!(
+        summary["document"].as_object().unwrap().len(),
+        8,
+        "summary keeps only metadata and counts: {summary}"
+    );
+    assert_eq!(summary["documentHash"], summary["baselineHash"]);
+
+    // The created document is complete for later inspect and editing.
+    let (is_error, inspected) = tool(&server, "document.inspect", json!({}));
+    assert!(!is_error, "inspect failed: {inspected}");
+    assert_eq!(inspected["revision"], 1);
+    assert_eq!(inspected["document"]["name"], "summary");
+    assert_eq!(inspected["document"]["layerCount"], 1);
+    assert_eq!(inspected["document"]["layers"].as_array().unwrap().len(), 1);
+    assert_eq!(inspected["document"]["frames"].as_array().unwrap().len(), 1);
+
+    // Invalid detail is rejected before any confirmation prompt or change.
+    let (is_error, invalid) = tool(&server, "document.create", json!({ "detail": "brief" }));
+    assert!(is_error);
+    assert_eq!(invalid["error"]["code"], "invalid");
+
+    // Replacing a dirty document keeps the same confirmation flow with detail.
+    let (is_error, painted) = tool(
+        &server,
+        "cel.paint_pixels",
+        json!({
+            "layer": "L1", "frame": "F0", "points": [[2, 2]],
+            "color": { "r": 10, "g": 20, "b": 30, "a": 255 }
+        }),
+    );
+    assert!(!is_error, "paint failed: {painted}");
+    let replace_args = json!({ "width": 8, "height": 8, "name": "replaced", "detail": "summary" });
+    let (is_error, required) = tool(&server, "document.create", replace_args.clone());
+    assert!(is_error);
+    assert_eq!(required["error"]["code"], "confirmation_required");
+    let token = required["error"]["confirmationToken"]
+        .as_str()
+        .expect("confirmationToken")
+        .to_string();
+    let mut confirmed_args = replace_args;
+    confirmed_args["confirm"] = json!(token);
+    let (is_error, replaced) = tool(&server, "document.create", confirmed_args);
+    assert!(!is_error, "confirmed summary create failed: {replaced}");
+    assert_eq!(replaced["dirty"], false);
+    assert_eq!(replaced["document"]["name"], "replaced");
+    assert!(replaced["document"].get("layers").is_none());
+    assert!(replaced["document"].get("frames").is_none());
 }
 
 #[test]

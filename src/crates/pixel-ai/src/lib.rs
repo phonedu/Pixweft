@@ -382,13 +382,14 @@ pub fn build_tool_definitions() -> Vec<Value> {
     let mut tools = Vec::new();
     tools.push(json!({
         "name": "document.create",
-        "description": "Create a new blank document (transparent cel, one layer, one frame, default palette). Replacing a modified document requires a second confirmation.",
+        "description": "Create a new blank document (transparent cel, one layer, one frame, default palette). Replacing a modified document requires a second confirmation. Optional detail=summary omits layers/frames from the returned document summary.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "width": { "type": "integer", "minimum": 1, "maximum": 1024, "default": 64 },
                 "height": { "type": "integer", "minimum": 1, "maximum": 1024, "default": 64 },
                 "name": { "type": "string", "minLength": 1, "maxLength": 200, "default": "Untitled" },
+                "detail": { "type": "string", "enum": ["full", "summary"], "default": "full" },
                 "confirm": { "type": "string", "description": "Confirmation token from a previous confirmation_required result." }
             },
             "additionalProperties": false
@@ -727,10 +728,9 @@ fn opt_sections(args: &Map<String, Value>) -> Result<Option<Vec<String>>, ToolEr
     }
 }
 
-fn inspect_value(session: &Session, summary: bool) -> Result<Value, ToolError> {
-    let mut value =
-        serde_json::to_value(inspect_document("mcp://session", session.editor.document()))
-            .map_err(|error| ToolError::new("internal", error.to_string()))?;
+fn inspect_value(document: &Document, summary: bool) -> Result<Value, ToolError> {
+    let mut value = serde_json::to_value(inspect_document("mcp://session", document))
+        .map_err(|error| ToolError::new("internal", error.to_string()))?;
     if summary {
         if let Some(obj) = value.as_object_mut() {
             obj.remove("layers");
@@ -1014,7 +1014,7 @@ fn call_tool_inner(
     }
     match name {
         "document.create" => {
-            ensure_allowed(&raw, &["width", "height", "name", "confirm"])?;
+            ensure_allowed(&raw, &["width", "height", "name", "detail", "confirm"])?;
             let width = opt_u32(&raw, "width", 64)?;
             let height = opt_u32(&raw, "height", 64)?;
             let name = match raw.get("name") {
@@ -1022,6 +1022,7 @@ fn call_tool_inner(
                 Some(Value::String(value)) => value.clone(),
                 Some(_) => return Err(ToolError::new("invalid", "`name` must be a string")),
             };
+            let _ = opt_summary_detail(&raw)?;
             // Validate before asking for confirmation.
             let _ = blank_document(width, height, &name)?;
             let clean = enforce_confirmation(session, "document.create", &raw, session.dirty())
@@ -1033,6 +1034,7 @@ fn call_tool_inner(
                 Some(Value::String(value)) => value.clone(),
                 Some(_) => return Err(ToolError::new("invalid", "`name` must be a string")),
             };
+            let summary = opt_summary_detail(&clean)?;
             let document = blank_document(width, height, &name)?;
             let baseline = document.hash();
             let revision = document.revision();
@@ -1051,7 +1053,7 @@ fn call_tool_inner(
                 "documentHash": baseline,
                 "dirty": false,
                 "history": session.history_value(),
-                "document": inspect_document("mcp://session", &document),
+                "document": inspect_value(&document, summary)?,
             });
             payload["baselineHash"] = json!(session.baseline_hash);
             Ok(ToolOutput::Payload(payload))
@@ -1084,7 +1086,7 @@ fn call_tool_inner(
                 obj.insert("history".to_string(), session.history_value());
             }
             if include("document") {
-                obj.insert("document".to_string(), inspect_value(session, summary)?);
+                obj.insert("document".to_string(), inspect_value(doc, summary)?);
             }
             if include("tags") {
                 let tags: Vec<Value> = doc

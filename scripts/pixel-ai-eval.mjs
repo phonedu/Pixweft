@@ -248,6 +248,21 @@ async function main() {
         assertEqual(created.document.canvas.width, 24, 'width');
         assertEqual(created.document.canvas.height, 20, 'height');
         assertEqual(created.document.name, 'eval-create', 'name');
+        assert(Array.isArray(created.document.layers) && Array.isArray(created.document.frames), 'default full includes arrays');
+        const summary = await tool('document.create', { width: 16, height: 12, name: 'eval-summary', detail: 'summary' });
+        assert(!summary.isError, `summary create failed: ${JSON.stringify(summary.payload)}`);
+        const trimmed = summary.payload.document;
+        assertEqual(trimmed.name, 'eval-summary', 'summary name');
+        assertEqual(trimmed.canvas.width, 16, 'summary width');
+        assertEqual(trimmed.canvas.height, 12, 'summary height');
+        assertEqual(trimmed.layerCount, 1, 'summary layerCount');
+        assertEqual(trimmed.frameCount, 1, 'summary frameCount');
+        assertEqual(trimmed.celCount, 1, 'summary celCount');
+        assert(trimmed.paletteColorCount > 0, 'summary paletteColorCount');
+        assert(!('layers' in trimmed) && !('frames' in trimmed), 'create summary drops arrays');
+        const info = await inspect();
+        assertEqual(info.document.name, 'eval-summary', 'inspect after summary create');
+        assert(Array.isArray(info.document.layers) && Array.isArray(info.document.frames), 'inspect after summary has arrays');
       },
     ]);
 
