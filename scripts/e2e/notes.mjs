@@ -1291,8 +1291,14 @@ export async function run(ctx) {
 
       await showNotesHome(page);
       await clickNoteByTitle(page, "星点设定·改");
-      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2
-        && [...document.querySelectorAll(".notes-ref-card")].every((el) => el.dataset.status === "ok"));
+      await page.waitForFunction((refId) => {
+        const cards = [...document.querySelectorAll(".notes-ref-card")];
+        if (cards.length !== 2 || !cards.every((el) => el.dataset.status === "ok")) return false;
+        const card = document.querySelector(`.notes-ref-card[data-ref-id="${CSS.escape(refId)}"]`);
+        if (!card) return false;
+        return (card.innerText || "").includes("已改名")
+          && (card.getAttribute("aria-label") || "").includes("星点工程·新（原名：星点工程）");
+      }, seeded.frameRefId, { timeout: 10000 });
       const renamedCard = page.locator(`.notes-ref-card[data-ref-id="${seeded.frameRefId}"]`);
       assert((await renamedCard.innerText()).includes("已改名"), "snapshot card should flag renamed project");
       assert((await renamedCard.getAttribute("aria-label")).includes("星点工程·新（原名：星点工程）"),
