@@ -7,7 +7,9 @@
 - 仅从源码构建，不随桌面/Android 安装包分发；不改 Web/桌面/Android UI。
 - 与 `pixel-cli` 共用 `pixel-qa` 的报告语义和 `pixel-core::schema` 的命令 schema，不维护第二份手写契约。
 
-## 构建与启动
+## 构建与安装
+
+源码调试构建（`src/target/debug` 会被 `cargo clean` 删除）：
 
 ```bash
 cd src
@@ -17,6 +19,21 @@ cargo build -p pixel-ai
 ```
 
 Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
+
+### 本地安装（稳定路径与客户端配置）
+
+仓库脚本把 release 二进制安装到仓库根 `.tools/bin/`（已 gitignore，不受 `cargo clean` 影响），并可写入本地 MCP 客户端配置：
+
+```bash
+npm run tools:build    # cargo build --release -p pixel-ai -p pixel-cli → .tools/bin/
+npm run mcp:install    # 缺二进制时自动构建；写 mcp.servers.pixweft 并实测 --stdio 握手
+npm run mcp:check      # 校验配置并实测 initialize / tools/list / tools/call
+npm run mcp:uninstall  # 只移除 mcp.servers.pixweft，保留其他 server
+```
+
+- 默认配置路径为 ZCode 的 `~/.zcode/cli/config.json`；`--config <文件>` 可指向其他 MCP 客户端配置。`pixel-cli` 同时安装到 `.tools/bin/pixel-cli`（Windows 为 `.exe`）。
+- `mcp:install` 只更新 `mcp.servers.pixweft`（`type: "stdio"`、`command` 为稳定二进制的绝对路径、`args: ["--stdio"]`、`timeoutMs: 60000`），保留配置中的其他 server 与无关字段，不写入 token/pair code/环境变量凭据；配置文件不是合法 JSON 或 `mcp`/`mcp.servers` 结构异常时拒绝覆盖。重复执行幂等，写入后启动 `--stdio` 进程实测 `initialize` / `tools/list` / `tools/call`（`--no-verify` 跳过握手，`--rebuild` 强制重建）。安装或重建后需要重启 MCP 客户端。
+- 排障：Windows 上正在运行的 `pixel-ai.exe` 会锁住二进制，重建前先关闭客户端或执行 `taskkill /F /IM pixel-ai.exe`；`mcp:check` 提示 `command not found` 或非稳定路径时运行 `npm run mcp:install`；`cargo not found` 时确认已按 `rust-toolchain.toml` 安装 Rust。
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
@@ -50,15 +67,17 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
 - 输入为换行分隔的 JSON-RPC 2.0 文本，每行一条消息；空行忽略；单行超过 `--max-body` 返回 `-32005`，非法 JSON 返回 `-32700`。
 - 会话在启动时即视为已确认：`initialize` 不需要 `X-Pixweft-Confirm`，也不要求 token；其余方法、工具、错误码、二次确认（`confirmation_required` + `confirm` 令牌）与 HTTP 模式完全一致。
 - 无 `id` 的通知不产生任何输出；`stdin` 关闭时进程正常退出。
-- MCP 客户端配置示例（ZCode `~/.zcode/cli/config.json`，路径按本机实际构建位置填写，不写令牌）：
+- MCP 客户端配置示例（ZCode `~/.zcode/cli/config.json` 等 `mcp.servers` 结构；`npm run mcp:install` 会自动写入稳定路径，手动配置时把路径换成本机实际构建位置，不写令牌）：
 
 ```json
 {
   "mcp": {
     "servers": {
       "pixweft": {
+        "type": "stdio",
         "command": "<pixel-ai 可执行文件绝对路径>",
-        "args": ["--stdio"]
+        "args": ["--stdio"],
+        "timeoutMs": 60000
       }
     }
   }

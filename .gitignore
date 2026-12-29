@@ -22,6 +22,9 @@
 /.scratch/
 /website/.media-tmp/
 /.trae-html-share-packages/
+
+# Stable local pixel-ai / pixel-cli binaries (npm run tools:build)
+/.tools/
 node_modules/
 *.keystore
 *.jks

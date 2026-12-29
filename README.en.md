@@ -143,7 +143,7 @@ Most detailed guides are currently in Chinese; this README summarizes installati
 | Data, backup, cross-device and recovery | [Data and sync](docs/DATA-AND-SYNC.md) · [Recovery](docs/RECOVERY.md) · [Limits](docs/LIMITS.md) |
 | Architecture, format and UI system | [Architecture](docs/ARCHITECTURE.md) · [Format](docs/FORMAT.md) · [UI system](docs/UI-SYSTEM.md) |
 | Headless CLI, command schema and QA batch | [CLI contract](docs/CLI.md) (source build only, not bundled with installers) |
-| Local MCP and tool access | [MCP contract](docs/MCP.md) (`pixel-ai`, source build only, loopback or local stdio only, not bundled with installers) |
+| Local MCP and tool access | [MCP contract](docs/MCP.md) (`pixel-ai`, source build into `.tools/bin/`, loopback or local stdio only, not bundled with installers) |
 | Theme repository | [Pixweft-themes](https://github.com/phonedu/Pixweft-themes) |
 | Contributing, testing and releases | [Contributing](CONTRIBUTING.md) · [Extending](docs/EXTENDING.md) · [Testing](docs/TESTING.md) · [Releasing](docs/RELEASING.md) |
 
@@ -159,6 +159,8 @@ npm run build:web        # wasm-pack -> src/web/pkg (generated, not committed)
 npm run serve:web        # local HTTPS server; --http uses 8123 (no Service Worker)
 npm run check            # static/docs/privacy/public-face/UI/command/sync/Rust gates
 npm run test:ai          # local MCP 30-case offline evaluation (builds pixel-ai)
+npm run tools:build      # release pixel-ai / pixel-cli -> .tools/bin (gitignored)
+npm run mcp:install      # write local MCP config and verify the --stdio handshake (docs/MCP.md)
 npm run test:e2e         # builds web, then runs headless browser checks
 npm run check:full       # check + test:e2e
 npm run check:desktop    # desktop static checks + clippy + unit tests

@@ -1,6 +1,13 @@
 # 无头 CLI（`pixel-cli`）
 
-开发者与自动化使用的命令行工具，与 Web/桌面/Android 共用同一套 Rust 核心。**当前不随安装包分发**，从源码构建：
+开发者与自动化使用的命令行工具，与 Web/桌面/Android 共用同一套 Rust 核心。**当前不随安装包分发**，从源码构建。推荐安装到仓库根 `.tools/bin/`（已 gitignore，不受 `cargo clean` 影响）：
+
+```bash
+npm run tools:build        # release 构建 pixel-cli（与 pixel-ai）并复制到 .tools/bin/
+./.tools/bin/pixel-cli --help
+```
+
+也可直接做调试构建：
 
 ```bash
 cd src
@@ -8,7 +15,7 @@ cargo build -p pixel-cli
 ./target/debug/pixel-cli --help
 ```
 
-Windows 下可执行文件为 `src\target\debug\pixel-cli.exe`。
+Windows 下可执行文件为 `.tools\bin\pixel-cli.exe` / `src\target\debug\pixel-cli.exe`。本地 MCP 客户端配置与检查见 [MCP.md](MCP.md) 的「本地安装」。
 
 ## 全局约定
 

@@ -6,6 +6,7 @@
 
 ### 变更
 
+- 无头 CLI 与本地 MCP 新增稳定安装脚本：`npm run tools:build` 把 `pixel-ai`/`pixel-cli` 的 release 二进制安装到仓库根 `.tools/bin/`（gitignore，不受 `cargo clean` 影响）；`npm run mcp:install` 自动构建（缺失时）并把 ZCode 等客户端的 `mcp.servers.pixweft` 写为稳定路径 + `--stdio`（保留其他 server、不写入凭据、幂等）后实测握手，另有 `mcp:check` 与 `mcp:uninstall`。细节见 `docs/MCP.md`、`docs/CLI.md`。
 - 本地 MCP `pixel-ai` 新增原生 `--stdio` 模式：从 stdin 读取换行分隔 JSON-RPC 2.0、向 stdout 写单行 JSON 响应，不监听端口、不要求 token 或首连确认，复用全部 26 个工具与二次确认语义；默认 HTTP 模式及鉴权/首连规则保持不变。细节见 `docs/MCP.md`。
 - 本地 MCP `pixel-ai` 的 `tools/list` 按引用裁剪每个命令直通工具的 `$defs` 并精简工具描述（`command.schema` 提示传 `id`）；工具数量、参数与行为不变，`tools/list` 体积约 60.7 KB → 22.8 KB。
 - 设置 → 外观 → 主题编辑器在「高级 → 材质」补齐「线条强度」滑杆（0–100%），读写主题 JSON 既有的 `options.lineStrength` 并同步主题预览的分隔线浓度；不新增主题字段，旧主题与主题仓库主题保持兼容。壳层 BUILD 递增至 `20261229.02`、Service Worker 缓存 `pixweft-v182`。
