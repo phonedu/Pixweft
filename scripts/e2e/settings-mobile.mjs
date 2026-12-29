@@ -129,6 +129,9 @@ export async function run(ctx) {
       await mp.locator('#settings-nav-list [data-settings-cat="sync"]').click();
       await mp.waitForFunction(() => document.querySelector("#settings-shell").dataset.detail === "1");
       await mp.waitForTimeout(360);
+      // Let the push transition finish so the transform check is not sensitive
+      // to a sub-pixel residual under CI timer jitter.
+      await mp.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
       const detail = await mp.evaluate(() => {
         const shell = document.querySelector("#settings-shell");
         const headEl = document.querySelector("#settings-dialog .settings-head");
