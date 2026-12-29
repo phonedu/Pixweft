@@ -1321,20 +1321,20 @@ export async function run(ctx) {
 
       await showNotesHome(page);
       await clickNoteByTitle(page, "星点设定·改");
-      await page.waitForFunction((refId) => {
+      const staleHandle = await page.waitForFunction((refId) => {
         const cards = [...document.querySelectorAll(".notes-ref-card")];
         if (cards.length !== 2 || !cards.every((el) => el.dataset.status === "stale")) return false;
         const card = document.querySelector(`.notes-ref-card[data-ref-id="${CSS.escape(refId)}"]`);
         if (!card) return false;
         const aria = card.getAttribute("aria-label") || "";
         const sub = card.querySelector(".notes-ref-sub")?.textContent || "";
-        return aria.includes("已过期·尺寸已变") && sub.includes("（现 40×32）");
+        return { aria, sub };
       }, seeded.frameRefId, { timeout: 10000 });
+      const staleInfo = await staleHandle.jsonValue();
       const staleCard = page.locator(`.notes-ref-card[data-ref-id="${seeded.frameRefId}"]`);
-      const staleAria = await staleCard.getAttribute("aria-label");
-      assert(staleAria.includes("已过期·尺寸已变"), `stale aria mismatch: ${staleAria}`);
-      assert((await staleCard.locator(".notes-ref-sub").innerText()).includes("（现 40×32）"),
-        "stale card should explain current project dimensions");
+      assert(staleInfo.aria.includes("已过期·尺寸已变"), `stale aria mismatch: ${JSON.stringify(staleInfo)}`);
+      assert(staleInfo.sub.includes("（现 40×32）"),
+        `stale card should explain current project dimensions: ${JSON.stringify(staleInfo)}`);
       const resizedProject = (await dbAll(page)).projects.find((item) => item.id === seeded.projectId);
       await waitDb(page, (data) => data.snaps.some((snap) => snap.refId === seeded.frameRefId
         && snap.sourceStamp === `${seeded.projectId}|${seeded.frames[1]}||32x32|${resizedProject.updatedAt}`),
