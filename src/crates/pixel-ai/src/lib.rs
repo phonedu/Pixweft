@@ -9,8 +9,8 @@
 
 pub mod diff;
 
-use std::collections::{HashMap, VecDeque};
-use std::io::{self, Read, Write};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::io::{self, BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -321,6 +321,62 @@ fn confirmation_fingerprint(tool: &str, clean_args: &Map<String, Value>) -> Stri
     sha256_hex(canonical_json(&payload).as_bytes())
 }
 
+fn collect_refs(value: &Value, out: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(reference)) = map.get("$ref") {
+                if let Some(name) = reference.strip_prefix("#/$defs/") {
+                    out.insert(name.to_string());
+                }
+            }
+            for child in map.values() {
+                collect_refs(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_refs(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Keep only `$defs` reachable from `schema` (transitively), preserving the
+/// original definition order. Returns an empty map when nothing is referenced.
+fn prune_defs(schema: &Value, all_defs: &Value) -> Map<String, Value> {
+    let Some(all_defs) = all_defs.as_object() else {
+        return Map::new();
+    };
+    let mut needed = BTreeSet::new();
+    collect_refs(schema, &mut needed);
+    let mut pending: Vec<String> = needed.iter().cloned().collect();
+    let mut seen = BTreeSet::new();
+    let mut filtered = Map::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(definition) = all_defs.get(&name) else {
+            continue;
+        };
+        collect_refs(definition, &mut needed);
+        for reference in &needed {
+            if !seen.contains(reference) {
+                pending.push(reference.clone());
+            }
+        }
+        filtered.insert(name, definition.clone());
+    }
+    let mut ordered = Map::new();
+    for (name, _) in all_defs {
+        if let Some(definition) = filtered.get(name) {
+            ordered.insert(name.clone(), definition.clone());
+        }
+    }
+    ordered
+}
+
 /// Build the available MCP tool definitions in a stable order.
 pub fn build_tool_definitions() -> Vec<Value> {
     let mut tools = Vec::new();
@@ -410,7 +466,7 @@ pub fn build_tool_definitions() -> Vec<Value> {
     }));
     tools.push(json!({
         "name": "command.schema",
-        "description": "Return the Draft 2020-12 JSON Schema for the command wire envelope: all commands, or one command when id is given. Use this to discover parameters before transaction.apply.",
+        "description": "Return the Draft 2020-12 JSON Schema for the command wire envelope: all commands, or one command when id is given. Prefer passing id to read one command's params before transaction.apply.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -511,14 +567,17 @@ pub fn build_tool_definitions() -> Vec<Value> {
             "required": required,
             "additionalProperties": false,
         });
-        if let Some(defs) = &defs {
-            if let Some(obj) = input_schema.as_object_mut() {
-                obj.insert("$defs".to_string(), defs.clone());
+        if let Some(all_defs) = &defs {
+            let pruned = prune_defs(&input_schema, all_defs);
+            if !pruned.is_empty() {
+                if let Some(obj) = input_schema.as_object_mut() {
+                    obj.insert("$defs".to_string(), Value::Object(pruned));
+                }
             }
         }
         let version = Edit::version_for_id(command_id).unwrap_or(1);
         let description = format!(
-            "Dispatch command `{command_id}` (wire version {version}) as one undoable step. Arguments are the command params plus optional expectedRevision."
+            "Dispatch `{command_id}` (wire v{version}) as one undoable step; params plus optional expectedRevision. Use command.schema {{id}} for full params."
         );
         tools.push(json!({
             "name": command_id,
@@ -1908,6 +1967,66 @@ fn handle_connection(
     let _ = write_response(stream, outcome);
 }
 
+fn build_state(config: &ServerConfig) -> Result<ServerState, String> {
+    let document = match &config.project {
+        Some(path) => pixel_io::open(path)
+            .map_err(|error| format!("cannot open project {}: {error}", path.display()))?,
+        None => blank_document(64, 64, "Untitled")
+            .map_err(|error| format!("cannot create default document: {}", error.message))?,
+    };
+    Ok(ServerState {
+        session: Session::from_document(document),
+        tools: build_tool_definitions(),
+    })
+}
+
+/// Serve MCP over newline-delimited JSON-RPC on stdin/stdout.
+///
+/// The local process is started and owned by the MCP client, so there is no
+/// listening socket, token or first-connect confirmation. Only protocol
+/// responses are written to stdout; diagnostics go to stderr. Exits cleanly
+/// when stdin closes.
+pub fn serve_stdio(config: ServerConfig) -> Result<(), String> {
+    let mut state = build_state(&config)?;
+    state.session.confirmed = true;
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = io::BufReader::new(stdin.lock());
+    let mut writer = stdout.lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|error| format!("cannot read stdin: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let outcome = if trimmed.len() > config.max_body {
+            HttpOutcome::ok(rpc_error(Value::Null, -32005, "request exceeds the limit"))
+        } else {
+            match serde_json::from_str::<Value>(trimmed) {
+                Ok(message) => handle_rpc(&mut state, "", "", message),
+                Err(_) => HttpOutcome::ok(rpc_error(Value::Null, -32700, "parse error")),
+            }
+        };
+        let Some(body) = outcome.body else {
+            continue;
+        };
+        let text = serde_json::to_string(&body)
+            .map_err(|error| format!("cannot serialize response: {error}"))?;
+        writeln!(writer, "{text}").map_err(|error| format!("cannot write stdout: {error}"))?;
+        writer
+            .flush()
+            .map_err(|error| format!("cannot flush stdout: {error}"))?;
+    }
+    Ok(())
+}
+
 /// Start the server. Prints one startup JSON line to stdout and then serves
 /// forever (one request per connection, loopback only).
 pub fn serve(config: ServerConfig) -> Result<(), String> {
@@ -1940,23 +2059,13 @@ pub fn serve(config: ServerConfig) -> Result<(), String> {
     {
         return Err("pair code must not contain whitespace or control characters".to_string());
     }
-    let document = match &config.project {
-        Some(path) => pixel_io::open(path)
-            .map_err(|error| format!("cannot open project {}: {error}", path.display()))?,
-        None => blank_document(64, 64, "Untitled")
-            .map_err(|error| format!("cannot create default document: {}", error.message))?,
-    };
     let listener = TcpListener::bind(("127.0.0.1", config.port))
         .map_err(|error| format!("cannot bind 127.0.0.1:{}: {error}", config.port))?;
     let port = listener
         .local_addr()
         .map_err(|error| format!("cannot read local address: {error}"))?
         .port();
-    let tools = build_tool_definitions();
-    let mut state = ServerState {
-        session: Session::from_document(document),
-        tools,
-    };
+    let mut state = build_state(&config)?;
     let startup = json!({
         "ok": true,
         "url": format!("http://127.0.0.1:{port}/mcp"),

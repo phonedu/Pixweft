@@ -6,6 +6,8 @@
 
 ### 变更
 
+- 本地 MCP `pixel-ai` 新增原生 `--stdio` 模式：从 stdin 读取换行分隔 JSON-RPC 2.0、向 stdout 写单行 JSON 响应，不监听端口、不要求 token 或首连确认，复用全部 26 个工具与二次确认语义；默认 HTTP 模式及鉴权/首连规则保持不变。细节见 `docs/MCP.md`。
+- 本地 MCP `pixel-ai` 的 `tools/list` 按引用裁剪每个命令直通工具的 `$defs` 并精简工具描述（`command.schema` 提示传 `id`）；工具数量、参数与行为不变，`tools/list` 体积约 60.7 KB → 22.8 KB。
 - 设置 → 外观 → 主题编辑器在「高级 → 材质」补齐「线条强度」滑杆（0–100%），读写主题 JSON 既有的 `options.lineStrength` 并同步主题预览的分隔线浓度；不新增主题字段，旧主题与主题仓库主题保持兼容。壳层 BUILD 递增至 `20261229.02`、Service Worker 缓存 `pixweft-v182`。
 - 无头 CLI（`pixel-cli`）的 `inspect`/`qa`/`batch` 新增 `--summary`（省略大块数组/内嵌报告）与 `--fields`（顶层字段投影，未知字段退出 2）；本地 MCP `document.inspect` 支持 `detail`/`sections`、`document.qa` 支持 `detail`/`includeDocument`/`includeFrameStats`、`document.render`/`document.export` 支持 `metadataOnly`，并新增 `command.schema` 工具按需查询命令 JSON Schema；默认调用保持兼容，工具总数 26。细节见 `docs/CLI.md`、`docs/MCP.md`。
 

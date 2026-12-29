@@ -227,6 +227,13 @@ async function main() {
           assert(names.has(name), `missing tool ${name}`);
         }
         assert(tools.every((t) => t.inputSchema?.type === 'object'), 'schema type');
+        const stroke = tools.find((t) => t.name === 'cel.stroke');
+        assert(stroke?.inputSchema?.$defs?.BrushSpec, 'cel.stroke pruned $defs');
+        assert(!stroke.inputSchema.$defs.BlendMode, 'cel.stroke unrelated $defs pruned');
+        const layerAdd = tools.find((t) => t.name === 'layer.add');
+        assert(!layerAdd?.inputSchema?.$defs, 'layer.add has no $defs');
+        const listedBytes = Buffer.byteLength(JSON.stringify(listed), 'utf8');
+        assert(listedBytes < 32000, `tools/list size ${listedBytes}`);
         const schema = await tool('command.schema', { id: 'cel.stroke' });
         assert(!schema.isError && Array.isArray(schema.payload.schema?.oneOf), 'command.schema single');
         assertEqual(schema.payload.schema.oneOf.length, 1, 'single schema branch');

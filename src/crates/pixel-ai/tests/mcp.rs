@@ -212,6 +212,27 @@ fn tool(server: &TestServer, name: &str, arguments: Value) -> (bool, Value) {
     (is_error, parse_text(&result))
 }
 
+fn schema_refs(value: &Value, out: &mut std::collections::BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(reference)) = map.get("$ref") {
+                if let Some(name) = reference.strip_prefix("#/$defs/") {
+                    out.insert(name.to_string());
+                }
+            }
+            for child in map.values() {
+                schema_refs(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                schema_refs(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[test]
 fn startup_reports_loopback_url_and_credentials() {
     let server = start_server(&[]);
@@ -326,13 +347,50 @@ fn protocol_initialize_list_call_ping_notifications_and_errors() {
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert!(tool.get("description").and_then(Value::as_str).is_some());
     }
-    // Direct command schemas carry the shared definitions.
+    // Direct command schemas carry only the definitions they reference.
     let stroke = tools
         .iter()
         .find(|t| t["name"] == "cel.stroke")
         .expect("cel.stroke");
     assert!(stroke["inputSchema"]["properties"].get("points").is_some());
-    assert!(stroke["inputSchema"].get("$defs").is_some());
+    let stroke_defs = stroke["inputSchema"]["$defs"]
+        .as_object()
+        .expect("cel.stroke $defs");
+    for needed in ["Color", "BrushSpec", "SelectionMask", "IRect"] {
+        assert!(stroke_defs.contains_key(needed), "missing {needed}");
+    }
+    assert!(!stroke_defs.contains_key("BlendMode"));
+    let layer_add = tools
+        .iter()
+        .find(|t| t["name"] == "layer.add")
+        .expect("layer.add");
+    assert!(layer_add["inputSchema"].get("$defs").is_none());
+
+    for tool in tools {
+        let schema = &tool["inputSchema"];
+        let defs = schema.get("$defs").and_then(Value::as_object);
+        assert!(
+            defs.is_none_or(|map| !map.is_empty()),
+            "{} has an empty $defs object",
+            tool["name"]
+        );
+        let mut refs = std::collections::BTreeSet::new();
+        schema_refs(schema, &mut refs);
+        for name in refs {
+            assert!(
+                defs.is_some_and(|map| map.contains_key(&name)),
+                "{} references missing definition {name}",
+                tool["name"]
+            );
+        }
+    }
+    let tools_bytes = serde_json::to_vec(&listed["result"]["tools"])
+        .expect("serialize tools")
+        .len();
+    assert!(
+        tools_bytes < 32_000,
+        "tools/list unexpectedly large: {tools_bytes} bytes"
+    );
 
     let (is_error, inspect) = tool(&server, "document.inspect", json!({}));
     assert!(!is_error);

@@ -143,7 +143,7 @@ Most detailed guides are currently in Chinese; this README summarizes installati
 | Data, backup, cross-device and recovery | [Data and sync](docs/DATA-AND-SYNC.md) · [Recovery](docs/RECOVERY.md) · [Limits](docs/LIMITS.md) |
 | Architecture, format and UI system | [Architecture](docs/ARCHITECTURE.md) · [Format](docs/FORMAT.md) · [UI system](docs/UI-SYSTEM.md) |
 | Headless CLI, command schema and QA batch | [CLI contract](docs/CLI.md) (source build only, not bundled with installers) |
-| Local MCP and tool access | [MCP contract](docs/MCP.md) (`pixel-ai`, source build only, loopback only, not bundled with installers) |
+| Local MCP and tool access | [MCP contract](docs/MCP.md) (`pixel-ai`, source build only, loopback or local stdio only, not bundled with installers) |
 | Theme repository | [Pixweft-themes](https://github.com/phonedu/Pixweft-themes) |
 | Contributing, testing and releases | [Contributing](CONTRIBUTING.md) · [Extending](docs/EXTENDING.md) · [Testing](docs/TESTING.md) · [Releasing](docs/RELEASING.md) |
 

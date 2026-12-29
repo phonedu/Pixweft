@@ -1,8 +1,8 @@
 # 本地 MCP（`pixel-ai`）
 
-`pixel-ai` 是 Pixweft 的只监听本机的 MCP 服务：通过 JSON-RPC 2.0 / Streamable HTTP `POST /mcp` 暴露一组最小工具，供本地脚本或 agent 精确读写、预览、撤销和校验当前内存中的工程。
+`pixel-ai` 是 Pixweft 的本地 MCP 服务：通过 JSON-RPC 2.0 暴露一组最小工具，供本地脚本或 agent 精确读写、预览、撤销和校验当前内存中的工程。默认传输是只监听 `127.0.0.1` 的 Streamable HTTP `POST /mcp`；也可用 `--stdio` 走 stdin/stdout 换行分隔 JSON-RPC（供 MCP 客户端直接拉起子进程）。
 
-- 只监听 `127.0.0.1`，没有外联请求、模型、账号、遥测或云端上传。
+- 默认 HTTP 模式只监听 `127.0.0.1`，`--stdio` 不监听端口；两种模式都没有外联请求、模型、账号、遥测或云端上传。
 - 只在内存中编辑文档，**不写工程文件或导出文件**；退出进程即丢失未保存状态。
 - 仅从源码构建，不随桌面/Android 安装包分发；不改 Web/桌面/Android UI。
 - 与 `pixel-cli` 共用 `pixel-qa` 的报告语义和 `pixel-core::schema` 的命令 schema，不维护第二份手写契约。
@@ -12,14 +12,16 @@
 ```bash
 cd src
 cargo build -p pixel-ai
-./target/debug/pixel-ai --port 0
+./target/debug/pixel-ai --port 0     # HTTP 模式（默认）
+./target/debug/pixel-ai --stdio      # stdio 模式（MCP 客户端直接拉起）
 ```
 
 Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--port <N>` | `0` | 监听端口；`0` 由系统分配空端口，仍绑定 `127.0.0.1` |
+| `--stdio` | 关 | 启用 stdin/stdout 换行分隔 JSON-RPC 模式；不监听端口、不要求 token 或首连确认；`--port`/`--token`/`--pair-code` 在此模式被忽略 |
+| `--port <N>` | `0` | 监听端口（HTTP 模式）；`0` 由系统分配空端口，仍绑定 `127.0.0.1` |
 | `--token <值>` | 环境变量 `PIXWEFT_MCP_TOKEN` 或随机 64 位十六进制 | 请求鉴权 token，至少 16 字符，不含空白/控制字符 |
 | `--pair-code <值>` | 环境变量 `PIXWEFT_MCP_PAIR_CODE` 或随机 16 位十六进制 | 首连确认码，至少 8 字符，不含空白/控制字符 |
 | `--project <file>` | 无（默认 64×64 空白工程） | 启动时只读打开的 `.pxproj`；这是进程唯一的文件输入，工具不接受路径参数 |
@@ -41,6 +43,27 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
 ```
 
 `token` 与 `pairCode` 只用于本机客户端首次连接；不会写入请求日志或 stderr。服务单线程按顺序处理连接，一次请求一条连接（`Connection: close`）。
+
+### stdio 模式（`--stdio`）
+
+- 客户端以子进程方式启动 `pixel-ai --stdio`（可选 `--project <file>`、`--max-body <字节>`）；进程不绑定端口，`stdout` 只输出单行 JSON-RPC 响应，诊断只写 `stderr`。
+- 输入为换行分隔的 JSON-RPC 2.0 文本，每行一条消息；空行忽略；单行超过 `--max-body` 返回 `-32005`，非法 JSON 返回 `-32700`。
+- 会话在启动时即视为已确认：`initialize` 不需要 `X-Pixweft-Confirm`，也不要求 token；其余方法、工具、错误码、二次确认（`confirmation_required` + `confirm` 令牌）与 HTTP 模式完全一致。
+- 无 `id` 的通知不产生任何输出；`stdin` 关闭时进程正常退出。
+- MCP 客户端配置示例（ZCode `~/.zcode/cli/config.json`，路径按本机实际构建位置填写，不写令牌）：
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "pixweft": {
+        "command": "<pixel-ai 可执行文件绝对路径>",
+        "args": ["--stdio"]
+      }
+    }
+  }
+}
+```
 
 ## 传输与协议
 
@@ -78,7 +101,7 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
 
 ## 安全与确认边界
 
-1. **仅回环**：socket 只绑定 `127.0.0.1`，并在接受连接后再次检查对端地址为回环地址。
+1. **仅回环**：HTTP 模式 socket 只绑定 `127.0.0.1`，并在接受连接后再次检查对端地址为回环地址；`--stdio` 模式不创建 socket，只使用客户端提供的 stdin/stdout 管道。
 2. **token 必选**：缺失或错误 token 在读取请求体前拒绝。
 3. **Host/Origin 白名单**：只允许当前本地端口的精确值，防止 DNS 重绑定与跨站请求。
 4. **首连确认**：`initialize` 必须带正确 `X-Pixweft-Confirm`，且必须为有 `id` 的请求；错误版本不会把会话置为已确认。
@@ -109,7 +132,7 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
 
 ### 命令直通工具（15 个）
 
-每个工具等价于一条 `pixel-core` 编辑命令，独立成为一步撤销。参数就是该命令 `params` 的字段（平铺在 `arguments` 中，不是嵌套 `params`），另可加 `expectedRevision`（≥1，映射到信封的 `expected_revision`）。工具 `inputSchema` 从 `pixel-core::schema::command_schema_for(id)` 的对应分支派生，并注入共享 `$defs`。
+每个工具等价于一条 `pixel-core` 编辑命令，独立成为一步撤销。参数就是该命令 `params` 的字段（平铺在 `arguments` 中，不是嵌套 `params`），另可加 `expectedRevision`（≥1，映射到信封的 `expected_revision`）。工具 `inputSchema` 从 `pixel-core::schema::command_schema_for(id)` 的对应分支派生，`$defs` 按引用裁剪：只保留该工具（含传递引用）实际用到的定义，未引用任何定义的工具不含 `$defs`。工具描述提示用 `command.schema {id}` 查完整参数；实测 `tools/list` 约 22 KB（裁剪前约 60.7 KB）。
 
 - 图层：`layer.add`、`layer.update`、`layer.remove`
 - 帧：`frame.add`、`frame.remove`、`frame.set_duration`

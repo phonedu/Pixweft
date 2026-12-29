@@ -3,16 +3,19 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use pixel_ai::{serve, ServerConfig, DEFAULT_MAX_BODY};
+use pixel_ai::{serve, serve_stdio, ServerConfig, DEFAULT_MAX_BODY};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "pixel-ai",
     version,
-    about = "Local-only MCP server for Pixweft (loopback Streamable HTTP POST /mcp)"
+    about = "Local-only MCP server for Pixweft (loopback Streamable HTTP POST /mcp, or --stdio)"
 )]
 struct Args {
-    /// Loopback port; 0 asks the OS for a free port.
+    /// MCP over newline-delimited JSON-RPC on stdin/stdout (no port, token or confirmation).
+    #[arg(long)]
+    stdio: bool,
+    /// Loopback port; 0 asks the OS for a free port (HTTP mode only).
     #[arg(long, default_value_t = 0)]
     port: u16,
     /// Bearer token (min 16 chars). Defaults to PIXWEFT_MCP_TOKEN or a random token.
@@ -42,7 +45,12 @@ fn main() {
         project: args.project,
         max_body: args.max_body,
     };
-    if let Err(error) = serve(config) {
+    let result = if args.stdio {
+        serve_stdio(config)
+    } else {
+        serve(config)
+    };
+    if let Err(error) = result {
         eprintln!("pixel-ai: {error}");
         std::process::exit(1);
     }
