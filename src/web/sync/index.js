@@ -11,6 +11,7 @@ import {
   SYNC_ENABLED,
   SYNC_PROVIDER,
   SYNC_MAX_BYTES,
+  SYNC_NOTES_MAX_BYTES,
   SYNC_CRED_KEY,
   SYNC_STATE_KEY,
   SYNC_V2_STATE_KEY,
@@ -32,7 +33,7 @@ import {
   redactSecrets,
   sanitizeSecret,
 } from './provider.js';
-import { makeBackend } from './backends.js';
+import { makeBackend, notesDirFor } from './backends.js';
 import {
   activeBackend,
   deleteSecret,
@@ -45,14 +46,24 @@ import {
   setActiveBackend,
   setBaseline,
   setLastRun,
+  setNoteBaseline,
+  setNotesInitialized,
   storageOrNull,
   upsertBackend,
 } from './state.js';
-import { conflictRemoteKey, isConflictRemoteKey, isProjectKey, planBackendSync, planProjectSync } from './core.js';
+import {
+  conflictRemoteKey,
+  isConflictRemoteKey,
+  isProjectKey,
+  planBackendSync,
+  planNotesBackendSync,
+  planProjectSync,
+} from './core.js';
 import {
   classifyPlan,
   deferBackgroundDownloads,
   previewItems,
+  previewNoteItems,
   skipReason,
   summarizePlans,
   LIBRARY_ACTION,
@@ -210,6 +221,71 @@ function contextFor(storage, backendId = null) {
   return { state, backend, secrets, secret, provider: providerFor(backend, secret) };
 }
 
+function providerForNotes(backend, secret) {
+  const remoteDir = notesDirFor(backend);
+  const ext = '.json';
+  const maxBytes = SYNC_NOTES_MAX_BYTES;
+  if (backend.provider === 'gitee' || backend.provider === 'github') {
+    const token = secret?.token;
+    if (!token) throw new SyncError(SYNC_ERROR.AUTH, '缺少访问令牌');
+    if (backend.provider === 'gitee') {
+      return createGiteeProvider({
+        repo: backend.config.repo,
+        token,
+        base: backend.config.base || SYNC_API_BASE,
+        remoteDir,
+        ext,
+        maxBytes,
+      });
+    }
+    return createGithubProvider({
+      repo: backend.config.repo,
+      token,
+      base: backend.config.base || SYNC_GITHUB_API_BASE,
+      remoteDir,
+      ext,
+      maxBytes,
+    });
+  }
+  if (backend.provider === 'webdav') {
+    if (!secret?.username || !secret?.password) {
+      throw new SyncError(SYNC_ERROR.AUTH, '缺少 WebDAV 用户名或密码');
+    }
+    const nativeInvoke = typeof window !== 'undefined' && window.__TAURI__?.core?.invoke;
+    return createWebDavProvider({
+      url: backend.config.repo,
+      username: secret.username,
+      password: secret.password,
+      remoteDir,
+      ext,
+      maxBytes,
+      fetchImpl: typeof nativeInvoke === 'function' ? createNativeFetch(nativeInvoke) : undefined,
+    });
+  }
+  throw new SyncError(SYNC_ERROR.INVALID, `未知同步提供方：${backend.provider}`);
+}
+
+function contextForNotes(storage, backendId = null, providerOverride = null) {
+  const state = loadState(storage);
+  const backend = backendId ? state.backends?.[backendId] : activeBackend(state);
+  if (!backend) throw new SyncError(SYNC_ERROR.AUTH, '未配置同步仓库与令牌');
+  const secrets = loadSecrets(storage);
+  const secret = secretFor(secrets, backend.id);
+  if (!hasRequiredSecret(backend.provider, secret)) {
+    throw new SyncError(
+      SYNC_ERROR.AUTH,
+      backend.provider === 'webdav' ? '缺少 WebDAV 用户名或密码' : '缺少访问令牌',
+    );
+  }
+  return {
+    state,
+    backend,
+    secrets,
+    secret,
+    provider: providerOverride || providerForNotes(backend, secret),
+  };
+}
+
 export function loadCredentials(storage) {
   const state = loadState(storage);
   const backend = activeBackend(state);
@@ -259,6 +335,7 @@ export function saveCredentials(cred, storage) {
     repo,
     base: cred.base,
     remoteDir: cred.remoteDir,
+    notesDir: cred.notesDir,
   });
   const state = loadState(storage);
   // Switching to another repository/backend must keep every old backend's
@@ -456,10 +533,19 @@ function saveRunAndBaseline(storage, _state, backendId, projectId, baseline, run
   return saveV2State(next, storage);
 }
 
-function saveRunOnly(storage, _state, backendId, run) {
+function markNotesConfirmed(storage, backendId) {
+  const current = loadState(storage);
+  if (!current.backends?.[backendId]?.notesInitialized) {
+    saveV2State(setNotesInitialized(current, backendId, true), storage);
+  }
+}
+
+function saveRunOnly(storage, _state, backendId, run, { notesInitialized = false } = {}) {
   const current = loadState(storage);
   if (!current.backends?.[backendId]) return false;
-  return saveV2State(setLastRun(current, backendId, { at: Date.now(), ...run }), storage);
+  let next = setLastRun(current, backendId, { at: Date.now(), ...run });
+  if (notesInitialized) next = setNotesInitialized(next, backendId, true);
+  return saveV2State(next, storage);
 }
 
 function baselineRecord(projectId, remoteKeyValue, remoteSha, contentHash, name, storage) {
@@ -472,6 +558,27 @@ function baselineRecord(projectId, remoteKeyValue, remoteSha, contentHash, name,
     syncedAt: Date.now(),
     deviceId: deviceId(storage),
   };
+}
+
+function noteBaselineRecord(noteId, remoteKeyValue, remoteSha, contentHash, title, storage) {
+  return {
+    noteId,
+    remoteKey: remoteKeyValue,
+    remoteSha,
+    contentHash,
+    title: title || '',
+    syncedAt: Date.now(),
+    deviceId: deviceId(storage),
+  };
+}
+
+function saveNoteRunAndBaseline(storage, backendId, noteId, baseline, run) {
+  const current = loadState(storage);
+  if (!current.backends?.[backendId]) return false;
+  let next = current;
+  if (baseline) next = setNoteBaseline(next, backendId, noteId, baseline);
+  next = setLastRun(next, backendId, { at: Date.now(), ...run });
+  return saveV2State(next, storage);
 }
 
 async function resolveRemoteForProject({ provider, backend, projectId, name, localHash }) {
@@ -534,6 +641,86 @@ export async function fetchRemote(key, { storage } = {}) {
   }
 }
 
+/** Resolve one project on the remote side without writing local storage. */
+export async function lookupRemoteProject(projectId, { storage, name = '' } = {}) {
+  if (!projectId) return { ok: false, reason: 'invalid' };
+  if (!configured(storage)) return { ok: false, reason: 'disabled' };
+  try {
+    const { provider, backend } = contextFor(storage);
+    const base = backend.baselines?.[projectId] || null;
+    let key = base?.remoteKey || projectId;
+    let remote = await getRemoteInfo(provider, key);
+    if (!remote && !base && name) {
+      const legacy = remoteKey(name);
+      if (legacy !== key) {
+        const candidate = await getRemoteInfo(provider, legacy);
+        if (candidate) {
+          key = legacy;
+          remote = candidate;
+        }
+      }
+    }
+    if (!remote) return { ok: true, exists: false, backendId: backend.id, key };
+    return {
+      ok: true,
+      exists: true,
+      key,
+      bytes: remote.bytes,
+      sha: remote.sha,
+      hash: remote.hash,
+      backendId: backend.id,
+    };
+  } catch (error) {
+    return { ok: false, reason: 'error', message: describe(error, storage) };
+  }
+}
+
+/** Extract the original note id from a conflict-copy remote key. */
+export function conflictNoteIdOf(key) {
+  const match = /^(.*)-conflict-[A-Za-z0-9_-]+$/.exec(String(key || ''));
+  return match && match[1] ? match[1] : null;
+}
+
+/** Download one remote note (or conflict copy) by remote key. */
+export async function fetchRemoteNote(key, { storage, provider: providerOverride = null } = {}) {
+  if (!configured(storage)) {
+    return { ok: false, action: 'disabled', message: '未配置同步仓库与令牌' };
+  }
+  try {
+    const { provider, backend } = contextForNotes(storage, null, providerOverride);
+    setStatus('syncing', '正在下载云端笔记');
+    const remote = await getRemoteInfo(provider, key);
+    if (!remote) {
+      setStatus('idle');
+      return { ok: false, action: 'not-found', message: '云端笔记不存在' };
+    }
+    setStatus('idle');
+    return { ok: true, bytes: remote.bytes, sha: remote.sha, hash: remote.hash, backendId: backend.id };
+  } catch (error) {
+    diagError('sync.fetch_note_failed', error, { enums: { provider: diagnosticsProvider(storage) } });
+    setStatus('error', describe(error, storage));
+    return { ok: false, action: 'error', message: describe(error, storage) };
+  }
+}
+
+/**
+ * Delete one remote conflict-copy file after the user resolved it locally.
+ * Ordinary notes are deliberately rejected: sync never deletes main notes.
+ */
+export async function removeRemoteConflictCopy(key, { storage, provider: providerOverride = null } = {}) {
+  if (!configured(storage)) return { ok: false, reason: 'disabled' };
+  if (!isConflictRemoteKey(key)) return { ok: false, reason: 'invalid' };
+  try {
+    const { provider } = contextForNotes(storage, null, providerOverride);
+    const remote = await getRemoteInfo(provider, key);
+    if (!remote) return { ok: true, removed: false };
+    await provider.remove(key, remote.sha);
+    return { ok: true, removed: true };
+  } catch (error) {
+    return { ok: false, reason: 'error', message: describe(error, storage) };
+  }
+}
+
 function markBaseline(projectId, name, key, sha, hash, storage, phase, backendId = null) {
   const state = loadState(storage);
   const backend = backendId ? state.backends?.[backendId] : activeBackend(state);
@@ -564,6 +751,29 @@ export function markRemoteAdopted(projectId, name, key, sha, hash, storage, back
 /** Mark a pulled/applied remote as the synced baseline. */
 export function markPulled(projectId, name, key, sha, hash, storage, phase = 'synced', backendId = null) {
   return markBaseline(projectId, name, key, sha, hash, storage, phase, backendId);
+}
+
+/** Mark a pulled/applied note as the synced baseline. */
+export function markNotePulled(noteId, title, key, sha, hash, storage, phase = 'synced', backendId = null) {
+  const state = loadState(storage);
+  const backend = backendId ? state.backends?.[backendId] : activeBackend(state);
+  if (!backend) {
+    setStatus('error', '笔记同步基线未保存');
+    return false;
+  }
+  const id = noteId || key;
+  const next = setNoteBaseline(
+    state,
+    backend.id,
+    id,
+    noteBaselineRecord(id, key || id, sha, hash, title, storage)
+  );
+  const ok = saveV2State(
+    setLastRun(next, backend.id, { at: Date.now(), action: phase === 'synced' ? 'pulled' : phase, error: null }),
+    storage
+  );
+  setStatus(ok ? phase : 'error', ok ? '' : '笔记同步基线未保存');
+  return ok;
 }
 
 /** The pulled bytes could not be applied; ask the user to sync again. */
@@ -1010,8 +1220,8 @@ function baselinesByRemoteKey(baselines) {
  * A file whose sha still matches the baseline keeps the recorded hash: the
  * bytes do not have to be downloaded again on every run.
  */
-async function remoteSnapshot(provider, baselines) {
-  const files = await provider.list();
+async function remoteSnapshot(provider, baselines, listedFiles = null) {
+  const files = Array.isArray(listedFiles) ? listedFiles : await provider.list();
   const byKey = baselinesByRemoteKey(baselines);
   const out = [];
   const invalid = [];
@@ -1195,7 +1405,12 @@ async function runScheduledMetaPush(next) {
  *   writes nothing until the user confirms;
  * - a cloud project is imported as a new local record, never over one.
  */
-export async function syncLibrary({ projects = [], confirm = false, libraryMeta = null } = {}, { storage } = {}) {
+export async function syncLibrary({
+  projects = [],
+  confirm = false,
+  previewOnly = false,
+  libraryMeta = null,
+} = {}, { storage } = {}) {
   if (!configured(storage)) {
     return { action: 'disabled', message: '未配置同步仓库与令牌' };
   }
@@ -1253,7 +1468,7 @@ export async function syncLibrary({ projects = [], confirm = false, libraryMeta 
     summary.total += invalidSkipped.length;
     summary.skip += invalidSkipped.length;
     const firstSync = Object.keys(baselines).length === 0;
-    if (firstSync && !confirm) {
+    if ((firstSync && !confirm) || previewOnly) {
       setStatus('preview', '首次同步需要确认');
       return {
         action: 'preview',
@@ -1439,17 +1654,318 @@ export async function syncLibrary({ projects = [], confirm = false, libraryMeta 
   }
 }
 
+/**
+ * Sync all local notes against the backend's notes directory.
+ *
+ * `notes` comes from the shell: `{ noteId, title, bytes, hash, dirty? }`.
+ * Rules mirror project sync and add the note-specific guarantees:
+ * - local tombstones are never resurrected from cloud;
+ * - local deletion is not propagated to the remote file;
+ * - remote conflict copies become read-only local rows (`conflicts` and
+ *   `remoteConflicts`), never merged into the main note;
+ * - a first sync without baselines returns a preview and writes nothing.
+ * The controller never writes local storage; the shell applies `applied` and
+ * `conflicts`, then calls `markNotePulled` for each applied remote note.
+ */
+export async function syncNotes({
+  notes = [],
+  tombstones = [],
+  confirm = false,
+  previewOnly = false,
+} = {}, { storage, provider: providerOverride = null } = {}) {
+  if (!configured(storage)) {
+    return { action: 'disabled', message: '未配置同步仓库与令牌' };
+  }
+  const { state, backend, provider } = contextForNotes(storage, null, providerOverride);
+  const baselines = backend.noteBaselines || {};
+  // Recording the confirmation before any network work keeps a confirmed first
+  // sync from asking for the same confirmation again after a transient failure.
+  if (confirm && !previewOnly) markNotesConfirmed(storage, backend.id);
+  setStatus('syncing', '正在同步笔记');
+  try {
+    const listed = await provider.list();
+    const tombstoneByKey = new Map();
+    for (const tombstone of tombstones || []) {
+      if (tombstone && tombstone.noteId) tombstoneByKey.set(tombstone.noteId, tombstone);
+    }
+    const normalListed = listed.filter((file) => !isConflictRemoteKey(file.key));
+    const conflictListed = listed.filter((file) => isConflictRemoteKey(file.key)
+      && !tombstoneByKey.has(file.key));
+    const noteSnapshot = await remoteSnapshot(provider, baselines, normalListed);
+    const remoteFiles = noteSnapshot.files;
+    const remoteByKey = new Map(remoteFiles.map((file) => [file.key, file]));
+
+    const localNotes = notes
+      .filter((note) => note && !note.conflict)
+      .map((note) => ({
+        noteId: note.noteId || note.id,
+        title: note.title || '',
+        hash: note.hash,
+        dirty: Boolean(note.dirty),
+      }));
+    const noteById = new Map();
+    for (const note of notes) {
+      if (!note) continue;
+      const id = note.noteId || note.id;
+      if (id) noteById.set(id, note);
+    }
+    const names = Object.fromEntries(localNotes.map((note) => [note.noteId, note.title || note.noteId]));
+    const planned = planNotesBackendSync({
+      localNotes,
+      remoteFiles,
+      baselines,
+      tombstones: tombstones || [],
+    });
+    const plans = planned.plans;
+    const invalidFiles = Array.isArray(planned.invalidFiles) ? planned.invalidFiles : [];
+    const summary = summarizePlans(plans);
+    const firstSync = !backend.notesInitialized && Object.keys(baselines).length === 0;
+    const conflictPreview = conflictListed.map((file) => ({
+      noteId: file.key,
+      name: file.key,
+      kind: LIBRARY_ACTION.CONFLICT,
+      text: '云端冲突副本：导入为只读笔记',
+    }));
+    const invalidPreview = invalidFiles.map((file) => ({
+      noteId: file.key || '（空）',
+      name: file.key || '（空）',
+      kind: LIBRARY_ACTION.SKIP,
+      code: 'invalid-note-id',
+      side: file.side,
+      text: '文件名或 ID 格式无效，已跳过',
+    }));
+    if ((firstSync && !confirm) || previewOnly) {
+      setStatus('preview', '首次同步需要确认');
+      return {
+        action: 'preview',
+        kind: 'notes',
+        preview: [...previewNoteItems(plans, names), ...conflictPreview, ...invalidPreview],
+        summary,
+        localCount: localNotes.length,
+        remoteCount: normalListed.length,
+        conflictCount: conflictListed.length,
+        backendId: backend.id,
+      };
+    }
+
+    const uploaded = [];
+    const applied = [];
+    const conflicts = [];
+    const skipped = invalidFiles.map((file) => ({
+      noteId: file.key || '（空）',
+      title: file.key || '（空）',
+      reason: '文件名或 ID 格式无效，已跳过',
+      action: 'skip',
+      code: 'invalid-note-id',
+      side: file.side,
+    }));
+
+    for (const plan of plans) {
+      const classified = classifyPlan(plan);
+      const { kind } = classified;
+      const local = noteById.get(plan.noteId) || null;
+      const title = local?.title || plan.noteId;
+
+      if (kind === LIBRARY_ACTION.EQUAL) {
+        const remote = remoteByKey.get(plan.remoteKey);
+        const sha = remote?.sha || plan.remoteSha || null;
+        const hash = remote?.hash || plan.remoteHash || null;
+        const base = baselines[plan.noteId];
+        if (!base || base.remoteSha !== sha || base.contentHash !== hash) {
+          saveNoteRunAndBaseline(
+            storage,
+            backend.id,
+            plan.noteId,
+            noteBaselineRecord(plan.noteId, plan.remoteKey, sha, hash, title, storage),
+            { action: base ? 'none' : 'adopted', error: null }
+          );
+        }
+        continue;
+      }
+
+      if (kind === LIBRARY_ACTION.UPLOAD) {
+        const bytes = local?.bytes;
+        if (!bytes) {
+          skipped.push({
+            noteId: plan.noteId, title, reason: '本机内容不可用', action: plan.action, code: 'missing-bytes',
+          });
+          continue;
+        }
+        try {
+          const expected = plan.action === 'create' ? null : (plan.remoteSha || null);
+          const out = await provider.put(plan.remoteKey, bytes, expected);
+          saveNoteRunAndBaseline(
+            storage,
+            backend.id,
+            plan.noteId,
+            noteBaselineRecord(plan.noteId, plan.remoteKey, out.sha || null, plan.localHash, title, storage),
+            { action: plan.action === 'create' ? 'created' : 'pushed', error: null }
+          );
+          uploaded.push({ noteId: plan.noteId, title, key: plan.remoteKey });
+        } catch (error) {
+          if (!isSyncError(error) || error.code !== SYNC_ERROR.CONFLICT) throw error;
+          const fresh = await getRemoteInfo(provider, plan.remoteKey);
+          if (fresh && fresh.hash === plan.localHash) {
+            saveNoteRunAndBaseline(
+              storage,
+              backend.id,
+              plan.noteId,
+              noteBaselineRecord(plan.noteId, plan.remoteKey, fresh.sha, plan.localHash, title, storage),
+              { action: 'none', error: null }
+            );
+            continue;
+          }
+          const copy = await uploadConflictCopy(
+            provider,
+            plan.conflictKey || conflictRemoteKey(plan.noteId, plan.localHash),
+            bytes,
+            plan.localHash
+          );
+          conflicts.push({
+            noteId: plan.noteId,
+            title,
+            key: plan.remoteKey,
+            conflictKey: copy.key,
+            sha: fresh?.sha || plan.remoteSha || null,
+            hash: fresh?.hash || plan.remoteHash || null,
+            bytes: fresh?.bytes || null,
+            localBytes: bytes,
+          });
+          if (fresh?.bytes) {
+            applied.push({
+              kind: 'download',
+              noteId: plan.noteId,
+              title,
+              key: plan.remoteKey,
+              bytes: fresh.bytes,
+              sha: fresh.sha,
+              hash: fresh.hash,
+            });
+          }
+        }
+        continue;
+      }
+
+      if (kind === LIBRARY_ACTION.CONFLICT) {
+        let remote = remoteByKey.get(plan.remoteKey) || null;
+        if (!remote?.bytes) {
+          remote = await getRemoteInfo(provider, plan.remoteKey);
+        }
+        let conflictKey = plan.conflictKey || conflictRemoteKey(plan.noteId, plan.localHash);
+        if (local?.bytes) {
+          const copy = await uploadConflictCopy(provider, conflictKey, local.bytes, plan.localHash);
+          conflictKey = copy.key;
+        }
+        conflicts.push({
+          noteId: plan.noteId,
+          title,
+          key: plan.remoteKey,
+          conflictKey,
+          sha: remote?.sha || plan.remoteSha || null,
+          hash: remote?.hash || plan.remoteHash || null,
+          bytes: remote?.bytes || null,
+          localBytes: local?.bytes || null,
+        });
+        if (remote?.bytes) {
+          applied.push({
+            kind: 'download',
+            noteId: plan.noteId,
+            title,
+            key: plan.remoteKey,
+            bytes: remote.bytes,
+            sha: remote.sha || plan.remoteSha || null,
+            hash: remote.hash || plan.remoteHash || null,
+          });
+        }
+        continue;
+      }
+
+      if (kind === LIBRARY_ACTION.IMPORT || kind === LIBRARY_ACTION.DOWNLOAD) {
+        let remote = remoteByKey.get(plan.remoteKey);
+        if (!remote?.bytes) remote = await getRemoteInfo(provider, plan.remoteKey);
+        if (!remote?.bytes) {
+          skipped.push({
+            noteId: plan.noteId, title, reason: '云端内容不可用', action: plan.action, code: 'missing-remote-bytes',
+          });
+          continue;
+        }
+        applied.push({
+          kind: kind === LIBRARY_ACTION.IMPORT ? 'import' : 'download',
+          noteId: plan.noteId,
+          title,
+          key: plan.remoteKey,
+          bytes: remote.bytes,
+          sha: remote.sha || plan.remoteSha || null,
+          hash: remote.hash || plan.remoteHash || null,
+        });
+        continue;
+      }
+
+      skipped.push({
+        noteId: plan.noteId,
+        title,
+        reason: skipReason(plan),
+        action: plan.action,
+        code: classified.reason,
+      });
+    }
+
+    const remoteConflicts = conflictListed.map((file) => ({
+      key: file.key,
+      sha: file.sha || null,
+      size: file.size || 0,
+    }));
+    const result = {
+      action: 'synced',
+      kind: 'notes',
+      uploaded,
+      applied,
+      conflicts,
+      remoteConflicts,
+      skipped,
+      summary,
+      localCount: localNotes.length,
+      remoteCount: normalListed.length,
+      backendId: backend.id,
+    };
+    saveRunOnly(storage, state, backend.id, {
+      action: 'notes-sync',
+      summary,
+      uploaded: uploaded.length,
+      applied: applied.length,
+      conflicts: conflicts.length,
+      skipped: skipped.length,
+      error: null,
+    }, { notesInitialized: true });
+    if (conflicts.length) {
+      setStatus(
+        'conflict',
+        conflicts.length === 1 ? '1 篇笔记双方都改过，已保留冲突副本' : `${conflicts.length} 篇笔记双方都改过，已保留冲突副本`
+      );
+    } else {
+      setStatus('synced');
+    }
+    return result;
+  } catch (error) {
+    setStatus('error', describe(error, storage));
+    throw error;
+  }
+}
+
 /** Library-level status for the settings page and the home badge. */
 export function libraryStatus(storage) {
   const state = loadState(storage);
   const backend = activeBackend(state);
   const secrets = loadSecrets(storage);
   const baselines = backend?.baselines || {};
+  const noteBaselines = backend?.noteBaselines || {};
   const lastRun = backend?.lastRun || null;
   return {
     configured: Boolean(SYNC_ENABLED && backend && hasRequiredSecret(backend.provider, secretFor(secrets, backend.id))),
     backendId: backend?.id || null,
     synced: Object.keys(baselines).length,
+    noteSynced: Object.keys(noteBaselines).length,
+    notesInitialized: Boolean(backend?.notesInitialized),
     lastRun,
     summary: lastRun?.summary || null,
   };

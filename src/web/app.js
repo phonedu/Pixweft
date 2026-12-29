@@ -4,7 +4,7 @@
 // chrome in chrome.js, file flows in persistence.js and input in input.js;
 // this file only connects DOM events and boots the session.
 
-import init from './pkg/pixel_wasm.js';
+import init, { Session, note_normalize_meta_json } from './pkg/pixel_wasm.js';
 import { initModalFocus } from './modal.js';
 import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl, appendDiagnosticLog, clearDiagnosticLogs, diagnosticLogInfo, readDiagnosticLogs } from './desktop.js';
 import {
@@ -196,7 +196,22 @@ import {
   closeOtherTabs,
   holdNextSaveForTest,
   duplicateDocument,
+  openStoredProject,
+  confirmAction,
 } from './persistence.js';
+import {
+  initNotes,
+  notesCommands,
+  notesCollectForSync,
+  notesSyncDirtyIds,
+  notesSaveConflictCopy,
+  notesApplyRemoteNote,
+  notesHasLocal,
+  notesLocalCounts,
+  notesKeepConflictCopy,
+  notesDiscardConflictCopy,
+  notesRefreshHome,
+} from './notes/index.js';
 import { activeDoc, mirrorDoc } from './docs.js';
 import {
   SIGNATURE_MAX_BYTES,
@@ -212,6 +227,12 @@ import {
   setStatusListener,
   syncNow,
   syncLibrary,
+  syncNotes,
+  conflictNoteIdOf,
+  fetchRemoteNote,
+  removeRemoteConflictCopy,
+  lookupRemoteProject,
+  markNotePulled,
   libraryStatus,
   pullIfRemoteNewer,
   markPulled,
@@ -724,7 +745,9 @@ async function refreshLibraryStatus() {
     return;
   }
   const total = await countLibraryProjects().catch(() => 0);
-  statusEl.textContent = `本机 ${total} 个工程 · 已同步 ${info.synced} 个`;
+  const noteCounts = await notesLocalCounts().catch(() => ({ notes: 0, conflicts: 0 }));
+  const notePart = noteCounts.notes ? ` · 笔记 ${noteCounts.notes} 篇 · 已同步 ${info.noteSynced || 0} 篇` : '';
+  statusEl.textContent = `本机 ${total} 个工程 · 已同步 ${info.synced} 个${notePart}${noteCounts.conflicts ? ` · 冲突副本 ${noteCounts.conflicts}` : ''}`;
   const summary = info.summary;
   const parts = [];
   if (summary) {
@@ -835,7 +858,84 @@ async function applyLibrarySync(out, { expectedSession, expectedRevision }) {
 }
 
 /**
- * Sync the whole project library against the active backend.
+ * Apply note sync results: first keep conflict copies locally, then land the
+ * remote main notes (with baseline only after a successful local write), and
+ * finally import remote conflict copies that this device has never seen.
+ */
+async function applyNotesSync(out) {
+  let imported = 0;
+  let updated = 0;
+  let conflicts = 0;
+  let remoteConflicts = 0;
+  let failed = 0;
+  const blocked = new Set();
+  for (const item of out.conflicts || []) {
+    if (!item || !item.conflictKey || !item.localBytes) {
+      if (item && item.noteId) { blocked.add(item.noteId); failed += 1; }
+      continue;
+    }
+    const saved = await notesSaveConflictCopy({
+      conflictKey: item.conflictKey,
+      noteId: item.noteId,
+      bytes: item.localBytes,
+    });
+    if (saved) conflicts += 1;
+    else {
+      blocked.add(item.noteId);
+      failed += 1;
+      diag('sync.note_conflict_save_failed', { enums: { provider: currentSyncProvider() } });
+    }
+  }
+  for (const item of out.applied || []) {
+    if (!item || !item.noteId || !item.bytes) continue;
+    if (blocked.has(item.noteId)) {
+      // The local version could not be kept as a conflict copy: leave the
+      // local main note untouched too, so nothing is silently lost.
+      failed += 1;
+      continue;
+    }
+    const res = await notesApplyRemoteNote({ noteId: item.noteId, bytes: item.bytes });
+    if (!res || !res.ok) {
+      failed += 1;
+      diag('sync.note_apply_failed', {
+        enums: { provider: currentSyncProvider(), error: (res && res.reason) || 'invalid' },
+      });
+      continue;
+    }
+    markNotePulled(
+      item.noteId,
+      item.title || '',
+      item.key || item.noteId,
+      item.sha || null,
+      res.hash || item.hash || null,
+      undefined,
+      'synced',
+      out.backendId
+    );
+    if (item.kind === 'import') imported += 1;
+    else updated += 1;
+  }
+  for (const file of out.remoteConflicts || []) {
+    const key = file && file.key;
+    const noteId = key ? conflictNoteIdOf(key) : null;
+    if (!key || !noteId) continue;
+    if (await notesHasLocal(key)) continue;
+    let pulled = null;
+    try {
+      pulled = await fetchRemoteNote(key);
+    } catch {
+      pulled = null;
+    }
+    if (!pulled || !pulled.ok || !pulled.bytes) continue;
+    const saved = await notesSaveConflictCopy({ conflictKey: key, noteId, bytes: pulled.bytes });
+    if (saved) remoteConflicts += 1;
+  }
+  if (imported || updated || conflicts || remoteConflicts) notesRefreshHome();
+  return { imported, updated, conflicts, remoteConflicts, failed };
+}
+
+/**
+ * Sync the whole project library + notes against the active backend.
  * The shell lists the local records, the controller plans and moves bytes,
  * and the shell applies what has to land in the local library.
  */
@@ -853,35 +953,77 @@ async function syncAllProjects({ confirm = false } = {}) {
   try {
     const projects = await listLibraryProjects();
     markOpenProjectDirty(projects);
+    const statusBefore = libraryStatus();
+    // First sync of projects or notes needs one confirmation for both sides,
+    // so preview both without writing either.
+    const needsConfirm = !confirm && (statusBefore.synced === 0 || !statusBefore.notesInitialized);
     const out = await syncLibrary({
       projects,
       confirm,
+      previewOnly: needsConfirm,
       libraryMeta: getLibraryMetaSnapshot(),
     });
-    if (out.action === 'preview') {
-      renderSyncPreview(out.preview);
-      const summary = out.summary || {};
+    let notesPayload = { notes: [], tombstones: [] };
+    try {
+      notesPayload = await notesCollectForSync({ dirtyIds: notesSyncDirtyIds() });
+    } catch (e) {
+      diagError('sync.notes_collect_failed', e, { enums: { provider } });
+    }
+    let notesOut = null;
+    let notesError = '';
+    try {
+      notesOut = await syncNotes({
+        notes: notesPayload.notes,
+        tombstones: notesPayload.tombstones,
+        confirm,
+        previewOnly: out.action === 'preview',
+      });
+    } catch (e) {
+      notesError = (e && e.message) || String(e);
+      diagError('sync.notes_failed', e, { enums: { provider }, nums: { ms: Math.round(performance.now() - started) } });
+    }
+    const projectsPreview = out.action === 'preview';
+    const notesPreview = notesOut && notesOut.action === 'preview';
+    if (projectsPreview || notesPreview) {
+      const items = [];
+      for (const item of out.preview || []) {
+        items.push({ name: `工程 · ${item.name}`, text: item.text });
+      }
+      for (const item of notesOut?.preview || []) {
+        items.push({ name: `笔记 · ${item.name}`, text: item.text });
+      }
+      renderSyncPreview(items);
       diag('sync.library_preview', {
         enums: { provider },
         nums: {
-          total: out.preview?.length || 0,
-          upload: summary.upload || 0,
-          download: summary.download || 0,
-          import: summary.import || 0,
-          conflict: summary.conflict || 0,
-          skip: summary.skip || 0,
+          total: items.length,
+          upload: out.summary?.upload || 0,
+          download: out.summary?.download || 0,
+          import: out.summary?.import || 0,
+          conflict: out.summary?.conflict || 0,
+          skip: out.summary?.skip || 0,
           localCount: out.localCount || 0,
+          noteUpload: notesOut?.summary?.upload || 0,
+          noteDownload: notesOut?.summary?.download || 0,
+          noteImport: notesOut?.summary?.import || 0,
+          noteConflict: notesOut?.summary?.conflict || 0,
+          noteLocalCount: notesOut?.localCount || 0,
         },
       });
       toast('首次同步需要确认');
       return;
     }
-    if (out.action === 'disabled') {
+    if (out.action === 'disabled' && (!notesOut || notesOut.action === 'disabled')) {
       toast('同步未配置');
       return;
     }
     hideSyncPreview();
-    const applied = await applyLibrarySync(out, { expectedSession, expectedRevision });
+    const applied = out.action === 'synced'
+      ? await applyLibrarySync(out, { expectedSession, expectedRevision })
+      : { imported: 0, updated: 0, conflicted: 0, deferred: 0 };
+    const notesApplied = notesOut && notesOut.action === 'synced'
+      ? await applyNotesSync(notesOut)
+      : { imported: 0, updated: 0, conflicts: 0, remoteConflicts: 0, failed: 0 };
     let libraryMetaApplied = false;
     if (out.libraryMeta?.merged) {
       libraryMetaApplied = applySyncedLibraryMeta(out.libraryMeta.merged);
@@ -891,12 +1033,15 @@ async function syncAllProjects({ confirm = false } = {}) {
       // gallery in place so an imported project shows up right away.
       await refreshProjectsList();
     }
-    const skippedTotal = out.skipped.length + applied.deferred;
+    const projectSkipped = out.skipped || [];
+    const noteSkipped = notesOut?.skipped || [];
+    const skippedTotal = projectSkipped.length + applied.deferred;
+    const noteUploaded = notesOut?.uploaded?.length || 0;
     diag('sync.library_done', {
       enums: { provider },
       nums: {
         total: projects.length,
-        uploaded: out.uploaded.length,
+        uploaded: (out.uploaded || []).length,
         downloaded: applied.updated,
         imported: applied.imported,
         conflicted: applied.conflicted,
@@ -904,24 +1049,45 @@ async function syncAllProjects({ confirm = false } = {}) {
         deferred: applied.deferred,
         ms: Math.round(performance.now() - started),
         metaError: out.libraryMeta?.error ? 1 : 0,
+        noteUploaded,
+        noteApplied: notesApplied.updated + notesApplied.imported,
+        noteConflicts: notesApplied.conflicts,
+        noteRemoteConflicts: notesApplied.remoteConflicts,
+        noteSkipped: noteSkipped.length,
+        noteFailed: notesApplied.failed,
       },
       bools: { metaApplied: libraryMetaApplied },
     });
     const parts = [];
-    if (out.uploaded.length) parts.push(`上传 ${out.uploaded.length}`);
+    if ((out.uploaded || []).length) parts.push(`上传 ${out.uploaded.length}`);
     if (applied.updated) parts.push(`拉取 ${applied.updated}`);
     if (applied.imported) parts.push(`导入 ${applied.imported}`);
     if (applied.conflicted) parts.push(`冲突 ${applied.conflicted}`);
     if (skippedTotal) {
-      const held = out.skipped.filter((row) => row.code === 'open-in-background').length + applied.deferred;
+      const held = projectSkipped.filter((row) => row.code === 'open-in-background').length + applied.deferred;
       parts.push(held
         ? `跳过 ${skippedTotal}（${held} 个在后台标签打开，关闭后再同步）`
         : `跳过 ${skippedTotal}`);
     }
+    if (noteUploaded) parts.push(`笔记上传 ${noteUploaded}`);
+    if (notesApplied.updated) parts.push(`笔记拉取 ${notesApplied.updated}`);
+    if (notesApplied.imported) parts.push(`笔记导入 ${notesApplied.imported}`);
+    if (notesApplied.conflicts) parts.push(`笔记冲突 ${notesApplied.conflicts}`);
+    if (notesApplied.remoteConflicts) parts.push(`导入冲突副本 ${notesApplied.remoteConflicts}`);
+    if (noteSkipped.length) parts.push(`笔记跳过 ${noteSkipped.length}`);
+    if (notesApplied.failed) parts.push(`笔记写入失败 ${notesApplied.failed}`);
     if (out.libraryMeta?.error) parts.push('分类归档未同步');
-    else if (out.libraryMeta?.merged && !libraryMetaApplied) parts.push('分类归档未写入本机');
+    if (out.libraryMeta && out.libraryMeta.merged && !libraryMetaApplied) parts.push('分类归档未写入本机');
     if (applied.failed) parts.push(`${applied.failed} 个工程未应用`);
-    toast(parts.length ? `同步完成：${parts.join(' · ')}` : '工程库已是最新');
+    const hasProjectWork = Boolean((out.uploaded || []).length || applied.updated || applied.imported
+      || applied.conflicted || skippedTotal || libraryMetaApplied);
+    const hasNoteWork = Boolean(noteUploaded || notesApplied.updated || notesApplied.imported
+      || notesApplied.conflicts || notesApplied.remoteConflicts || noteSkipped.length);
+    const baseMsg = parts.length
+      ? `同步完成：${parts.join(' · ')}`
+      : (hasProjectWork || hasNoteWork ? '同步完成' : '工程库与笔记已是最新');
+    if (notesError) toast(`${baseMsg}；笔记同步失败：${notesError}`);
+    else toast(baseMsg);
   } catch (e) {
     diagError('sync.library_failed', e, { enums: { provider }, nums: { ms: Math.round(performance.now() - started) } });
     toast(`同步失败：${e.message || e}`);
@@ -4770,6 +4936,7 @@ function wire() {
     { id: 'app.help', title: '帮助与反馈', group: '应用', run: () => openSettings('help', { detail: true }) },
     { id: 'app.about', title: '关于 Pixweft', group: '应用', run: () => openSettings('about', { detail: true }) },
   ];
+  commands.push(...notesCommands());
   commands.forEach(register);
 
   initDiagnosticsUi();
@@ -5483,6 +5650,293 @@ if (DEBUG) {
 
 let bootSessionGate = Promise.resolve();
 
+// ── Notes HostPort ────────────────────────────────────────────────────────
+// The notes module only sees this port; every project/IO concern stays here.
+let notesBooted = false;
+let activeNoteOverlay = null;
+
+function notesParseFrames(session) {
+  try {
+    const list = JSON.parse(session?.frames_json?.() || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function notesParseLayers(session) {
+  try {
+    const list = JSON.parse(session?.layers_json?.() || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function notesResolveFrameIndex(frames, ref) {
+  if (ref && typeof ref.frameId === 'string' && ref.frameId) {
+    const hit = frames.findIndex((f) => f && f.id === ref.frameId);
+    if (hit >= 0) return hit;
+  }
+  if (ref && Number.isInteger(ref.frameIndex) && ref.frameIndex >= 0 && ref.frameIndex < frames.length) {
+    return ref.frameIndex;
+  }
+  return -1;
+}
+
+function notesSessionForProject(projectId) {
+  const doc = activeDoc();
+  if (doc && doc.projectId === projectId && state.session) return { session: state.session, temp: null };
+  return null;
+}
+
+function notesNormalizePort(input) {
+  const text = typeof input === 'string' ? input : JSON.stringify(input);
+  try {
+    const meta = JSON.parse(note_normalize_meta_json(text));
+    return { json: meta.json, readOnly: Boolean(meta.readOnly) };
+  } catch (err) {
+    const raw = String(err && err.message ? err.message : err);
+    let payload = null;
+    const first = raw.indexOf('{');
+    const last = raw.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      try { payload = JSON.parse(raw.slice(first, last + 1)); } catch { /* plain error */ }
+    }
+    const e = new Error((payload && payload.message) || raw || '笔记校验失败');
+    e.code = (payload && payload.code) || 'invalid_schema';
+    throw e;
+  }
+}
+
+async function notesResolveRef(ref, { withThumbnail = false } = {}) {
+  const missing = { status: 'missing', currentName: null, canvasW: null, canvasH: null, frameIndex: null, updatedAt: null };
+  if (!ref || ref.kind !== 'snapshot' || !ref.projectId) return missing;
+  let rec = null;
+  try { rec = await store.loadProject(ref.projectId); } catch { rec = null; }
+  if (!rec) {
+    return { status: 'project-missing', currentName: null, canvasW: null, canvasH: null, frameIndex: null, updatedAt: null };
+  }
+  let session = notesSessionForProject(ref.projectId)?.session || null;
+  let temp = null;
+  if (!session) {
+    if (!rec.bytes) return { ...missing, currentName: rec.name || null };
+    try {
+      temp = Session.from_bytes(rec.bytes);
+      session = temp;
+    } catch {
+      return { ...missing, currentName: rec.name || null };
+    }
+  }
+  try {
+    const frames = notesParseFrames(session);
+    const layers = notesParseLayers(session);
+    const frameIndex = notesResolveFrameIndex(frames, ref);
+    let layerMissing = false;
+    let layerIndex = -1;
+    if (typeof ref.layerId === 'string' && ref.layerId) {
+      layerIndex = layers.findIndex((l) => l && l.id === ref.layerId);
+      layerMissing = layerIndex < 0;
+    }
+    const w = Number(session.canvas_width());
+    const h = Number(session.canvas_height());
+    const updatedAt = Number(rec.updatedAt) || null;
+    if (frameIndex < 0 || layerMissing) {
+      return {
+        status: 'missing',
+        currentName: rec.name || null,
+        canvasW: w,
+        canvasH: h,
+        frameIndex: frameIndex >= 0 ? frameIndex : null,
+        updatedAt,
+      };
+    }
+    let dataUrl = null;
+    if (withThumbnail) {
+      try {
+        const size = 96;
+        const rgba = layerIndex >= 0
+          ? session.layer_thumbnail(layerIndex, frameIndex, size)
+          : session.frame_thumbnail(frameIndex, size);
+        if (rgba && rgba.length) {
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const image = ctx.createImageData(size, size);
+          image.data.set(rgba);
+          ctx.putImageData(image, 0, 0);
+          dataUrl = canvas.toDataURL('image/png');
+        }
+      } catch { dataUrl = null; }
+    }
+    const stale = Number(ref.canvasW) !== w || Number(ref.canvasH) !== h;
+    return {
+      status: stale ? 'stale' : 'ok',
+      currentName: rec.name || null,
+      canvasW: w,
+      canvasH: h,
+      frameIndex,
+      updatedAt,
+      dataUrl,
+    };
+  } finally {
+    if (temp) {
+      try { temp.free(); } catch { /* ignore */ }
+    }
+  }
+}
+
+function notesCaptureSnapshot(kind = 'frame') {
+  const session = state.session;
+  const doc = activeDoc();
+  const projectId = doc && doc.projectId;
+  if (!session || !projectId) return null;
+  const frames = notesParseFrames(session);
+  if (!frames.length) return null;
+  const rawIdx = Number.isInteger(ui.frame) ? ui.frame : 0;
+  const frameIndex = Math.max(0, Math.min(frames.length - 1, rawIdx));
+  const frame = frames[frameIndex];
+  if (!frame || !frame.id) return null;
+  let layerId = null;
+  if (kind === 'layer') {
+    layerId = ui.layerId || null;
+    if (!layerId) return null;
+    if (!notesParseLayers(session).some((l) => l && l.id === layerId)) return null;
+  }
+  const canvasW = Number(session.canvas_width());
+  const canvasH = Number(session.canvas_height());
+  if (!(canvasW > 0 && canvasH > 0)) return null;
+  return {
+    projectId,
+    frameId: frame.id,
+    layerId,
+    frameIndex,
+    canvasW,
+    canvasH,
+    labelSnapshot: currentName() || '未命名工程',
+  };
+}
+
+async function notesOpenProject(projectId, target = {}) {
+  if (!projectId) return false;
+  let rec = null;
+  try { rec = await store.loadProject(projectId); } catch { rec = null; }
+  if (!rec) {
+    // Referenced project is not on this device yet: pull just this one from
+    // the configured sync backend, then open it.
+    if (!configStatus().configured) return false;
+    let pulled = null;
+    try { pulled = await lookupRemoteProject(projectId); } catch { pulled = null; }
+    if (!pulled || !pulled.ok || !pulled.exists || !pulled.bytes) return false;
+    let imported = null;
+    try { imported = await importRemoteToLibrary(pulled); } catch { imported = null; }
+    if (!imported) return false;
+    try { await refreshProjectsList(); } catch { /* best-effort */ }
+    try { rec = await store.loadProject(projectId); } catch { rec = null; }
+    if (!rec) return false;
+  }
+  const nowDoc = activeDoc();
+  if (!(nowDoc && nowDoc.projectId === projectId && state.session)) {
+    try { await openStoredProject(projectId); } catch { return false; }
+    const after = activeDoc();
+    if (!(after && after.projectId === projectId && state.session)) return false;
+  }
+  const dialog = $('#projects-dialog');
+  if (dialog) dialog.hidden = true;
+  playPageEnter();
+  const session = state.session;
+  const frames = notesParseFrames(session);
+  const layers = notesParseLayers(session);
+  let frameIndex = Number.isInteger(ui.frame) ? ui.frame : 0;
+  if (target && typeof target.frameId === 'string' && target.frameId) {
+    const hit = frames.findIndex((f) => f && f.id === target.frameId);
+    if (hit >= 0) frameIndex = hit;
+    else if (Number.isInteger(target.frameIndex)) frameIndex = target.frameIndex;
+  } else if (target && Number.isInteger(target.frameIndex)) {
+    frameIndex = target.frameIndex;
+  }
+  if (frames.length) frameIndex = Math.max(0, Math.min(frames.length - 1, frameIndex));
+  else frameIndex = 0;
+  try { selectFrame(frameIndex); } catch { /* best-effort */ }
+  if (target && typeof target.layerId === 'string' && target.layerId) {
+    if (layers.some((l) => l && l.id === target.layerId)) ui.layerId = target.layerId;
+  }
+  try { refreshLayers(); } catch { /* best-effort */ }
+  try { refreshTimeline(); } catch { /* best-effort */ }
+  return true;
+}
+
+/** Distinguish "not on this device" from "deleted" without blocking note open. */
+async function notesProbeProject(projectId) {
+  if (!projectId) return { status: 'unknown' };
+  try {
+    const rec = await store.loadProject(projectId);
+    if (rec) return { status: 'local' };
+  } catch { /* fall through to remote probe */ }
+  if (!configStatus().configured) return { status: 'unknown' };
+  let pulled = null;
+  try {
+    pulled = await lookupRemoteProject(projectId);
+  } catch {
+    pulled = null;
+  }
+  if (!pulled || !pulled.ok) return { status: 'unknown' };
+  return { status: pulled.exists ? 'not-here' : 'deleted' };
+}
+
+function notesHostPort() {
+  return {
+    resolveRef: (ref) => notesResolveRef(ref),
+    probeProject: (projectId) => notesProbeProject(projectId),
+    captureSnapshot: (kind) => notesCaptureSnapshot(kind),
+    renderThumbnail: async (ref) => {
+      try {
+        const info = await notesResolveRef(ref, { withThumbnail: true });
+        return info && info.dataUrl ? info.dataUrl : null;
+      } catch {
+        return null;
+      }
+    },
+    openProject: (projectId, target) => notesOpenProject(projectId, target || {}),
+    keepConflictCopy: async (conflictId) => {
+      const res = await notesKeepConflictCopy(conflictId);
+      if (res && res.ok && res.removedConflictKey) {
+        void removeRemoteConflictCopy(res.removedConflictKey).catch(() => { /* best-effort */ });
+      }
+      return res;
+    },
+    discardConflictCopy: async (conflictId) => {
+      const res = await notesDiscardConflictCopy(conflictId);
+      if (res && res.ok && res.removedConflictKey) {
+        void removeRemoteConflictCopy(res.removedConflictKey).catch(() => { /* best-effort */ });
+      }
+      return res;
+    },
+    registerOverlay: (handle) => {
+      activeNoteOverlay = handle;
+      return () => {
+        if (activeNoteOverlay === handle) activeNoteOverlay = null;
+      };
+    },
+    toast: (message) => toast(String(message)),
+    confirm: (opts) => confirmAction(opts || {}),
+    saveBytes: (bytes, filename, mime) => saveBytes(bytes, filename, mime),
+  };
+}
+
+async function initNotesHost() {
+  if (notesBooted) return;
+  notesBooted = true;
+  const layer = $('#notesLayer');
+  if (layer) {
+    layer.addEventListener('pixweft-notes-close', () => {
+      void activeNoteOverlay?.close?.();
+    });
+  }
+  await initNotes({ store, normalize: notesNormalizePort, host: notesHostPort() });
+}
+
 async function boot() {
   const bootStarted = performance.now();
   initDiagnostics({
@@ -5545,6 +5999,12 @@ async function boot() {
     } catch (e) {
       diagError('app.session_init_failed', e);
       throw e;
+    }
+    try {
+      await initNotesHost();
+    } catch (e) {
+      diagError('app.notes_init_failed', e);
+      console.error(e);
     }
     let loaded = false;
     try {

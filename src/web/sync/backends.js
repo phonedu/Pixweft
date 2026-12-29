@@ -8,6 +8,8 @@
 import {
   SYNC_API_BASE,
   SYNC_GITHUB_API_BASE,
+  SYNC_NOTES_DIR,
+  SYNC_NOTES_WEBDAV_DIR,
   SYNC_PROVIDER,
   SYNC_REMOTE_DIR,
 } from './config.js';
@@ -50,6 +52,18 @@ function defaultBase(kind) {
   return SYNC_API_BASE;
 }
 
+export function defaultNotesDir(provider, remoteDir = SYNC_REMOTE_DIR) {
+  if (provider === 'webdav') {
+    return `${normalizeRemoteDir(remoteDir)}/${SYNC_NOTES_WEBDAV_DIR}`;
+  }
+  return SYNC_NOTES_DIR;
+}
+
+export function notesDirFor(backend) {
+  const config = backend?.config || {};
+  return config.notesDir || defaultNotesDir(backend?.provider, config.remoteDir);
+}
+
 export function normalizeBackendConfig(provider, config = {}) {
   const kind = provider || SYNC_PROVIDER;
   if (kind === 'gitee' || kind === 'github') {
@@ -57,12 +71,15 @@ export function normalizeBackendConfig(provider, config = {}) {
       repo: normalizeRepo(config.repo),
       base: String(config.base || defaultBase(kind)).replace(/\/+$/, ''),
       remoteDir: normalizeRemoteDir(config.remoteDir),
+      notesDir: normalizeRemoteDir(config.notesDir, SYNC_NOTES_DIR),
     };
   }
   if (kind === 'webdav') {
+    const remoteDir = normalizeRemoteDir(config.remoteDir);
     return {
       repo: normalizeWebDavUrl(config.repo),
-      remoteDir: normalizeRemoteDir(config.remoteDir),
+      remoteDir,
+      notesDir: normalizeRemoteDir(config.notesDir, `${remoteDir}/${SYNC_NOTES_WEBDAV_DIR}`),
     };
   }
   throw new SyncError(SYNC_ERROR.INVALID, `未知同步提供方：${kind}`);
@@ -71,11 +88,14 @@ export function normalizeBackendConfig(provider, config = {}) {
 export function backendIdFor(provider, config) {
   const kind = provider || SYNC_PROVIDER;
   const remoteDir = String(config.remoteDir || SYNC_REMOTE_DIR).replace(/^\/+|\/+$/g, '') || SYNC_REMOTE_DIR;
+  const fallbackNotesDir = defaultNotesDir(kind, remoteDir);
+  const notesDir = String(config.notesDir || fallbackNotesDir).replace(/^\/+|\/+$/g, '') || fallbackNotesDir;
+  const notesSuffix = notesDir === fallbackNotesDir ? '' : `;notes=${notesDir}`;
   if (kind === 'webdav') {
     const url = normalizeWebDavUrl(config.repo);
     let id = `webdav:${url}`;
     if (remoteDir !== SYNC_REMOTE_DIR) id += `#${remoteDir}`;
-    return id;
+    return id + notesSuffix;
   }
   if (kind !== 'gitee' && kind !== 'github') {
     throw new SyncError(SYNC_ERROR.INVALID, `未知同步提供方：${kind}`);
@@ -85,7 +105,7 @@ export function backendIdFor(provider, config) {
   let id = `${kind}:${repo}`;
   if (base !== defaultBase(kind)) id += `@${base}`;
   if (remoteDir !== SYNC_REMOTE_DIR) id += `#${remoteDir}`;
-  return id;
+  return id + notesSuffix;
 }
 
 export function makeBackend(provider, config = {}) {
@@ -96,6 +116,8 @@ export function makeBackend(provider, config = {}) {
     provider: kind,
     config: normalized,
     baselines: {},
+    noteBaselines: {},
+    notesInitialized: false,
     lastRun: null,
   };
 }

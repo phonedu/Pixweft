@@ -8,6 +8,8 @@ export const SYNC_PROVIDER = 'gitee';
 export const SYNC_API_BASE = 'https://gitee.com/api/v5';
 export const SYNC_GITHUB_API_BASE = 'https://api.github.com';
 export const SYNC_REMOTE_DIR = 'projects';
+export const SYNC_NOTES_DIR = 'notes';
+export const SYNC_NOTES_WEBDAV_DIR = '_notes';
 export const SYNC_LIBRARY_META_FILE = 'library.json';
 export const SYNC_LIBRARY_META_MAX_BYTES = 256 * 1024;
 
@@ -15,6 +17,9 @@ export const SYNC_LIBRARY_META_MAX_BYTES = 256 * 1024;
 // was checked against a real private repository.
 // Larger projects must fail closed with a readable message.
 export const SYNC_MAX_BYTES = 2 * 1024 * 1024;
+// Note documents are capped at 256 KiB by the note contract; keeping the
+// transport cap equal makes an oversized remote fail closed before import.
+export const SYNC_NOTES_MAX_BYTES = 256 * 1024;
 
 export const SYNC_TIMEOUT_MS = 15000;
 export const SYNC_PUSH_DEBOUNCE_MS = 3000;

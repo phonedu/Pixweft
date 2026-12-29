@@ -44,6 +44,8 @@ const datePattern = /20\d\d-\d\d-\d\d/;
 for (const file of tracked) {
   if (/\.(png|jpg|jpeg|gif|webp|ico|icns|jar|wasm|zip|pxproj|pdf|aseprite|mp4|webm|apng)$/i.test(file)) continue;
   if (file === "package-lock.json") continue;
+  // Vendored third-party source is checked by its upstream license/version, not this repo's wording gate.
+  if (file.startsWith("src/web/vendor/")) continue;
   const body = readFileSync(path.join(ROOT, file), "utf8");
   for (const [why, re] of forbiddenGlobal) {
     const match = re.exec(body);

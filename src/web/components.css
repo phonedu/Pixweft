@@ -1745,6 +1745,25 @@ html[data-layout="desktop"] #statusbar {
 #library-move-dialog[hidden],
 #canvas-dialog[hidden] { display: none; }
 
+/* The wide-home grid sets explicit display values on library sections that
+   the notes segment parks with [hidden]; keep hidden authoritative. */
+#projects-list[hidden],
+#home-lib .lib-chips-wrap[hidden],
+#home-lib .home-more[hidden],
+#selBar[hidden] { display: none !important; }
+
+/* The notes library is its own view: drop the project sidebar and preview. */
+#projects-dialog.home[data-notes-active="1"] .dialog.gallery.home-shell {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "head"
+    "lib";
+}
+#projects-dialog.home[data-notes-active="1"] #home-sidebar,
+#projects-dialog.home[data-notes-active="1"] #home-inspector {
+  display: none;
+}
+
 #projects-dialog .dialog,
 #loss-dialog .dialog,
 #settings-dialog .dialog,
@@ -2805,6 +2824,12 @@ button.project-name { appearance: none; -webkit-appearance: none; border: 0; bac
   box-shadow: var(--shadow-float);
   z-index: 73;
 }
+/* The full-screen notes editor is a modal overlay above Home; keep the
+   mobile navigation capsule out of its way (and out of its touch targets). */
+#notesLayer:not([hidden]) ~ #home-nav.home-capsule {
+  display: none;
+}
+
 .home-capsule-indicator {
   position: absolute;
   top: 4px;

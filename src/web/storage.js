@@ -4,12 +4,15 @@
 // Cloudflare Worker) can be dropped in by implementing the same four methods.
 
 const DB_NAME = 'pixeltool';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 const STORE = 'projects';
 const META = 'projectMeta';
 const SNAPSHOTS = 'snapshots';
 const THEMES = 'themes';
 const THEME_ASSETS = 'themeAssets';
+const NOTES = 'notes';
+const NOTE_SNAPSHOTS = 'noteSnapshots';
+const NOTE_TOMBSTONES = 'noteTombstones';
 const SNAPSHOT_SLOTS = 3;
 /// Snapshots are a fallback; do not triple the quota for very large projects.
 const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
@@ -37,6 +40,18 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains(THEME_ASSETS)) {
         db.createObjectStore(THEME_ASSETS, { keyPath: 'id' });
+      }
+      // v7: project notes live in their own stores, never inside `.pxproj`.
+      // `notes` is the durable note record, `noteSnapshots` is a derived cache
+      // keyed by globally unique refId, `noteTombstones` blocks sync revive.
+      if (!db.objectStoreNames.contains(NOTES)) {
+        db.createObjectStore(NOTES, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(NOTE_SNAPSHOTS)) {
+        db.createObjectStore(NOTE_SNAPSHOTS, { keyPath: 'refId' });
+      }
+      if (!db.objectStoreNames.contains(NOTE_TOMBSTONES)) {
+        db.createObjectStore(NOTE_TOMBSTONES, { keyPath: 'noteId' });
       }
       if ((event.oldVersion || 0) < 3 && db.objectStoreNames.contains(STORE)) {
         const tx = req.transaction;
@@ -366,12 +381,21 @@ export async function removeProject(id) {
   await new Promise((resolve, reject) => {
     let tx;
     try {
-      tx = db.transaction([STORE, META], 'readwrite', { durability: 'strict' });
+      tx = db.transaction([STORE, META, NOTE_SNAPSHOTS], 'readwrite', { durability: 'strict' });
     } catch {
-      tx = db.transaction([STORE, META], 'readwrite');
+      tx = db.transaction([STORE, META, NOTE_SNAPSHOTS], 'readwrite');
     }
     tx.objectStore(STORE).delete(id);
     tx.objectStore(META).delete(id);
+    // Note snapshot thumbnails derive from project pixels; a permanently
+    // deleted project invalidates its cached thumbnails (notes stay).
+    const snaps = tx.objectStore(NOTE_SNAPSHOTS);
+    const all = snaps.getAll();
+    all.onsuccess = () => {
+      for (const snap of all.result || []) {
+        if (snap.projectId === id) snaps.delete(snap.refId);
+      }
+    };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
@@ -566,6 +590,267 @@ export async function garbageCollectThemeAssets() {
           if (!used.has(key)) tx.objectStore(THEME_ASSETS).delete(key);
         }
       };
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+// ---------- project notes (v7) ----------
+// Notes are a standalone library: they do not live in `.pxproj`, are never
+// keyed by project, and have their own three stores. `noteSnapshots` is a
+// derived cache (refId is a globally unique UUID) and `noteTombstones` only
+// exists to stop a later sync pull from reviving a note deleted on this device.
+
+function txStores(db, names, mode) {
+  try {
+    return db.transaction(names, mode, { durability: 'strict' });
+  } catch {
+    return db.transaction(names, mode);
+  }
+}
+
+/** Lightweight note list metadata; never deserializes `doc`. */
+export async function listNotes() {
+  const all = await run(NOTES, 'readonly', (store) => store.getAll());
+  return (all || [])
+    .map((rec) => ({
+      id: rec.id,
+      title: rec.title || '',
+      excerpt: rec.excerpt || '',
+      fallbackTitle: rec.fallbackTitle || '',
+      createdAt: rec.createdAt || rec.updatedAt || 0,
+      updatedAt: rec.updatedAt || 0,
+      refs: Array.isArray(rec.refs) ? rec.refs : [],
+      conflict: Boolean(rec.conflict),
+      conflictOf: rec.conflictOf || null,
+    }))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+/** @returns {Promise<object | null>} full record including canonical `doc` JSON */
+export async function loadNote(id) {
+  if (!id) return null;
+  const rec = await run(NOTES, 'readonly', (store) => store.get(id));
+  return rec || null;
+}
+
+/**
+ * Save a note record with the same `expectedUpdatedAt` multi-tab guard as
+ * `saveProject`. Returns the authoritative `updatedAt`.
+ * Also removes snapshot cache rows this note no longer references.
+ */
+export async function saveNote(record, expectedUpdatedAt = null) {
+  if (!record || !record.id) throw new Error('笔记缺少 id');
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTES, NOTE_SNAPSHOTS], 'readwrite');
+    const notes = tx.objectStore(NOTES);
+    const snaps = tx.objectStore(NOTE_SNAPSHOTS);
+    let updatedAt = 0;
+    const read = notes.get(record.id);
+    read.onsuccess = () => {
+      const existing = read.result;
+      const conflict =
+        expectedUpdatedAt === 'absent'
+          ? Boolean(existing)
+          : expectedUpdatedAt !== null &&
+            (!existing || existing.updatedAt !== expectedUpdatedAt);
+      if (conflict) {
+        const error = new Error('笔记已在其他标签页修改');
+        error.conflict = true;
+        reject(error);
+        try { tx.abort(); } catch { /* already aborting */ }
+        return;
+      }
+      const previous = existing?.updatedAt || 0;
+      // Notes callers normalize `doc.updatedAt` to at least `previous + 1`
+      // before saving, so the row stamp and the canonical JSON timestamp stay
+      // identical. The max() is only a defensive monotonic fallback.
+      updatedAt = Math.max(Number(record.updatedAt) || 0, previous + 1);
+      const createdAt = existing?.createdAt ?? record.createdAt ?? updatedAt;
+      const refs = Array.isArray(record.refs) ? record.refs : [];
+      const rec = {
+        ...(existing || {}),
+        ...record,
+        id: record.id,
+        title: typeof record.title === 'string' ? record.title : '',
+        excerpt: typeof record.excerpt === 'string' ? record.excerpt : '',
+        createdAt,
+        updatedAt,
+        refs,
+        doc: record.doc,
+      };
+      notes.put(rec);
+      const keep = new Set(refs.map((r) => r && r.id).filter(Boolean));
+      const all = snaps.getAll();
+      all.onsuccess = () => {
+        for (const snap of all.result || []) {
+          if (snap.noteId === record.id && !keep.has(snap.refId)) snaps.delete(snap.refId);
+        }
+      };
+    };
+    tx.oncomplete = () => resolve(updatedAt);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Save a read-only conflict copy row. Never collides with a normal note id. */
+export async function saveConflictCopy(record) {
+  if (!record || !record.id || !record.conflictOf) throw new Error('冲突副本缺少 id');
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTES], 'readwrite');
+    const notes = tx.objectStore(NOTES);
+    const read = notes.get(record.id);
+    read.onsuccess = () => {
+      const existing = read.result;
+      const createdAt = existing?.createdAt ?? (Number(record.createdAt) || Number(record.updatedAt) || Date.now());
+      const previous = existing?.updatedAt || 0;
+      // Overwriting the same conflict copy stays monotonic (max(now, previous+1)).
+      const updatedAt = Math.max(Number(record.updatedAt) || 0, previous + 1);
+      notes.put({
+        ...record,
+        id: record.id,
+        conflict: true,
+        conflictOf: record.conflictOf,
+        title: typeof record.title === 'string' ? record.title : '',
+        excerpt: typeof record.excerpt === 'string' ? record.excerpt : '',
+        fallbackTitle: typeof record.fallbackTitle === 'string' ? record.fallbackTitle : '',
+        createdAt,
+        updatedAt,
+        refs: Array.isArray(record.refs) ? record.refs : [],
+      });
+    };
+    tx.oncomplete = () => resolve(record.id);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Delete a note locally: remove record + its snapshot cache, write a tombstone. */
+export async function removeNote(id) {
+  if (!id) return;
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTES, NOTE_SNAPSHOTS, NOTE_TOMBSTONES], 'readwrite');
+    tx.objectStore(NOTES).delete(id);
+    const tombstones = tx.objectStore(NOTE_TOMBSTONES);
+    const readTomb = tombstones.get(id);
+    readTomb.onsuccess = () => {
+      const prev = readTomb.result || {};
+      tombstones.put({ ...prev, noteId: id, deletedAt: Date.now() });
+    };
+    const all = tx.objectStore(NOTE_SNAPSHOTS).getAll();
+    all.onsuccess = () => {
+      for (const snap of all.result || []) {
+        if (snap.noteId === id) tx.objectStore(NOTE_SNAPSHOTS).delete(snap.refId);
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export async function listNoteTombstones() {
+  return (await run(NOTE_TOMBSTONES, 'readonly', (store) => store.getAll())) || [];
+}
+
+export async function getNoteTombstone(noteId) {
+  if (!noteId) return null;
+  return (await run(NOTE_TOMBSTONES, 'readonly', (store) => store.get(noteId))) || null;
+}
+
+export async function saveNoteTombstone(tombstone) {
+  if (!tombstone || !tombstone.noteId) throw new Error('墓碑缺少 noteId');
+  await run(NOTE_TOMBSTONES, 'readwrite', (store) => store.put(tombstone));
+  return tombstone;
+}
+
+export async function removeNoteTombstone(noteId) {
+  if (!noteId) return;
+  await run(NOTE_TOMBSTONES, 'readwrite', (store) => store.delete(noteId));
+}
+
+// ---------- derived note snapshot thumbnails ----------
+// keyPath `refId` (globally unique UUID). Cache rows are discardable and never
+// enter NoteDoc, sync or backup.
+
+export async function getNoteSnapshot(refId) {
+  if (!refId) return null;
+  return (await run(NOTE_SNAPSHOTS, 'readonly', (store) => store.get(refId))) || null;
+}
+
+/** Bulk read by refId; returns a plain object keyed by refId. */
+export async function getNoteSnapshots(refIds = []) {
+  const ids = Array.from(new Set((refIds || []).filter(Boolean)));
+  if (!ids.length) return {};
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTE_SNAPSHOTS], 'readonly');
+    const store = tx.objectStore(NOTE_SNAPSHOTS);
+    const out = {};
+    for (const id of ids) {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (req.result) out[id] = req.result;
+      };
+    }
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export async function listNoteSnapshots(filter = {}) {
+  const all = (await run(NOTE_SNAPSHOTS, 'readonly', (store) => store.getAll())) || [];
+  return all.filter((rec) =>
+    (!filter.noteId || rec.noteId === filter.noteId) &&
+    (!filter.projectId || rec.projectId === filter.projectId));
+}
+
+/** May reject with QuotaExceededError; callers degrade to a placeholder. */
+export async function saveNoteSnapshot(record) {
+  if (!record || !record.refId) throw new Error('快照缓存缺少 refId');
+  await run(NOTE_SNAPSHOTS, 'readwrite', (store) => store.put(record));
+  return record;
+}
+
+export async function removeNoteSnapshot(refId) {
+  if (!refId) return;
+  await run(NOTE_SNAPSHOTS, 'readwrite', (store) => store.delete(refId));
+}
+
+export async function removeNoteSnapshotsByNote(noteId) {
+  if (!noteId) return;
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTE_SNAPSHOTS], 'readwrite');
+    const store = tx.objectStore(NOTE_SNAPSHOTS);
+    const all = store.getAll();
+    all.onsuccess = () => {
+      for (const snap of all.result || []) if (snap.noteId === noteId) store.delete(snap.refId);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export async function removeNoteSnapshotsByProject(projectId) {
+  if (!projectId) return;
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTE_SNAPSHOTS], 'readwrite');
+    const store = tx.objectStore(NOTE_SNAPSHOTS);
+    const all = store.getAll();
+    all.onsuccess = () => {
+      for (const snap of all.result || []) {
+        if (snap.projectId === projectId) store.delete(snap.refId);
+      }
     };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);

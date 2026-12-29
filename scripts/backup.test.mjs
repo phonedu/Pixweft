@@ -20,6 +20,7 @@ import { readStoredZip, storeZip } from '../src/web/zip.js';
 
 const enc = (text) => new TextEncoder().encode(text);
 const dec = (bytes) => new TextDecoder().decode(bytes);
+const NOTE_UUID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 function projectZip(name, bytes = name) {
   return storeZip([{ name: 'manifest.json', data: enc(JSON.stringify({ name })) }]);
@@ -134,12 +135,32 @@ test('backup archive parser accepts legacy and new project manifests', () => {
 
   const modern = backupZip({
     format: BACKUP_FORMAT,
-    kind: BACKUP_KIND,
-    version: BACKUP_VERSION,
+    kind: 'projects',
+    version: 1,
     projects: [{ name: 'A', file: 'A.pxproj' }],
   }, [['A.pxproj', bytesA]]);
   const parsedModern = parseBackupArchive(modern);
   assert.equal(parsedModern.projects[0].name, 'A');
+  assert.deepEqual(parsedModern.notes, []);
+
+  const noteId = '11111111-1111-4111-8111-111111111111';
+  const full = backupZip({
+    format: BACKUP_FORMAT,
+    kind: BACKUP_KIND,
+    version: BACKUP_VERSION,
+    exportedAt: 456,
+    projects: [{ id: 'p1', name: 'A', file: 'A.pxproj', updatedAt: 1 }],
+    notes: [{ id: noteId, title: '笔记一', file: `notes/${noteId}.json`, updatedAt: 9 }],
+  }, [['A.pxproj', bytesA], [`notes/${noteId}.json`, enc(`{"id":"${noteId}"}`)]]);
+  const parsedFull = parseBackupArchive(full);
+  assert.equal(parsedFull.version, 2);
+  assert.equal(parsedFull.kind, 'full');
+  assert.equal(parsedFull.exportedAt, 456);
+  assert.equal(parsedFull.projects.length, 1);
+  assert.equal(parsedFull.notes.length, 1);
+  assert.equal(parsedFull.notes[0].id, noteId);
+  assert.equal(parsedFull.notes[0].title, '笔记一');
+  assert.equal(dec(parsedFull.notes[0].bytes), `{"id":"${noteId}"}`);
 
   const singleProject = projectZip('single');
   assert.equal(isBackupArchive(singleProject), false);
@@ -149,9 +170,15 @@ test('backup archive parser accepts legacy and new project manifests', () => {
 test('backup archive parser rejects malformed manifests and unsafe members', () => {
   const bytes = projectZip('A');
   const cases = [
-    [{ version: 2, projects: [{ file: 'A.pxproj', name: 'A' }] }, /备份版本/],
+    [{ version: 3, projects: [{ file: 'A.pxproj', name: 'A' }] }, /备份版本/],
     [{ format: 'other', version: 1, projects: [{ file: 'A.pxproj', name: 'A' }] }, /不是 Pixweft/],
     [{ kind: 'full', version: 1, projects: [] }, /全量应用备份/],
+    [{ kind: 'projects', version: 2, projects: [] }, /不支持的备份类型/],
+    [{ version: 2, kind: 'full', projects: [] }, /缺少笔记清单/],
+    [{ version: 2, kind: 'full', projects: [], notes: [{ id: NOTE_UUID, file: `notes/../${NOTE_UUID}.json` }] }, /笔记文件名无效/],
+    [{ version: 2, kind: 'full', projects: [], notes: [{ id: NOTE_UUID, file: 'notes/22222222-2222-4222-8222-222222222222.json' }] }, /笔记文件名无效/],
+    [{ version: 2, kind: 'full', projects: [], notes: [{ id: 'bad id', file: 'notes/bad id.json' }] }, /笔记 id 无效/],
+    [{ version: 2, kind: 'full', projects: [], notes: [{ id: 'note-1', file: 'notes/note-1.json' }] }, /笔记 id 无效/],
     [{ version: 1 }, /缺少工程清单/],
     [{ version: 1, projects: [{ file: '../A.pxproj', name: 'A' }] }, /文件名无效/],
     [{ version: 1, projects: [{ file: 'Missing.pxproj', name: 'A' }] }, /缺少工程文件/],
@@ -163,6 +190,33 @@ test('backup archive parser rejects malformed manifests and unsafe members', () 
       : [];
     assert.throws(() => parseBackupArchive(backupZip(manifest, entries)), pattern);
   }
+  assert.throws(() => parseBackupArchive(backupZip({
+    version: 2,
+    kind: 'full',
+    projects: [],
+    notes: [{ id: NOTE_UUID, file: `notes/${NOTE_UUID}.json` }],
+  }, [])), /缺少笔记文件/);
+  assert.throws(() => parseBackupArchive(storeZip([
+    { name: 'backup.json', data: enc(JSON.stringify({
+      format: BACKUP_FORMAT,
+      kind: 'full',
+      version: 2,
+      projects: [],
+      notes: [
+        { id: NOTE_UUID, file: `notes/${NOTE_UUID}.json` },
+        { id: NOTE_UUID.toUpperCase(), file: `notes/${NOTE_UUID.toUpperCase()}.json` },
+      ],
+    })) },
+    { name: `notes/${NOTE_UUID}.json`, data: enc('{}') },
+    { name: `notes/${NOTE_UUID.toUpperCase()}.json`, data: enc('{}') },
+  ])), /笔记文件名重复/);
+  assert.throws(() => parseBackupArchive(backupZip({
+    format: BACKUP_FORMAT,
+    kind: 'full',
+    version: 2,
+    projects: [],
+    notes: [],
+  }, [['notes/extra.json', enc('{}')]])), /未列出的文件/);
   const withExtra = storeZip([
     { name: 'backup.json', data: enc(JSON.stringify({ version: 1, projects: [{ file: 'A.pxproj', name: 'A' }] })) },
     { name: 'A.pxproj', data: bytes },
@@ -234,7 +288,7 @@ test('backup export names stay importable and export bounds match the importer',
   }
   const file = backupProjectFileName('v1..v2');
   const archive = backupZip(
-    { format: BACKUP_FORMAT, kind: BACKUP_KIND, version: BACKUP_VERSION, projects: [{ id: 'p1', name: 'v1..v2', file, updatedAt: 1 }] },
+    { format: BACKUP_FORMAT, kind: BACKUP_KIND, version: BACKUP_VERSION, projects: [{ id: 'p1', name: 'v1..v2', file, updatedAt: 1 }], notes: [] },
     [[file, enc('project-bytes')]],
   );
   const parsed = parseBackupArchive(archive);
@@ -262,7 +316,7 @@ test('backup export names stay importable and export bounds match the importer',
     const file = backupProjectFileName(bad);
     assert.ok(!file.includes('..') && !file.includes('\u0000') && file.length <= 255, `unsafe name: ${bad}`);
     const zip = backupZip(
-      { format: BACKUP_FORMAT, kind: BACKUP_KIND, version: BACKUP_VERSION, projects: [{ id: 'p1', name: bad, file, updatedAt: 1 }] },
+      { format: BACKUP_FORMAT, kind: BACKUP_KIND, version: BACKUP_VERSION, projects: [{ id: 'p1', name: bad, file, updatedAt: 1 }], notes: [] },
       [[file, enc('x')]],
     );
     assert.doesNotThrow(() => parseBackupArchive(zip), `importer rejected export name for ${JSON.stringify(bad)}`);

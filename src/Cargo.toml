@@ -6,6 +6,7 @@ members = [
   "crates/pixel-render",
   "crates/pixel-io",
   "crates/pixel-tools",
+  "crates/pixel-notes",
   "crates/pixel-wasm",
   "crates/pixel-qa",
   "crates/pixel-ai",

@@ -9,13 +9,14 @@
     "check:privacy": "node scripts/check-privacy.mjs",
     "check:public-face": "node scripts/check-public-face.mjs",
     "check:web": "node scripts/check-web.mjs",
+    "check:notes": "node scripts/check-notes.mjs",
     "check:ui-doc": "node scripts/check-ui-doc.mjs",
     "check:ui-raw": "node scripts/check-ui-raw.mjs",
-    "test:sync": "node --experimental-default-type=module --test scripts/sync-provider.test.mjs scripts/sync-core.test.mjs scripts/sync-matrix.test.mjs scripts/sync-library.test.mjs scripts/sync-github.test.mjs scripts/sync-security.test.mjs scripts/sync-webdav.test.mjs",
+    "test:sync": "node --experimental-default-type=module --test scripts/sync-provider.test.mjs scripts/sync-core.test.mjs scripts/sync-matrix.test.mjs scripts/sync-library.test.mjs scripts/sync-github.test.mjs scripts/sync-security.test.mjs scripts/sync-webdav.test.mjs scripts/sync-notes.test.mjs",
     "test:themes": "node --experimental-default-type=module --test scripts/themes.test.mjs",
     "test:diagnostics": "node --experimental-default-type=module --test scripts/diagnostics.test.mjs",
     "test:theme-repo": "node --experimental-default-type=module --test scripts/theme-repo.test.mjs",
-    "test:persistence": "node --experimental-default-type=module --test scripts/persistence.test.mjs scripts/save-coordinator.test.mjs scripts/export-policy.test.mjs scripts/delivery.test.mjs scripts/publish.test.mjs scripts/backup.test.mjs scripts/folder-import.test.mjs scripts/project-copies.test.mjs",
+    "test:persistence": "node --experimental-default-type=module --test scripts/persistence.test.mjs scripts/save-coordinator.test.mjs scripts/export-policy.test.mjs scripts/delivery.test.mjs scripts/publish.test.mjs scripts/backup.test.mjs scripts/folder-import.test.mjs scripts/project-copies.test.mjs scripts/notes-write-paths.test.mjs",
     "test:release": "node --experimental-default-type=module --test scripts/release-artifacts.test.mjs",
     "test:ai": "cd src && cargo build -p pixel-ai && cd .. && node scripts/pixel-ai-eval.mjs",
     "test:mcp-install": "node --experimental-default-type=module --test scripts/mcp-install.test.mjs",
@@ -25,7 +26,7 @@
     "mcp:uninstall": "node scripts/mcp-install.mjs uninstall",
     "check:commands": "node scripts/check-commands.mjs",
     "check:rust": "cd src && cargo fmt --all -- --check && cargo clippy --workspace --exclude pixel-desktop --all-targets -- -D warnings && cargo build -p pixel-cli && cargo test --workspace --exclude pixel-desktop && cargo check -p pixel-wasm --target wasm32-unknown-unknown",
-    "check": "npm run check:docs && npm run check:privacy && npm run check:public-face && npm run check:web && npm run check:desktop:static && npm run check:release && npm run check:ui-doc && npm run check:ui-raw && npm run test:sync && npm run test:themes && npm run test:diagnostics && npm run test:theme-repo && npm run test:persistence && npm run test:release && npm run test:mcp-install && npm run test:ai && npm run check:commands && npm run check:rust",
+    "check": "npm run check:docs && npm run check:privacy && npm run check:public-face && npm run check:web && npm run check:notes && npm run check:desktop:static && npm run check:release && npm run check:ui-doc && npm run check:ui-raw && npm run test:sync && npm run test:themes && npm run test:diagnostics && npm run test:theme-repo && npm run test:persistence && npm run test:release && npm run test:mcp-install && npm run test:ai && npm run check:commands && npm run check:rust",
     "check:full": "npm run check && npm run test:e2e",
     "build:web": "cd src && wasm-pack build crates/pixel-wasm --target web --out-dir ../../web/pkg",
     "serve:web": "node scripts/serve-web.mjs",
@@ -39,10 +40,19 @@
     "release:verify": "node scripts/release-artifacts.mjs verify dist",
     "release:notes": "node scripts/release-notes.mjs --out dist/RELEASE_NOTES.md",
     "tauri": "tauri",
-    "build:android": "npm run build:web && tauri android build --apk --target aarch64 --config src/crates/pixel-desktop/tauri.conf.json && node scripts/package-android.mjs"
+    "build:android": "npm run build:web && tauri android build --apk --target aarch64 --config src/crates/pixel-desktop/tauri.conf.json && node scripts/package-android.mjs",
+    "vendor:lexical": "node scripts/vendor-lexical.mjs"
   },
   "devDependencies": {
+    "@lexical/code": "0.54.0",
+    "@lexical/extension": "0.54.0",
+    "@lexical/history": "0.54.0",
+    "@lexical/link": "0.54.0",
+    "@lexical/list": "0.54.0",
+    "@lexical/rich-text": "0.54.0",
     "@tauri-apps/cli": "^2.13.1",
+    "esbuild": "0.28.2",
+    "lexical": "0.54.0",
     "playwright": "^1.66.1"
   }
 }

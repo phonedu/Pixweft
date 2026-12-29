@@ -81,6 +81,7 @@ export function createGithubProvider({
   base = SYNC_GITHUB_API_BASE,
   fetchImpl = globalThis.fetch,
   remoteDir = SYNC_REMOTE_DIR,
+  ext = '.pxproj',
   maxBytes = SYNC_MAX_BYTES,
   timeoutMs = SYNC_TIMEOUT_MS,
 } = {}) {
@@ -90,6 +91,9 @@ export function createGithubProvider({
   if (!token) throw new SyncError(SYNC_ERROR.AUTH, '缺少访问令牌');
   if (typeof fetchImpl !== 'function') {
     throw new SyncError(SYNC_ERROR.NETWORK, '当前环境没有 fetch');
+  }
+  if (!/^\.[A-Za-z0-9]{1,16}$/.test(ext)) {
+    throw new SyncError(SYNC_ERROR.INVALID, '同步文件扩展名非法');
   }
 
   const root = `${base}/repos/${repoPath(repo)}/contents`;
@@ -118,7 +122,7 @@ export function createGithubProvider({
 
   function fileUrl(key) {
     if (!ID_RE.test(key)) throw new SyncError(SYNC_ERROR.REMOTE, '同步 key 含非法字符');
-    return `${dirUrl}/${encodeURIComponent(`${key}.pxproj`)}`;
+    return `${dirUrl}/${encodeURIComponent(`${key}${ext}`)}`;
   }
 
   /** Create the remote directory once; a failure is not fatal for the sync. */
@@ -145,14 +149,13 @@ export function createGithubProvider({
     const body = await res.json();
     if (!Array.isArray(body)) return [];
     return body
-      .filter((item) => item && item.type === 'file' && String(item.name).endsWith('.pxproj'))
-      .map((item) => ({
-        id: String(item.name).slice(0, -'.pxproj'.length),
-        key: String(item.name).slice(0, -'.pxproj'.length),
-        name: item.name,
-        sha: item.sha,
-        size: item.size,
-      }));
+      .filter((item) => item && item.type === 'file'
+        && String(item.name).endsWith(ext)
+        && String(item.name) !== SYNC_LIBRARY_META_FILE)
+      .map((item) => {
+        const key = String(item.name).slice(0, -ext.length);
+        return { id: key, key, name: item.name, sha: item.sha, size: item.size };
+      });
   }
 
   async function get(key) {
@@ -272,5 +275,5 @@ export function createGithubProvider({
     provider: 'github',
   });
 
-  return { list, get, put, remove, getLibraryMeta, putLibraryMeta, probe, capabilities, repo, dir: remoteDir };
+  return { list, get, put, remove, getLibraryMeta, putLibraryMeta, probe, capabilities, repo, dir: remoteDir, ext };
 }

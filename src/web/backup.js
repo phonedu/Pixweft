@@ -3,22 +3,37 @@
 // Backups are regular .zip archives with stored entries:
 //   backup.json
 //   <project files>.pxproj
+//   notes/<noteId>.json            (full backups only)
 //
-// `backup.json` keeps the legacy `{ version: 1, exportedAt, projects }` shape
-// and adds `format: "pixweft-backup"` / `kind: "projects"`. Legacy backups
-// without `format`/`kind` remain accepted. Full-application backups will bump
-// the manifest version and use `kind: "full"` so this build can refuse them
-// cleanly instead of guessing.
+// `backup.json` keeps the legacy `{ version: 1, projects }` shape (accepted
+// read-only) and the current full backup shape:
+//   { format: "pixweft-backup", kind: "full", version: 2, exportedAt,
+//     projects: [...], notes: [{ id, title, file, updatedAt }] }
+// Version 1 + kind "full" is invalid and refused; unknown versions/kinds and
+// unlisted entries are always rejected.
 
 import { readStoredZip, zipEntryNames } from './zip.js';
 
 export const BACKUP_FORMAT = 'pixweft-backup';
-export const BACKUP_KIND = 'projects';
-export const BACKUP_VERSION = 1;
+export const BACKUP_KIND_PROJECTS = 'projects';
+export const BACKUP_KIND_FULL = 'full';
+/** Kind used by newly written backups. */
+export const BACKUP_KIND = BACKUP_KIND_FULL;
+/** Version used by newly written backups. */
+export const BACKUP_VERSION = 2;
 export const MAX_BACKUP_BYTES = 288 * 1024 * 1024;
 export const MAX_BACKUP_ENTRIES = 1024;
 export const MAX_BACKUP_PROJECTS = 512;
+export const MAX_BACKUP_NOTES = 512;
+export const MAX_BACKUP_NOTE_BYTES = 1024 * 1024;
 export const MAX_BACKUP_MANIFEST_BYTES = 1024 * 1024;
+
+const NOTE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Note record id rule shared by the backup writer and the parser. */
+export function isBackupNoteId(value) {
+  return NOTE_ID_RE.test(String(value || ''));
+}
 
 export function isZipBytes(bytes) {
   return (
@@ -38,13 +53,89 @@ export function isBackupArchive(bytes) {
   }
 }
 
+function parseProjects(manifest, byName) {
+  if (!Array.isArray(manifest.projects)) throw new Error('backup.json 缺少工程清单');
+  if (manifest.projects.length > MAX_BACKUP_PROJECTS) {
+    throw new Error(`备份中的工程数量超过上限（${MAX_BACKUP_PROJECTS}）`);
+  }
+  const listed = new Set();
+  const listedExact = new Set();
+  const projects = [];
+  for (const [index, item] of manifest.projects.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`工程清单第 ${index + 1} 项无效`);
+    }
+    const file = typeof item.file === 'string' ? item.file.trim() : '';
+    if (!file || file !== file.replace(/^.*[/\\]/, '') || !/\.pxproj$/i.test(file) || file.includes('..')) {
+      throw new Error(`工程文件名无效：${file || '（空）'}`);
+    }
+    const key = file.toLowerCase();
+    if (listed.has(key)) throw new Error(`工程文件名重复：${file}`);
+    listed.add(key);
+    listedExact.add(file);
+    const data = byName.get(file);
+    if (!data) throw new Error(`备份缺少工程文件：${file}`);
+    const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+    const name = rawName || file.replace(/\.pxproj$/i, '') || 'Untitled';
+    projects.push({ file, name, bytes: data });
+  }
+  return { projects, listedExact };
+}
+
+function parseNotes(manifest, byName) {
+  if (!Array.isArray(manifest.notes)) throw new Error('backup.json 缺少笔记清单');
+  if (manifest.notes.length > MAX_BACKUP_NOTES) {
+    throw new Error(`备份中的笔记数量超过上限（${MAX_BACKUP_NOTES}）`);
+  }
+  const listed = new Set();
+  const listedExact = new Set();
+  const notes = [];
+  for (const [index, item] of manifest.notes.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`笔记清单第 ${index + 1} 项无效`);
+    }
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!NOTE_ID_RE.test(id) || id.includes('..')) {
+      throw new Error(`笔记 id 无效：${id || '（空）'}`);
+    }
+    const file = typeof item.file === 'string' ? item.file.trim() : '';
+    if (file !== `notes/${id}.json`) {
+      throw new Error(`笔记文件名无效：${file || '（空）'}`);
+    }
+    const key = file.toLowerCase();
+    if (listed.has(key)) throw new Error(`笔记文件名重复：${file}`);
+    listed.add(key);
+    listedExact.add(file);
+    const data = byName.get(file);
+    if (!data) throw new Error(`备份缺少笔记文件：${file}`);
+    if (data.byteLength > MAX_BACKUP_NOTE_BYTES) {
+      throw new Error(`笔记文件超过大小上限：${file}`);
+    }
+    const rawTitle = typeof item.title === 'string' ? item.title.trim() : '';
+    notes.push({
+      id,
+      title: rawTitle,
+      file,
+      updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
+      bytes: data,
+    });
+  }
+  return { notes, listedExact };
+}
+
 /**
- * Parse a project backup ZIP. Returns null when the archive is a normal ZIP
- * without `backup.json` (for example a single `.pxproj.zip`), so callers can
- * fall through to single-project import.
+ * Parse a backup ZIP. Returns null when the archive is a normal ZIP without
+ * `backup.json` (for example a single `.pxproj.zip`), so callers can fall
+ * through to single-project import.
  *
  * @param {Uint8Array} bytes
- * @returns {{ version: number, exportedAt: number|null, projects: Array<{file: string, name: string, bytes: Uint8Array}> } | null}
+ * @returns {{
+ *   version: number,
+ *   kind: string,
+ *   exportedAt: number|null,
+ *   projects: Array<{file: string, name: string, bytes: Uint8Array}>,
+ *   notes: Array<{id: string, title: string, file: string, updatedAt: number|null, bytes: Uint8Array}>,
+ * } | null}
  */
 export function parseBackupArchive(bytes) {
   if (!(bytes instanceof Uint8Array)) throw new Error('备份数据无效');
@@ -75,55 +166,65 @@ export function parseBackupArchive(bytes) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
     throw new Error('backup.json 格式无效');
   }
-  if (manifest.version !== BACKUP_VERSION) {
-    throw new Error(`不支持的备份版本：${String(manifest.version)}`);
-  }
   if (manifest.format !== undefined && manifest.format !== BACKUP_FORMAT) {
     throw new Error('不是 Pixweft 备份文件');
   }
-  if (manifest.kind !== undefined && manifest.kind !== BACKUP_KIND) {
-    if (manifest.kind === 'full') throw new Error('这是全量应用备份，当前版本暂不支持直接恢复');
-    throw new Error(`不支持的备份类型：${String(manifest.kind)}`);
+
+  const version = manifest.version;
+  const kind = manifest.kind;
+  if (version === 1) {
+    if (kind === BACKUP_KIND_FULL) {
+      throw new Error('这是全量应用备份，但版本号仍是 1，当前版本不支持恢复');
+    }
+    if (kind !== undefined && kind !== BACKUP_KIND_PROJECTS) {
+      throw new Error(`不支持的备份类型：${String(kind)}`);
+    }
+    const { projects, listedExact: projectExact } = parseProjects(manifest, byName);
+    const listedExact = new Set([...projectExact]);
+    for (const entry of entries) {
+      if (entry.name === 'backup.json') continue;
+      if (!listedExact.has(entry.name)) {
+        throw new Error(`备份包含未列出的文件：${entry.name}`);
+      }
+    }
+    return {
+      version: 1,
+      kind: BACKUP_KIND_PROJECTS,
+      exportedAt: Number.isFinite(manifest.exportedAt) ? manifest.exportedAt : null,
+      projects,
+      notes: [],
+    };
   }
-  if (!Array.isArray(manifest.projects)) throw new Error('backup.json 缺少工程清单');
-  if (manifest.projects.length > MAX_BACKUP_PROJECTS) {
-    throw new Error(`备份中的工程数量超过上限（${MAX_BACKUP_PROJECTS}）`);
+  if (version === 2) {
+    if (kind !== BACKUP_KIND_FULL) {
+      throw new Error(`不支持的备份类型：${String(kind)}`);
+    }
+    const {
+      projects,
+      listedExact: projectExact,
+    } = parseProjects(manifest, byName);
+    const {
+      notes,
+      listedExact: noteExact,
+    } = parseNotes(manifest, byName);
+    const listedExact = new Set([...projectExact, ...noteExact]);
+    for (const entry of entries) {
+      if (entry.name === 'backup.json') continue;
+      if (!listedExact.has(entry.name)) {
+        throw new Error(`备份包含未列出的文件：${entry.name}`);
+      }
+    }
+    return {
+      version: 2,
+      kind: BACKUP_KIND_FULL,
+      exportedAt: Number.isFinite(manifest.exportedAt) ? manifest.exportedAt : null,
+      projects,
+      notes,
+    };
   }
 
-  const listed = new Set();
-  const listedExact = new Set();
-  const projects = [];
-  for (const [index, item] of manifest.projects.entries()) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      throw new Error(`工程清单第 ${index + 1} 项无效`);
-    }
-    const file = typeof item.file === 'string' ? item.file.trim() : '';
-    if (!file || file !== file.replace(/^.*[/\\]/, '') || !/\.pxproj$/i.test(file) || file.includes('..')) {
-      throw new Error(`工程文件名无效：${file || '（空）'}`);
-    }
-    const key = file.toLowerCase();
-    if (listed.has(key)) throw new Error(`工程文件名重复：${file}`);
-    listed.add(key);
-    listedExact.add(file);
-    const data = byName.get(file);
-    if (!data) throw new Error(`备份缺少工程文件：${file}`);
-    const rawName = typeof item.name === 'string' ? item.name.trim() : '';
-    const name = rawName || file.replace(/\.pxproj$/i, '') || 'Untitled';
-    projects.push({ file, name, bytes: data });
-  }
-  for (const entry of entries) {
-    if (entry.name === 'backup.json') continue;
-    if (!listedExact.has(entry.name)) {
-      throw new Error(`备份包含未列出的文件：${entry.name}`);
-    }
-  }
-  return {
-    version: manifest.version,
-    exportedAt: Number.isFinite(manifest.exportedAt) ? manifest.exportedAt : null,
-    projects,
-  };
+  throw new Error(`不支持的备份版本：${String(version)}`);
 }
-
 const BACKUP_NAME_MAX = 240; // leaves room for a "-N" suffix under ZIP's 255 cap
 
 function trimBackupBase(raw) {

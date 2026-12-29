@@ -483,7 +483,7 @@ export async function run(ctx) {
           ["future version", storeZip([
             {
               name: "backup.json",
-              data: encoder.encode(JSON.stringify({ version: 2, projects: [] })),
+              data: encoder.encode(JSON.stringify({ version: 3, projects: [] })),
             },
           ]), /不支持的备份版本/],
           ["full backup", storeZip([
@@ -999,7 +999,7 @@ export async function run(ctx) {
           `card menu items changed: ${cardMenu.items.join("|")}`);
         assert(cardMenu.firstBg === "rgba(0, 0, 0, 0)" && cardMenu.firstFont >= 12.5 && cardMenu.firstHeight >= 32,
           `card menu items should be plain menu rows, not grey pills: ${JSON.stringify(cardMenu)}`);
-        await p.locator("#libTitle").click();
+        await p.locator("#projects-count").click();
         await p.waitForFunction(() => document.querySelectorAll("#projects-list .project-menu").length === 0
           || document.querySelectorAll("#projects-list .project-menu:not([hidden])").length === 0);
 

@@ -20,6 +20,7 @@ import * as themesBackgrounds from "./e2e/themes-backgrounds.mjs";
 import * as canvasTools from "./e2e/canvas-tools.mjs";
 import * as panelCapabilities from "./e2e/panel-capabilities.mjs";
 import * as metadataPerformance from "./e2e/metadata-performance.mjs";
+import * as notes from "./e2e/notes.mjs";
 import * as publishExport from "./e2e/publish.mjs";
 import * as uiFixes from "./e2e/ui-fixes.mjs";
 
@@ -124,6 +125,7 @@ async function main() {
     await canvasTools.run(ctx);
     await panelCapabilities.run(ctx);
     await publishExport.run(ctx);
+    await notes.run(ctx);
     await uiFixes.run(ctx);
     await metadataPerformance.run(ctx);
 
