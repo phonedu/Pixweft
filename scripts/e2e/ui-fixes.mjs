@@ -100,13 +100,13 @@ export async function run(ctx) {
         "checkbox toggle dropped focus to body");
       await page.locator("#selDone").click();
 
-      // U6: chip re-render keeps focus on the selected chip.
-      const chip = page.locator('#libChips .lchip[data-folder="archive"]');
-      await chip.click();
+      // U6: category navigation re-render keeps focus on the selected entry.
+      const navArchive = page.locator('#home-sidebar .home-nav-item[data-folder="archive"]');
+      await navArchive.click();
       await page.waitForTimeout(60);
-      assert(await page.locator('#libChips .lchip[data-folder="archive"]')
-        .evaluate((el) => el === document.activeElement), "chip click dropped focus");
-      await page.locator('#libChips .lchip[data-folder="all"]').click();
+      assert(await page.locator('#home-sidebar .home-nav-item[data-folder="archive"]')
+        .evaluate((el) => el === document.activeElement), "sidebar folder click dropped focus");
+      await page.locator('#home-sidebar .home-nav-item[data-folder="all"]').click();
 
       // U8/U3: category move dialog is a real modal radiogroup; arrows move
       // focus, Esc closes the dialog without closing Home or clearing focus.

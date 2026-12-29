@@ -8,6 +8,7 @@ import * as harness from "./e2e/harness.mjs";
 import * as coreEditor from "./e2e/core-editor.mjs";
 import * as selectionTools from "./e2e/selection-tools.mjs";
 import * as homeProjects from "./e2e/home-projects.mjs";
+import * as homeWide from "./e2e/home-wide.mjs";
 import * as timelineAnimation from "./e2e/timeline-animation.mjs";
 import * as layers from "./e2e/layers.mjs";
 import * as interactionGuards from "./e2e/interaction-guards.mjs";
@@ -112,6 +113,7 @@ async function main() {
     await coreEditor.run(ctx);
     await selectionTools.run(ctx);
     await homeProjects.run(ctx);
+    await homeWide.run(ctx);
     await timelineAnimation.run(ctx);
     await layers.run(ctx);
     await interactionGuards.run(ctx);

@@ -33,7 +33,8 @@ const run = (args) => {
   try { return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }); }
   catch { return ""; }
 };
-const tracked = run(["ls-files"]).split(/\r?\n/).filter(Boolean);
+// Include untracked non-ignored files: catch new files before they are committed.
+const tracked = run(["ls-files", "--cached", "--others", "--exclude-standard"]).split(/\r?\n/).filter(Boolean);
 if (!tracked.length) {
   console.error("privacy: no git-tracked files (run inside a git repo)");
   process.exit(1);

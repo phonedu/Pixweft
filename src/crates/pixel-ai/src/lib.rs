@@ -340,18 +340,31 @@ pub fn build_tool_definitions() -> Vec<Value> {
     }));
     tools.push(json!({
         "name": "document.inspect",
-        "description": "Inspect the current document: revision, hash, dirty flag, history, layers, frames, tags and palette. No arguments.",
-        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        "description": "Inspect the current document: revision, hash, dirty flag, history, layers, frames, tags and palette. Optional detail=summary drops the layer/frame arrays; sections selects which sections to include.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "detail": { "type": "string", "enum": ["full", "summary"], "default": "full" },
+                "sections": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["document", "tags", "palette", "history"] },
+                    "uniqueItems": true,
+                    "minItems": 1
+                }
+            },
+            "additionalProperties": false
+        }
     }));
     tools.push(json!({
         "name": "document.render",
-        "description": "Render one frame to a PNG image content block plus text metadata. background=true composites the document background color.",
+        "description": "Render one frame to a PNG image content block plus text metadata. background=true composites the document background color. metadataOnly=true returns only the text metadata without an image block.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "frame": { "type": "integer", "minimum": 0, "default": 0 },
                 "scale": { "type": "integer", "enum": [1, 2, 4], "default": 1 },
-                "background": { "type": "boolean", "default": false }
+                "background": { "type": "boolean", "default": false },
+                "metadataOnly": { "type": "boolean", "default": false }
             },
             "additionalProperties": false
         }
@@ -370,18 +383,38 @@ pub fn build_tool_definitions() -> Vec<Value> {
     }));
     tools.push(json!({
         "name": "document.qa",
-        "description": "Run the same read-only QA checks as `pixel-cli qa` and return the QA report (path is mcp://session).",
-        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        "description": "Run the same read-only QA checks as `pixel-cli qa` and return the QA report (path is mcp://session). detail=summary omits the embedded document and frameStats; includeDocument/includeFrameStats select them independently.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "detail": { "type": "string", "enum": ["full", "summary"], "default": "full" },
+                "includeDocument": { "type": "boolean", "default": true },
+                "includeFrameStats": { "type": "boolean", "default": true }
+            },
+            "additionalProperties": false
+        }
     }));
     tools.push(json!({
         "name": "document.export",
-        "description": "Render one frame to PNG and return metadata plus pngBase64. Never writes files. background defaults to true (same as pixel-cli export).",
+        "description": "Render one frame to PNG and return metadata plus pngBase64. Never writes files. background defaults to true (same as pixel-cli export). metadataOnly=true omits pngBase64.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "frame": { "type": "integer", "minimum": 0, "default": 0 },
                 "scale": { "type": "integer", "enum": [1, 2, 4], "default": 1 },
-                "background": { "type": "boolean", "default": true }
+                "background": { "type": "boolean", "default": true },
+                "metadataOnly": { "type": "boolean", "default": false }
+            },
+            "additionalProperties": false
+        }
+    }));
+    tools.push(json!({
+        "name": "command.schema",
+        "description": "Return the Draft 2020-12 JSON Schema for the command wire envelope: all commands, or one command when id is given. Use this to discover parameters before transaction.apply.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "minLength": 1, "description": "Optional command id, for example cel.stroke." }
             },
             "additionalProperties": false
         }
@@ -579,6 +612,73 @@ fn opt_bool(args: &Map<String, Value>, key: &str, default: bool) -> Result<bool,
             format!("`{key}` must be a boolean"),
         )),
     }
+}
+
+/// `detail` accepts `full` (default) or `summary`; returns true for summary.
+fn opt_summary_detail(args: &Map<String, Value>) -> Result<bool, ToolError> {
+    match args.get("detail") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::String(value)) if value == "full" => Ok(false),
+        Some(Value::String(value)) if value == "summary" => Ok(true),
+        Some(_) => Err(ToolError::new(
+            "invalid",
+            "`detail` must be `full` or `summary`",
+        )),
+    }
+}
+
+/// Optional subset of inspect sections. Unknown names and non-arrays are invalid.
+fn opt_sections(args: &Map<String, Value>) -> Result<Option<Vec<String>>, ToolError> {
+    const ALLOWED: [&str; 4] = ["document", "tags", "palette", "history"];
+    match args.get("sections") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => {
+            if items.is_empty() {
+                return Err(ToolError::new(
+                    "invalid",
+                    "`sections` must contain at least one section",
+                ));
+            }
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(name) = item.as_str() else {
+                    return Err(ToolError::new(
+                        "invalid",
+                        "`sections` must be an array of strings",
+                    ));
+                };
+                if !ALLOWED.contains(&name) {
+                    return Err(ToolError::new(
+                        "invalid",
+                        format!(
+                            "unknown section `{name}` (expected document, tags, palette or history)"
+                        ),
+                    ));
+                }
+                if !out.iter().any(|seen| seen == name) {
+                    out.push(name.to_string());
+                }
+            }
+            Ok(Some(out))
+        }
+        Some(_) => Err(ToolError::new(
+            "invalid",
+            "`sections` must be an array of strings",
+        )),
+    }
+}
+
+fn inspect_value(session: &Session, summary: bool) -> Result<Value, ToolError> {
+    let mut value =
+        serde_json::to_value(inspect_document("mcp://session", session.editor.document()))
+            .map_err(|error| ToolError::new("internal", error.to_string()))?;
+    if summary {
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("layers");
+            obj.remove("frames");
+        }
+    }
+    Ok(value)
 }
 
 fn req_i32(args: &Map<String, Value>, key: &str) -> Result<i32, ToolError> {
@@ -898,37 +998,62 @@ fn call_tool_inner(
             Ok(ToolOutput::Payload(payload))
         }
         "document.inspect" => {
-            ensure_allowed(&raw, &[])?;
+            ensure_allowed(&raw, &["detail", "sections"])?;
+            let summary = opt_summary_detail(&raw)?;
+            let sections = opt_sections(&raw)?;
+            let include = |name: &str| {
+                sections
+                    .as_ref()
+                    .is_none_or(|list| list.iter().any(|item| item == name))
+            };
             let doc = session.editor.document();
-            let tags: Vec<Value> = doc
-                .tags()
-                .iter()
-                .map(|tag| {
-                    json!({
-                        "id": tag.id(),
-                        "name": tag.name(),
-                        "from": tag.from(),
-                        "to": tag.to(),
-                        "color": tag.color(),
-                        "direction": tag.direction().as_str(),
+            let mut payload = json!({
+                "ok": true,
+                "baselineHash": session.baseline_hash,
+                "snapshotRevisions": session.snapshots.iter().map(|s| s.revision).collect::<Vec<_>>(),
+            });
+            let Some(obj) = payload.as_object_mut() else {
+                return Err(ToolError::new(
+                    "internal",
+                    "inspect payload is not an object",
+                ));
+            };
+            if include("history") {
+                obj.insert("revision".to_string(), json!(session.current_revision()));
+                obj.insert("documentHash".to_string(), json!(doc.hash()));
+                obj.insert("dirty".to_string(), json!(session.dirty()));
+                obj.insert("history".to_string(), session.history_value());
+            }
+            if include("document") {
+                obj.insert("document".to_string(), inspect_value(session, summary)?);
+            }
+            if include("tags") {
+                let tags: Vec<Value> = doc
+                    .tags()
+                    .iter()
+                    .map(|tag| {
+                        json!({
+                            "id": tag.id(),
+                            "name": tag.name(),
+                            "from": tag.from(),
+                            "to": tag.to(),
+                            "color": tag.color(),
+                            "direction": tag.direction().as_str(),
+                        })
                     })
-                })
-                .collect();
-            let payload = with_history(
-                session,
-                json!({
-                    "ok": true,
-                    "baselineHash": session.baseline_hash,
-                    "snapshotRevisions": session.snapshots.iter().map(|s| s.revision).collect::<Vec<_>>(),
-                    "document": inspect_document("mcp://session", doc),
-                    "tags": tags,
-                    "palette": { "colors": doc.palette().colors() },
-                }),
-            );
+                    .collect();
+                obj.insert("tags".to_string(), json!(tags));
+            }
+            if include("palette") {
+                obj.insert(
+                    "palette".to_string(),
+                    json!({ "colors": doc.palette().colors() }),
+                );
+            }
             Ok(ToolOutput::Payload(payload))
         }
         "document.render" => {
-            ensure_allowed(&raw, &["frame", "scale", "background"])?;
+            ensure_allowed(&raw, &["frame", "scale", "background", "metadataOnly"])?;
             let (width, height, png, frame) = render_png(session, &raw, false)?;
             let meta = json!({
                 "ok": true,
@@ -941,15 +1066,18 @@ fn call_tool_inner(
                 "pixelHash": png.pixel_hash,
                 "revision": session.current_revision(),
             });
+            if opt_bool(&raw, "metadataOnly", false)? {
+                return Ok(ToolOutput::Payload(meta));
+            }
             Ok(ToolOutput::Image {
                 meta,
                 png_base64: BASE64.encode(&png.bytes),
             })
         }
         "document.export" => {
-            ensure_allowed(&raw, &["frame", "scale", "background"])?;
+            ensure_allowed(&raw, &["frame", "scale", "background", "metadataOnly"])?;
             let (width, height, png, frame) = render_png(session, &raw, true)?;
-            let payload = json!({
+            let mut payload = json!({
                 "ok": true,
                 "frame": frame,
                 "scale": opt_u32(&raw, "scale", 1)?,
@@ -958,9 +1086,11 @@ fn call_tool_inner(
                 "height": height,
                 "bytes": png.bytes.len(),
                 "pixelHash": png.pixel_hash,
-                "pngBase64": BASE64.encode(&png.bytes),
                 "revision": session.current_revision(),
             });
+            if !opt_bool(&raw, "metadataOnly", false)? {
+                payload["pngBase64"] = json!(BASE64.encode(&png.bytes));
+            }
             Ok(ToolOutput::Payload(payload))
         }
         "document.diff" => {
@@ -1046,11 +1176,43 @@ fn call_tool_inner(
             Ok(ToolOutput::Payload(value))
         }
         "document.qa" => {
-            ensure_allowed(&raw, &[])?;
+            ensure_allowed(&raw, &["detail", "includeDocument", "includeFrameStats"])?;
+            let summary = opt_summary_detail(&raw)?;
+            let include_document = if summary {
+                false
+            } else {
+                opt_bool(&raw, "includeDocument", true)?
+            };
+            let include_frame_stats = if summary {
+                false
+            } else {
+                opt_bool(&raw, "includeFrameStats", true)?
+            };
             let report = build_qa("mcp://session", session.editor.document());
-            let payload = serde_json::to_value(&report)
+            let mut payload = serde_json::to_value(&report)
                 .map_err(|error| ToolError::new("internal", error.to_string()))?;
+            if let Some(obj) = payload.as_object_mut() {
+                if !include_document {
+                    obj.remove("document");
+                }
+                if !include_frame_stats {
+                    obj.remove("frameStats");
+                }
+            }
             Ok(ToolOutput::Payload(payload))
+        }
+        "command.schema" => {
+            ensure_allowed(&raw, &["id"])?;
+            let schema = match raw.get("id") {
+                None | Some(Value::Null) => pixel_core::schema::command_schema(),
+                Some(Value::String(id)) => {
+                    pixel_core::schema::command_schema_for(id).ok_or_else(|| {
+                        ToolError::new("unknown_command", format!("unknown command `{id}`"))
+                    })?
+                }
+                Some(_) => return Err(ToolError::new("invalid", "`id` must be a string")),
+            };
+            Ok(ToolOutput::Payload(json!({ "ok": true, "schema": schema })))
         }
         "transaction.apply" => {
             ensure_allowed(&raw, &["commands", "confirm"])?;

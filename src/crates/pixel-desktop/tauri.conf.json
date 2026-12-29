@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Pixweft",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "identifier": "com.phonedu.pixweft",
   "build": {
     "frontendDist": "../../web"
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Pixweft · 20261229.02",
+        "title": "Pixweft · 20261229.03",
         "width": 1280,
         "height": 800,
         "minWidth": 720,

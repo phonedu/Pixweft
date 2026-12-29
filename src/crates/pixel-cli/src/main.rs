@@ -39,6 +39,7 @@ use sha2::{Digest, Sha256};
 /// usage/parse errors.
 mod exit {
     pub const OK: u8 = 0;
+    pub const USAGE: u8 = 2;
     pub const INPUT: u8 = 3;
     pub const OUTPUT: u8 = 4;
     pub const RENDER: u8 = 5;
@@ -49,6 +50,7 @@ mod exit {
 /// A categorized CLI failure: message (for stderr) plus exit code.
 #[derive(Debug)]
 enum CliError {
+    Usage(String),
     Input(String),
     Output(String),
     Render(String),
@@ -58,6 +60,7 @@ enum CliError {
 impl CliError {
     fn code(&self) -> u8 {
         match self {
+            CliError::Usage(_) => exit::USAGE,
             CliError::Input(_) => exit::INPUT,
             CliError::Output(_) => exit::OUTPUT,
             CliError::Render(_) => exit::RENDER,
@@ -69,7 +72,8 @@ impl CliError {
 impl std::fmt::Display for CliError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CliError::Input(m)
+            CliError::Usage(m)
+            | CliError::Input(m)
             | CliError::Output(m)
             | CliError::Render(m)
             | CliError::Internal(m) => {
@@ -119,6 +123,12 @@ enum Command {
     Inspect {
         /// Path to the `.pxproj` project file.
         file: std::path::PathBuf,
+        /// Omit the per-layer and per-frame arrays and keep counts only.
+        #[arg(long)]
+        summary: bool,
+        /// Return only these top-level fields (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        fields: Vec<String>,
     },
     /// Export a frame of a `.pxproj` project to a PNG file.
     Export {
@@ -141,6 +151,12 @@ enum Command {
     Qa {
         /// Path to the `.pxproj` project file.
         file: std::path::PathBuf,
+        /// Omit the embedded document summary and per-frame statistics.
+        #[arg(long)]
+        summary: bool,
+        /// Return only these top-level fields (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        fields: Vec<String>,
     },
     /// Open a project, export frame PNGs and a sprite sheet, and print one JSON
     /// report including QA results and output digests.
@@ -193,6 +209,12 @@ enum Command {
         /// Frame name template, e.g. `{name}_{index1}`.
         #[arg(long)]
         template: Option<String>,
+        /// Omit the QA report's embedded document summary and frame statistics.
+        #[arg(long)]
+        summary: bool,
+        /// Return only these top-level fields (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        fields: Vec<String>,
     },
     /// Verify the invisible trace id in a PNG/APNG exported by Pixweft.
     VerifyWatermark {
@@ -302,6 +324,8 @@ struct BatchArgs {
     name: Option<String>,
     image: Option<String>,
     template: Option<String>,
+    summary: bool,
+    fields: Vec<String>,
 }
 
 // ---- commands -------------------------------------------------------------
@@ -309,6 +333,56 @@ struct BatchArgs {
 fn to_json<T: serde::Serialize>(value: &T, what: &str) -> Result<String, CliError> {
     serde_json::to_string(value)
         .map_err(|e| CliError::Internal(format!("serialize {what} output: {e}")))
+}
+
+/// Shape a JSON object output for the CLI: apply `--summary` by dropping the
+/// bulky optional sections, then apply `--fields` as a top-level projection.
+/// Unknown field names are a usage error so typos never silently return `{}`.
+fn shape_output(
+    mut value: serde_json::Value,
+    what: &str,
+    summary: bool,
+    fields: &[String],
+) -> Result<String, CliError> {
+    if summary {
+        if let Some(obj) = value.as_object_mut() {
+            match what {
+                "inspect" => {
+                    obj.remove("layers");
+                    obj.remove("frames");
+                }
+                "qa" => {
+                    obj.remove("document");
+                    obj.remove("frameStats");
+                }
+                "batch" => {
+                    if let Some(qa) = obj.get_mut("qa").and_then(serde_json::Value::as_object_mut) {
+                        qa.remove("document");
+                        qa.remove("frameStats");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if !fields.is_empty() {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| CliError::Internal(format!("{what} output is not a JSON object")))?;
+        let mut projected = serde_json::Map::new();
+        for field in fields {
+            let key = field.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let entry = obj
+                .get(key)
+                .ok_or_else(|| CliError::Usage(format!("unknown field `{key}` for {what}")))?;
+            projected.insert(key.to_string(), entry.clone());
+        }
+        value = serde_json::Value::Object(projected);
+    }
+    to_json(&value, what)
 }
 
 fn open_document(file: &Path) -> Result<Document, CliError> {
@@ -337,10 +411,12 @@ fn target_key(path: &Path) -> String {
     }
 }
 
-fn run_inspect(file: &Path) -> Result<String, CliError> {
+fn run_inspect(file: &Path, summary: bool, fields: &[String]) -> Result<String, CliError> {
     let doc = open_document(file)?;
-    let summary = pixel_qa::inspect_document(&file.to_string_lossy(), &doc);
-    to_json(&summary, "inspect")
+    let output = pixel_qa::inspect_document(&file.to_string_lossy(), &doc);
+    let value = serde_json::to_value(&output)
+        .map_err(|e| CliError::Internal(format!("serialize inspect output: {e}")))?;
+    shape_output(value, "inspect", summary, fields)
 }
 
 fn run_export(
@@ -433,11 +509,13 @@ fn run_verify_watermark(file: &Path) -> Result<String, CliError> {
 
 // ---- QA -------------------------------------------------------------------
 
-fn run_qa(file: &Path) -> Result<(String, u8), CliError> {
+fn run_qa(file: &Path, summary: bool, fields: &[String]) -> Result<(String, u8), CliError> {
     let doc = open_document(file)?;
     let report = pixel_qa::build_qa(&file.to_string_lossy(), &doc);
     let code = if report.ok { exit::OK } else { exit::QA };
-    Ok((to_json(&report, "qa")?, code))
+    let value = serde_json::to_value(&report)
+        .map_err(|e| CliError::Internal(format!("serialize qa output: {e}")))?;
+    Ok((shape_output(value, "qa", summary, fields)?, code))
 }
 
 // ---- batch ----------------------------------------------------------------
@@ -583,7 +661,12 @@ fn run_batch(args: &BatchArgs) -> Result<(String, u8), CliError> {
             sheet: None,
             outputs: Vec::new(),
         };
-        return Ok((to_json(&output, "batch")?, exit::QA));
+        let value = serde_json::to_value(&output)
+            .map_err(|e| CliError::Internal(format!("serialize batch output: {e}")))?;
+        return Ok((
+            shape_output(value, "batch", args.summary, &args.fields)?,
+            exit::QA,
+        ));
     }
 
     let frame_count = doc.frames().len();
@@ -780,7 +863,12 @@ fn run_batch(args: &BatchArgs) -> Result<(String, u8), CliError> {
         }),
         outputs,
     };
-    Ok((to_json(&output, "batch")?, exit::OK))
+    let value = serde_json::to_value(&output)
+        .map_err(|e| CliError::Internal(format!("serialize batch output: {e}")))?;
+    Ok((
+        shape_output(value, "batch", args.summary, &args.fields)?,
+        exit::OK,
+    ))
 }
 
 fn finish(result: Result<String, CliError>) -> ExitCode {
@@ -813,7 +901,11 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
 
     match cli.command {
-        Command::Inspect { file } => finish(run_inspect(&file)),
+        Command::Inspect {
+            file,
+            summary,
+            fields,
+        } => finish(run_inspect(&file, summary, &fields)),
         Command::Export {
             file,
             output,
@@ -821,7 +913,11 @@ fn main() -> ExitCode {
             scale,
             overwrite,
         } => finish(run_export(&file, &output, frame, scale, overwrite)),
-        Command::Qa { file } => finish_code(run_qa(&file)),
+        Command::Qa {
+            file,
+            summary,
+            fields,
+        } => finish_code(run_qa(&file, summary, &fields)),
         Command::Batch {
             file,
             out_dir,
@@ -839,6 +935,8 @@ fn main() -> ExitCode {
             name,
             image,
             template,
+            summary,
+            fields,
         } => finish_code(run_batch(&BatchArgs {
             file,
             out_dir,
@@ -856,6 +954,8 @@ fn main() -> ExitCode {
             name,
             image,
             template,
+            summary,
+            fields,
         })),
         Command::VerifyWatermark { file } => finish(run_verify_watermark(&file)),
         Command::Schema { command } => finish(run_schema(command.as_deref())),
@@ -879,6 +979,7 @@ mod tests {
 
     #[test]
     fn cli_error_maps_to_exit_code() {
+        assert_eq!(CliError::Usage("x".into()).code(), 2);
         assert_eq!(CliError::Input("x".into()).code(), 3);
         assert_eq!(CliError::Output("x".into()).code(), 4);
         assert_eq!(CliError::Render("x".into()).code(), 5);

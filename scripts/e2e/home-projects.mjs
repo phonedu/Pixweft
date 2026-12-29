@@ -9,6 +9,24 @@ const {
 ROOT, WEB, DB_VERSION, MIME, serve, assert, passed, runStep, waitSession, PNG_CRC_TABLE, pngCrc32, makeTestPng, ASEPRITE_FIXTURES, asepriteFixture, openMore, openSettingsImport, closeSettings, newCanvas, drawStroke, saveNow, waitToast, frameIds, layerInfo, assertGroupBlock, frameDurations, setNumberField, samplePixel, pointForPixel, pngPixel, dragPixels, openPlaybackSettings, openTool, selectToolMode, clickCanvasPixel, rgbaAt, exportedPngBytes, setForegroundHex, readEditorDb, CRC_TABLE, crc32, buildZip, pngChunk, rgbaPng, readStoredZip, pngWithDeclaredSize, jpegWithDeclaredSize, webpWithDeclaredSize, hostileProject, importEvil,
 } = harness;
 
+async function clickFolder(page, name) {
+  const nav = page.locator("#home-sidebar .home-nav-item").filter({ hasText: name });
+  if (await nav.first().isVisible().catch(() => false)) {
+    await nav.first().click();
+    return;
+  }
+  await page.locator("#libChips .lchip").filter({ hasText: name }).first().click();
+}
+
+async function clickAddCategory(page) {
+  const side = page.locator("#home-cat-add");
+  if (await side.isVisible().catch(() => false)) {
+    await side.click();
+    return;
+  }
+  await page.locator("#chipAdd").click();
+}
+
 function readProjectRecords(page) {
   return page.evaluate(() => new Promise((resolve, reject) => {
     const req = indexedDB.open("pixeltool");
@@ -465,7 +483,7 @@ export async function run(ctx) {
           ["future version", storeZip([
             {
               name: "backup.json",
-              data: encoder.encode(JSON.stringify({ version: 3, projects: [] })),
+              data: encoder.encode(JSON.stringify({ version: 2, projects: [] })),
             },
           ]), /不支持的备份版本/],
           ["full backup", storeZip([
@@ -751,17 +769,10 @@ export async function run(ctx) {
             const b = el.getBoundingClientRect();
             return +(b.top + b.height / 2).toFixed(1);
           };
-          const titleEl = document.querySelector("#libTitle");
-          const segEl = document.querySelector("#libSeg");
-          const segSelected = segEl ? segEl.querySelector('.notes-seg-btn[aria-selected="true"]') : null;
-          const segStyle = segSelected ? getComputedStyle(segSelected) : null;
+          const titleStyle = getComputedStyle(document.querySelector("#libTitle"));
           return {
-            title: titleEl ? titleEl.textContent.trim() : "",
-            titleHidden: Boolean(titleEl && titleEl.hidden),
-            segSelected: segSelected ? segSelected.textContent.trim() : "",
-            segHidden: Boolean(segEl && segEl.hidden),
-            segRect: rect("#libSeg"),
-            segFont: segStyle ? segStyle.fontSize : null,
+            title: document.querySelector("#libTitle").textContent.trim(),
+            titleRect: rect("#libTitle"),
             toolsRect: rect(".lib-tools"),
             viewExists: Boolean(document.querySelector("#libView")),
             filterExists: Boolean(document.querySelector("#libFilter")),
@@ -770,17 +781,18 @@ export async function run(ctx) {
             newDisplay: getComputedStyle(document.querySelector("#projects-new")).display,
             heroDisplay: getComputedStyle(document.querySelector("#home-hero")).display,
             firstHeadKid: headKids[0] || "",
+            titleFont: titleStyle.fontSize,
+            titleMarginBottom: titleStyle.marginBottom,
             centers: {
-              seg: center("#libSeg"), count: center("#projects-count"),
-              sort: center("#libSort"), more: center("#libMore"), newBtn: center("#projects-new"),
+              title: center("#libTitle"), count: center("#projects-count"),
+              sort: center("#libSort"), more: center("#libMore"),
             },
           };
         });
-        assert(deskLayout.segSelected === "工程" && !deskLayout.segHidden && deskLayout.titleHidden,
-          `desktop library should open on the 工程 segment: ${JSON.stringify(deskLayout)}`);
-        assert(deskLayout.segRect.left < deskLayout.toolsRect.left
+        assert(deskLayout.title === "全部工程", `desktop library title should be fixed: ${JSON.stringify(deskLayout)}`);
+        assert(deskLayout.titleRect.left < deskLayout.toolsRect.left
           && deskLayout.firstHeadKid.includes("lib-title-wrap"),
-          `library segment switch should be the first element on the left: ${JSON.stringify(deskLayout)}`);
+          `library title should be the first element on the left: ${JSON.stringify(deskLayout)}`);
         assert(!deskLayout.viewExists && !deskLayout.filterExists,
           `grid-only library should not keep a view switcher or filter: ${JSON.stringify(deskLayout)}`);
         assert(deskLayout.sortDisplay !== "none" && deskLayout.moreDisplay !== "none" && deskLayout.newDisplay !== "none",
@@ -788,9 +800,9 @@ export async function run(ctx) {
         assert(deskLayout.heroDisplay === "none", `desktop home should hide the hero: ${JSON.stringify(deskLayout)}`);
         const headCenters = Object.values(deskLayout.centers).filter((value) => value !== null);
         assert(Math.max(...headCenters) - Math.min(...headCenters) <= 0.6,
-          `library segment, count and right tools should share one vertical center: ${JSON.stringify(deskLayout.centers)}`);
-        assert(deskLayout.segFont === "13px",
-          `library segment buttons should use the compact 13px control text: ${deskLayout.segFont}`);
+          `library title, count and right tools should share one vertical center: ${JSON.stringify(deskLayout.centers)}`);
+        assert(deskLayout.titleFont === "22px" && deskLayout.titleMarginBottom === "0px",
+          `wide library title should use the 22px heading without dialog margins: ${deskLayout.titleFont}/${deskLayout.titleMarginBottom}`);
 
         // Grid columns follow the prototype width tiers.
         const columnCount = () => p.evaluate(() => {
@@ -799,7 +811,7 @@ export async function run(ctx) {
             ? getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length
             : 0;
         });
-        for (const [width, expected] of [[1440, 5], [1280, 4], [1024, 4], [900, 3], [768, 3], [600, 3], [390, 2]]) {
+        for (const [width, expected] of [[1440, 5], [1280, 4], [1024, 3], [900, 3], [768, 3], [600, 3], [390, 2]]) {
           await p.setViewportSize({ width, height: width <= 390 ? 844 : 800 });
           await p.waitForTimeout(140);
           const cols = await columnCount();
@@ -987,7 +999,7 @@ export async function run(ctx) {
           `card menu items changed: ${cardMenu.items.join("|")}`);
         assert(cardMenu.firstBg === "rgba(0, 0, 0, 0)" && cardMenu.firstFont >= 12.5 && cardMenu.firstHeight >= 32,
           `card menu items should be plain menu rows, not grey pills: ${JSON.stringify(cardMenu)}`);
-        await p.locator("#libSegProjects").click();
+        await p.locator("#libTitle").click();
         await p.waitForFunction(() => document.querySelectorAll("#projects-list .project-menu").length === 0
           || document.querySelectorAll("#projects-list .project-menu:not([hidden])").length === 0);
 
@@ -1010,7 +1022,7 @@ export async function run(ctx) {
         await p.waitForFunction(() => document.querySelector("#library-menu").hidden);
 
         // Create a local-only category, move Alpha into it.
-        await p.locator("#chipAdd").click();
+        await clickAddCategory(p);
         await p.waitForSelector("#project-action-dialog:not([hidden])");
         // Label sits above the field with a clear gap; it must never collide
         // with the input's top border or focus ring.
@@ -1028,8 +1040,8 @@ export async function run(ctx) {
         await p.locator("#project-action-name").fill("角色");
         await p.locator("#project-action-ok").click();
         await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden
-          && [...document.querySelectorAll("#libChips .lchip")].some((el) => /角色/.test(el.textContent)));
-        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+          && [...document.querySelectorAll("#libChips .lchip, #home-sidebar .home-nav-item")].some((el) => /角色/.test(el.textContent)));
+        await clickFolder(p, "全部");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
         const alphaCard = p.locator(".project-card", { hasText: "Alpha" });
         await alphaCard.locator(".project-menu-btn").click();
@@ -1040,25 +1052,24 @@ export async function run(ctx) {
         const localMeta = await p.evaluate(() => JSON.parse(localStorage.getItem("pixeltool:library:meta") || "{}"));
         assert(Object.values(localMeta).some((entry) => entry.category && entry.category !== "inbox"),
           "category assignment not stored locally");
-        await p.locator("#libChips .lchip", { hasText: "角色" }).click();
+        await clickFolder(p, "角色");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
           && /Alpha/.test(document.querySelector("#projects-list").textContent));
-        assert((await p.locator("#libSegProjects").getAttribute("aria-selected")) === "true"
-          && await p.locator("#libTitle").evaluate((el) => el.hidden),
-          "library header must stay on the 工程 segment when a category chip is selected");
+        assert((await p.locator("#libTitle").textContent()).trim() === "全部工程",
+          "library title must stay fixed when a category chip is selected");
 
         // Archive from card menu, check archive empty/non-empty states, restore.
-        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await clickFolder(p, "全部");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
         const betaCard = p.locator(".project-card", { hasText: "Beta" });
         await betaCard.locator(".project-menu-btn").click();
         await betaCard.locator(".project-action", { hasText: "归档" }).click();
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
-        await p.locator("#libChips .lchip", { hasText: "归档" }).click();
+        await clickFolder(p, "归档");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 1
           && /Beta/.test(document.querySelector("#projects-list").textContent));
-        assert((await p.locator("#libSegProjects").getAttribute("aria-selected")) === "true",
-          "library header must stay on the 工程 segment when the archive chip is selected");
+        assert((await p.locator("#libTitle").textContent()).trim() === "全部工程",
+          "library title must stay fixed when the archive chip is selected");
         const archivedCard = p.locator(".project-card", { hasText: "Beta" });
         await archivedCard.locator(".project-menu-btn").click();
         await archivedCard.locator(".project-action", { hasText: "恢复归档" }).click();
@@ -1066,7 +1077,7 @@ export async function run(ctx) {
           && /归档是空的/.test(document.querySelector("#projects-list").textContent));
 
         // Card menu export opens the normal export dialog for that project.
-        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await clickFolder(p, "全部");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
         const gammaCard = p.locator(".project-card", { hasText: "Gamma" });
         await gammaCard.locator(".project-menu-btn").click();
@@ -1100,8 +1111,8 @@ export async function run(ctx) {
             moreRight: +more.right.toFixed(1),
             moreVisible: getComputedStyle(document.querySelector("#libMore")).display !== "none",
             newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
-            segSelected: document.querySelector("#libSegProjects").getAttribute("aria-selected"),
-            segVisible: getComputedStyle(document.querySelector("#libSeg")).display !== "none",
+            title: document.querySelector("#libTitle").textContent.trim(),
+            titleFont: getComputedStyle(document.querySelector("#libTitle")).fontSize,
             chipAddLabel: document.querySelector(".lib-chip-add-txt")
               ? getComputedStyle(document.querySelector(".lib-chip-add-txt")).display : "",
             cols: list.classList.contains("home-grid")
@@ -1115,7 +1126,7 @@ export async function run(ctx) {
         assert(narrow.sortText === "编辑时间 新→旧" && narrow.sortWidth >= 70 && narrow.moreRight <= narrow.viewport - 8
           && !narrow.overflow,
           `narrow library toolbar should fit sort and more without overflow: ${JSON.stringify(narrow)}`);
-        assert(narrow.segVisible && narrow.segSelected === "true" && narrow.chipAddLabel === "none" && narrow.cols === 2,
+        assert(narrow.title === "全部工程" && narrow.titleFont === "28px" && narrow.chipAddLabel === "none" && narrow.cols === 2,
           `narrow library layout wrong: ${JSON.stringify(narrow)}`);
         await p.locator("#libSort").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
@@ -1189,13 +1200,13 @@ export async function run(ctx) {
         await p.locator("#btn-home").click();
         await p.waitForSelector("#projects-dialog:not([hidden])");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
-        await p.locator("#libChips .lchip", { hasText: "未分类" }).click();
-        await p.locator("#chipAdd").click();
+        await clickFolder(p, "未分类");
+        await clickAddCategory(p);
         await p.waitForSelector("#project-action-dialog:not([hidden])");
         await p.locator("#project-action-name").fill("组图");
         await p.locator("#project-action-ok").click();
         await p.waitForFunction(() => document.querySelector("#project-action-dialog").hidden);
-        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await clickFolder(p, "全部");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
 
         // More menu enters multi-select; pick two, move both into a category.
@@ -1207,15 +1218,12 @@ export async function run(ctx) {
           const wrap = document.querySelector(".project-card .project-menu-wrap");
           return {
             title: document.querySelector("#libTitle").textContent.trim(),
-            titleHidden: document.querySelector("#libTitle").hidden,
-            segHidden: document.querySelector("#libSeg").hidden,
             tools: getComputedStyle(document.querySelector(".lib-tools")).display,
             cardMenu: wrap ? getComputedStyle(wrap).visibility : "",
           };
         });
-        assert(selHead.title === "已选 0" && selHead.titleHidden === false && selHead.segHidden === true
-          && selHead.tools === "none" && selHead.cardMenu === "hidden",
-          `multi-select header should hide the segment and tools, and show 已选 N: ${JSON.stringify(selHead)}`);
+        assert(selHead.title === "已选 0" && selHead.tools === "none" && selHead.cardMenu === "hidden",
+          `multi-select header should hide tools and show 已选 N: ${JSON.stringify(selHead)}`);
         await p.locator('#selAll').click();
         await p.waitForFunction(() => document.querySelector("#selN").textContent === "已选 3");
         const desktopSel = await p.evaluate(() => {
@@ -1252,7 +1260,7 @@ export async function run(ctx) {
           && document.querySelector("#home-lib").dataset.sel === "0");
 
         // Bulk archive and restore from the archive tab.
-        await p.locator("#libChips .lchip", { hasText: "组图" }).click();
+        await clickFolder(p, "组图");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
         await p.locator("#libMore").click();
         await p.locator('#library-menu [data-libact="select"]').click();
@@ -1263,7 +1271,7 @@ export async function run(ctx) {
         await p.locator('#selBar [data-selact="archive"]').click();
         await p.waitForFunction(() => document.querySelector("#projects-list .empty")
           && /这个分类标签下还没有工程/.test(document.querySelector("#projects-list").textContent));
-        await p.locator("#libChips .lchip", { hasText: "归档" }).click();
+        await clickFolder(p, "归档");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
         await p.locator("#libMore").click();
         await p.locator('#library-menu [data-libact="select"]').click();
@@ -1276,7 +1284,7 @@ export async function run(ctx) {
           && /归档是空的/.test(document.querySelector("#projects-list").textContent));
 
         // Bulk export ZIP with the two category projects.
-        await p.locator("#libChips .lchip", { hasText: "组图" }).click();
+        await clickFolder(p, "组图");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 2);
         await p.locator("#libMore").click();
         await p.locator('#library-menu [data-libact="select"]').click();
@@ -1290,7 +1298,7 @@ export async function run(ctx) {
         await p.waitForFunction(() => document.querySelector("#home-lib").dataset.sel === "0");
 
         // Bulk delete two projects and clean their local category/archive entries.
-        await p.locator("#libChips .lchip", { hasText: "全部" }).click();
+        await clickFolder(p, "全部");
         await p.waitForFunction(() => document.querySelectorAll(".project-item").length === 3);
         await p.locator("#libMore").click();
         await p.locator('#library-menu [data-libact="select"]').click();

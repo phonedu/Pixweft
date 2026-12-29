@@ -27,7 +27,7 @@ body:
     attributes:
       label: 版本（可选）
       description: 「设置 → 关于」里显示的版本与构建号
-      placeholder: 0.1.13 / 20261227.06
+      placeholder: 0.1.14 / 20261229.01
     validations:
       required: false
   - type: dropdown

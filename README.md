@@ -9,7 +9,7 @@
 同一份 `.pxproj` 工程在 Windows、Linux、macOS 与 Android 软件间接着改；官网只保留一个简化在线测试入口（非正式产品形态，不提供 PWA 服务）。支持只读导入 `.aseprite`；本地优先、无账号、无后端、无遥测，MPL-2.0 开源免费。
 
 [![License](https://img.shields.io/badge/license-MPL--2.0-3b82f6.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.1.13-56a8ff.svg)](https://github.com/phonedu/Pixweft/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.14-56a8ff.svg)](https://github.com/phonedu/Pixweft/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Web%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-555.svg)](https://github.com/phonedu/Pixweft/releases)
 [![Rust + WASM](https://img.shields.io/badge/core-Rust%20%2B%20WASM-orange.svg)](https://www.rust-lang.org/)
 
@@ -24,7 +24,7 @@
 ## 为什么选 Pixweft
 
 - **跨设备接着画**：电脑上起稿，手机接着补两笔；同一份 `.pxproj` 可在 Windows、Linux、macOS（Apple Silicon）和 Android 软件上继续编辑；官网另提供简化测试入口（非正式形态）。
-- **像素画 + 逐帧动画的完整闭环**：铅笔/橡皮/填充/形状/对称与参考图、选区与变换、图层组与 6 种混合模式、链接 Cel、时间轴/标签/洋葱皮，导出 PNG、GIF、APNG 与精灵表 PNG+JSON。
+- **像素画 + 逐帧动画的完整闭环**：铅笔/橡皮/填充/形状/可移动旋转的对称轴与参考图、选区与变换、图层组与 6 种混合模式、链接 Cel、时间轴/标签/洋葱皮，导出 PNG、GIF、APNG 与精灵表 PNG+JSON。
 - **免费开源、本地优先**：MPL-2.0，无账号、无云后端、无遥测；自动保存、恢复快照与冲突副本都在本机，工程数据默认不离开设备。
 - **接得住别人的工程**：只读导入 `.aseprite`（新工程 + 损失报告），`.pxproj` 为公开冻结格式（`schemaVersion = 10`）并无损往返。
 
@@ -93,10 +93,11 @@
 
 ## 功能亮点
 
-- **像素绘制**：铅笔、橡皮、填充、取色、空心直线/矩形/椭圆、对称绘制、像素网格与参考图。
+- **像素绘制**：铅笔、橡皮、填充、取色、空心直线/矩形/椭圆、对称绘制（对称轴可拖动移动与旋转，可重置）、像素网格与参考图。
 - **选区与变换**：矩形/椭圆/套索/魔棒、移动/微移、翻转/旋转/缩放、裁剪、应用内剪贴板。
-- **图层与动画**：图层组、六种混合模式、链接 Cel、多帧时间轴、逐帧时长、标签与播放方向、洋葱皮、FPS 预览。
-- **颜色与主题**：HSV/RGB/HEX/Alpha、调色板与 `.gpl` 导入导出、固定三主题（跟随系统/深色/浅色）+ 可删除的高对比/自定义主题与应用内默认拉取安装的[主题仓库](https://github.com/phonedu/Pixweft-themes)、工作区背景。
+- **图层与动画**：图层组、六种混合模式、链接 Cel、多帧时间轴（图层行显示当前帧缩略图）、逐帧时长、标签与播放方向、洋葱皮、FPS 预览。
+- **工程库与面板**：首页工程库宽屏（≥1024）为左侧分类导航 + 自适应网格，≥1440 可展开右侧预览栏（真实缩略图、画布/帧数/大小/归档/修改时间与色板）；右侧面板提供图层/属性/颜色/参考页签，可管理显隐与桌面调宽。
+- **颜色与主题**：HSV/RGB/HEX/Alpha、调色板与 `.gpl` 导入导出、固定三主题（跟随系统/深色/浅色）+ 可删除的高对比/自定义主题与应用内默认拉取安装的[主题仓库](https://github.com/phonedu/Pixweft-themes)、工作区/首页背景。
 - **导入与导出**：`.pxproj` 无损工程、PNG、GIF、APNG、精灵表 PNG+JSON、全部工程 ZIP 备份；设置中可只读导入 `.aseprite`（新工程 + loss report）。
 - **多端交付**：Windows NSIS、Linux deb/AppImage、macOS Apple Silicon DMG、Android arm64 APK；官网另保留简化在线测试入口；各端共用同一 Rust/WASM 核心。
 - **本地优先**：自动保存、恢复快照、冲突副本；可选 Gitee/GitHub 工程库同步（桌面/Android 壳；官网测试入口不承诺正式同步），桌面/Android 壳另可选 WebDAV；默认关闭。
@@ -124,7 +125,7 @@
 
 ## 开发与贡献
 
-设计理念是「文档编辑一切皆命令」：GUI、快捷键、命令面板与未来的脚本/CLI/AI 共用一套命令面；当前文档编辑已落地命令总线，壳层动作与外部消费者仍在逐步接入。核心用 Rust 编写并编译为 WebAssembly，三端共用。
+设计理念是「文档编辑一切皆命令」：GUI、快捷键、命令面板，以及源码构建的 `pixel-cli` 与本地 MCP `pixel-ai`，共用同一套命令面；当前文档编辑已落地命令总线，部分壳层动作仍在逐步接入。核心用 Rust 编写并编译为 WebAssembly，多端共用。
 
 ### 快速开始
 
@@ -166,7 +167,7 @@ npm run build:android    # Android arm64 自签 APK（需签名环境与 Android
 │  │  ├─ pixel-qa          # CLI/MCP 共享只读 QA 报告
 │  │  ├─ pixel-ai          # 本地回环 MCP 服务
 │  │  └─ pixel-cli         # CLI 测试/工具入口
-│  └─ web/                 # 原生 ES module Web 壳（三端共用）
+│  └─ web/                 # 原生 ES module Web 壳（多端共用）
 ├─ scripts/                # 门禁、浏览器验收、本地服务与发布脚本
 ├─ docs/                   # 公开文档与截图资源
 ├─ .github/                # Issue 模板、CI 与 Release 流水线

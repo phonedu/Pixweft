@@ -2,7 +2,7 @@
 
 Pixweft = **Rust 核心（WASM） + 原生 ES module Web 壳**。正式产品由同一 Web 壳交付为 Tauri v2 桌面壳（Windows/Linux/macOS）与 Android APK；官网 `/app/` 仅保留简化在线测试入口（不再提供 PWA 正式服务）。核心与 UI 分离：UI 只发命令、读快照/事件；所有编辑经命令总线进入唯一文档模型。
 
-**设计理念：文档编辑「一切皆命令」。** GUI、快捷键、命令面板与未来的脚本/CLI/AI 应共用同一套命令面，而不是为每个入口单独写修改路径；当前文档编辑命令总线已落地，壳层动作与外部消费者尚未全部收编，这一理念目前是部分实现。
+**设计理念：文档编辑「一切皆命令」。** GUI、快捷键、命令面板、`pixel-cli` 与本地 MCP `pixel-ai` 共用同一套命令面，而不是为每个入口单独写修改路径；当前文档编辑命令总线已落地，CLI/MCP 通过命令 schema 与事务/命令直通接入，部分壳层动作仍在逐步收编，这一理念目前是部分实现。
 
 ```text
 外壳层（Web/PWA；Tauri 桌面/Android 壳；CLI）
@@ -29,7 +29,7 @@ IO/存储层（pixel-io + Web storage/sync）
 | `pixel-render` | CPU 合成、区域合成、洋葱预览、PNG/GIF/APNG/精灵表编码 |
 | `pixel-io` | `.pxproj` manifest/容器/版本校验/上限、PNG 解码、作者元数据、可见署名与追踪 ID |
 | `pixel-qa` | 只读工程摘要与 QA 报告（`inspect_document`/`build_qa`）；`pixel-cli` 与 `pixel-ai` 共用同一报告语义与字段 |
-| `pixel-ai` | 仅回环的本地 MCP 服务（JSON-RPC 2.0 / Streamable HTTP `POST /mcp`）：25 个工具、内存事务/撤销、快照 diff、token/Host/Origin/首连/二次确认、离线评测 |
+| `pixel-ai` | 仅回环的本地 MCP 服务（JSON-RPC 2.0 / Streamable HTTP `POST /mcp`）：26 个工具、内存事务/撤销、快照 diff、token/Host/Origin/首连/二次确认、离线评测 |
 | `pixel-desktop` | Tauri v2 桌面/Android 壳：加载 `src/web`、原生文件对话框与原子保存、Android SAF content URI JNI 桥、CSP/capability 最小化；独立 `check:desktop` |
 | `pixel-wasm` | `Session` 门面：渲染、编辑、导出、查询 API（浏览器与桌面/Android WebView 共用）；`command_schema_json` / `command_schema_for_json` 同源 schema 导出 |
 | `pixel-cli` | CLI 工具/测试入口（与 core 同源）：`inspect`、`export`、`qa`、`batch`、`schema`、`verify-watermark`、`version` |

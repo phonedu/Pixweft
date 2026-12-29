@@ -36,7 +36,7 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
   "token": "…",
   "pairCode": "…",
   "protocols": ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"],
-  "tools": 25
+  "tools": 26
 }
 ```
 
@@ -59,7 +59,7 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
 | `initialize` | 协商协议版本；返回 `protocolVersion`、`capabilities.tools.listChanged=false`、`serverInfo {name:"pixel-ai",version}`。`params.protocolVersion` 必须是 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25` 之一，否则 `-32602` |
 | `notifications/initialized` 等通知 | HTTP `202`，空响应体 |
 | `ping` | 返回 `{}` |
-| `tools/list` | 返回固定顺序的 25 个工具定义（含 `inputSchema`） |
+| `tools/list` | 返回固定顺序的 26 个工具定义（含 `inputSchema`） |
 | `tools/call` | `params: {name, arguments}`；未知工具返回 JSON-RPC `-32602`；工具业务错误放在结果的 `isError: true` 中 |
 
 错误码：`-32700` 解析失败（HTTP 400）、`-32600` 非法请求、`-32601` 方法不存在、`-32602` 参数或工具名非法；传输层使用 `-32001`（未首连确认/确认码错误，HTTP 403）、`-32002`（token 缺失或错误，HTTP 401）、`-32003`（Host 非法，403）、`-32004`（Origin 非法，403）、`-32005`（请求体超限，413）。
@@ -89,17 +89,18 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
    - `transaction.apply` 的 `commands` 数量大于 8 时。
 8. **无外联**：服务只做本地 socket 读写与内存计算，不发起任何 DNS/HTTP 请求，不加载模型，不读取环境变量之外的凭据。
 
-## 工具集（25 个）
+## 工具集（26 个）
 
 ### 文档与历史
 
 | 工具 | 参数 | 结果与说明 |
 |---|---|---|
 | `document.create` | `width?`、`height?`（1..1024，默认 64）、`name?`（1..200 字节，默认 `Untitled`）、`confirm?` | 新建空白工程：白色背景、1 个图层 `L1`、1 个帧 `F0`、1 个透明 Cel `C0`、默认调色板。成功更新基线为干净状态、清空历史与快照，返回 `revision`、`documentHash`、`dirty:false`、`history` 与 `document` 摘要 |
-| `document.inspect` | 无 | 返回 `revision`、`documentHash`、`baselineHash`、`dirty`、`history {undo,redo,bytes}`、`snapshotRevisions`、`document`（与 CLI `inspect` 同结构）、`tags`、`palette.colors` |
-| `document.render` | `frame?`（默认 0）、`scale?`（`1`/`2`/`4`，默认 1）、`background?`（默认 `false`） | 渲染一帧 PNG 图片块 + 文本元数据（`frame/scale/width/height/bytes/pixelHash/background/revision`）；`background:true` 时按工程背景色合成 |
-| `document.export` | `frame?`、`scale?`、`background?`（默认 `true`，与 `pixel-cli export` 一致） | 不写文件，返回 `width/height/bytes/pixelHash/pngBase64/background/revision` |
-| `document.qa` | 无 | 复用 `pixel-qa` 的只读结构/渲染检查，返回与 CLI QA 相同语义的报告 |
+| `document.inspect` | `detail?`（`full`/`summary`，默认 `full`）、`sections?`（`document`/`tags`/`palette`/`history` 的数组，默认全部） | 返回 `ok`、`baselineHash`、`snapshotRevisions` 与所选分节：`history`（`revision`/`documentHash`/`dirty`/`history {undo,redo,bytes}`）、`document`（与 CLI `inspect` 同结构）、`tags`、`palette.colors`。`detail:summary` 时 `document` 省略 `layers`/`frames` 数组；`sections` 未含 `history` 时不返回 `revision`/`documentHash`/`dirty`/`history` |
+| `document.render` | `frame?`（默认 0）、`scale?`（`1`/`2`/`4`，默认 1）、`background?`（默认 `false`）、`metadataOnly?`（默认 `false`） | 渲染一帧 PNG 图片块 + 文本元数据（`frame/scale/width/height/bytes/pixelHash/background/revision`）；`background:true` 时按工程背景色合成；`metadataOnly:true` 只返回文本元数据、不返回图片块 |
+| `document.export` | `frame?`、`scale?`、`background?`（默认 `true`，与 `pixel-cli export` 一致）、`metadataOnly?`（默认 `false`） | 不写文件，返回 `width/height/bytes/pixelHash/pngBase64/background/revision`；`metadataOnly:true` 省略 `pngBase64` |
+| `document.qa` | `detail?`（`full`/`summary`）、`includeDocument?`（默认 `true`）、`includeFrameStats?`（默认 `true`） | 复用 `pixel-qa` 的只读结构/渲染检查，返回与 CLI QA 相同语义的报告；`detail:summary` 省略 `document` 与 `frameStats`，也可用两个布尔项分别裁剪 |
+| `command.schema` | `id?`（命令 id） | 返回 `{"ok":true,"schema":…}`：Draft 2020-12 命令信封 schema，带 `id` 时只返回该命令分支；未知命令返回 `unknown_command`。与 `pixel-cli schema [--command <id>]` 共用生成器 |
 | `document.diff` | `fromRevision?`、`toRevision?` | 对保留的最近快照（最多 16 个，并受约 128 MiB 估算内存预算约束，至少保留最新两个）做结构与逐帧渲染像素对比。无参数时比较上一个快照与当前快照；只给 `fromRevision` 时至当前；只给 `toRevision` 时与其前一个保留快照比较。返回 `identical`、`fromRevision/toRevision/fromHash/toHash`、`name/canvas/background` 变化、`layers/frames/cels/tags/palette` 结构差异、`pixels {comparable,totalChangedPixels,bounds,changedFrames}`（像素对比只覆盖两快照共有的帧索引）。画布尺寸变化时 `comparable:false` 且不比较像素；另含 `links {added,removed,changed}` 报告链接 Cel 组的增删与共享像素变化（链接组共享图像变化单独列出，按共享组计一次） |
 | `transaction.apply` | `commands`（1..64 条命令信封）、`confirm?` | 每条按 `pixel-core::wire::decode` 校验后，在同一个 `Editor` 事务中原子执行，合并为一步撤销；任一命令失败则整体回滚并返回对应 wire 错误码。命令可带自己的 `expected_revision`。超过 8 条需二次确认 |
 | `history.undo` | `steps?`（1..100，默认 1） | 撤销指定步数；可用步数不足时整次拒绝且不改状态；返回 `undone`、`revision`、`documentHash`、`dirty`、`history` |
@@ -123,7 +124,7 @@ Windows 下可执行文件为 `src\target\debug\pixel-ai.exe`。
 npm run test:ai
 ```
 
-脚本 `scripts/pixel-ai-eval.mjs` 会启动真实 `pixel-ai` 二进制，通过 `POST /mcp` 执行 30 条离线用例（协议、25 个工具、diff/QA、事务原子性、撤销/重做哈希、首连/覆盖/批量确认），逐条输出 `PASS/FAIL` 与通过率。门禁阈值为 80%，当前用例目标为 30/30。
+脚本 `scripts/pixel-ai-eval.mjs` 会启动真实 `pixel-ai` 二进制，通过 `POST /mcp` 执行 30 条离线用例（协议、26 个工具、裁剪参数与 command.schema、diff/QA、事务原子性、撤销/重做哈希、首连/覆盖/批量确认），逐条输出 `PASS/FAIL` 与通过率。门禁阈值为 80%，当前用例目标为 30/30。
 
 ## 当前不做
 

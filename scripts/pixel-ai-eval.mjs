@@ -147,7 +147,7 @@ async function main() {
   try {
     assertEqual(startup.host, '127.0.0.1', 'loopback host');
     assertEqual(startup.url, `http://127.0.0.1:${startup.port}/mcp`, 'startup url');
-    assertEqual(startup.tools, 25, 'tool count');
+    assertEqual(startup.tools, 26, 'tool count');
     const client = makeClient(startup);
     const { post, rpc, tool } = client;
 
@@ -210,14 +210,14 @@ async function main() {
       assertEqual(await rpc('ping', {}), {}, 'ping result');
     });
 
-    toolCase('02 tools.list exposes 25 tools', async () => {
+    toolCase('02 tools.list exposes 26 tools', async () => {
         const listed = await rpc('tools/list', {});
         const tools = listed.tools;
-        assertEqual(tools.length, 25, 'tools length');
+        assertEqual(tools.length, 26, 'tools length');
         const names = new Set(tools.map((t) => t.name));
         for (const name of [
           'document.create', 'document.inspect', 'document.render', 'document.diff',
-          'document.qa', 'document.export', 'transaction.apply', 'history.undo',
+          'document.qa', 'document.export', 'command.schema', 'transaction.apply', 'history.undo',
           'history.redo', 'selection.mask', 'layer.add', 'layer.update',
           'layer.remove', 'frame.add', 'frame.remove', 'frame.set_duration',
           'cel.set_pixels', 'cel.paint_pixels', 'cel.stroke', 'cel.fill_rect',
@@ -227,6 +227,9 @@ async function main() {
           assert(names.has(name), `missing tool ${name}`);
         }
         assert(tools.every((t) => t.inputSchema?.type === 'object'), 'schema type');
+        const schema = await tool('command.schema', { id: 'cel.stroke' });
+        assert(!schema.isError && Array.isArray(schema.payload.schema?.oneOf), 'command.schema single');
+        assertEqual(schema.payload.schema.oneOf.length, 1, 'single schema branch');
     });
 
     cases.push([
@@ -253,6 +256,13 @@ async function main() {
         assertEqual(info.document.frameCount, 1, 'frameCount');
         assertEqual(info.document.celCount, 1, 'celCount');
         assertEqual(info.history.undo, 0, 'undo');
+        const summary = await tool('document.inspect', { detail: 'summary' });
+        assert(!summary.isError, 'inspect summary error');
+        assertEqual(summary.payload.document.layerCount, 1, 'summary layerCount');
+        assert(!('layers' in summary.payload.document) && !('frames' in summary.payload.document), 'summary drops arrays');
+        const selected = await tool('document.inspect', { sections: ['document'] });
+        assert(!selected.isError, 'inspect sections error');
+        assert(selected.payload.document && !('tags' in selected.payload) && !('palette' in selected.payload) && !('history' in selected.payload), 'sections filter');
       },
     ]);
 
@@ -272,6 +282,11 @@ async function main() {
         );
         assertEqual(qa.frameStats.length, 1, 'frameStats length');
         assertEqual(qa.frameStats[0].empty, true, 'blank frame empty');
+        const brief = await tool('document.qa', { detail: 'summary' });
+        assert(!brief.isError, 'qa summary error');
+        assertEqual(brief.payload.ok, true, 'qa summary ok');
+        assert(!('document' in brief.payload) && !('frameStats' in brief.payload), 'qa summary trims');
+        assertEqual(brief.payload.checks.length, 6, 'qa summary checks');
       },
     ]);
 
@@ -293,6 +308,9 @@ async function main() {
         assertEqual(result.payload.height, 24, 'render height');
         assert(result.payload.bytes > 0, 'render bytes');
         assert(result.payload.pixelHash, 'pixelHash');
+        const metaOnly = await tool('document.render', { frame: 0, scale: 1, metadataOnly: true });
+        assert(!metaOnly.isError && metaOnly.payload.pixelHash, 'render metadataOnly');
+        assert(!metaOnly.raw.content.some((item) => item.type === 'image'), 'render metadataOnly has no image');
       },
     ]);
 
@@ -311,6 +329,9 @@ async function main() {
         assertEqual(result.payload.background, true, 'default background');
         assert(result.payload.pngBase64.startsWith(PNG_B64_PREFIX), 'png prefix');
         assert(pngSignature(result.payload.pngBase64), 'png signature');
+        const metaOnly = await tool('document.export', { frame: 0, scale: 2, metadataOnly: true });
+        assert(!metaOnly.isError && metaOnly.payload.width === 48, 'export metadataOnly');
+        assert(!('pngBase64' in metaOnly.payload), 'metadataOnly omits pngBase64');
       },
     ]);
 

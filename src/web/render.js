@@ -42,6 +42,45 @@ export function toPixelClamped(clientX, clientY) {
   ];
 }
 
+/** Resolve the display-only mirror axis in canvas edge coordinates. */
+export function symmetryAxisState() {
+  const saved = ui.symmetryAxis;
+  const x = saved && Number.isFinite(saved.x) ? Math.min(state.cw, Math.max(0, saved.x)) : state.cw / 2;
+  const y = saved && Number.isFinite(saved.y) ? Math.min(state.ch, Math.max(0, saved.y)) : state.ch / 2;
+  let angle = saved && Number.isFinite(saved.angle) ? saved.angle % 360 : 0;
+  if (angle < 0) angle += 360;
+  return { x, y, angle };
+}
+
+/** Client-space symmetry handles (always the center of the canvas, clamped). */
+export function symmetryHandlePositions() {
+  const r = canvasRect();
+  const box = viewCanvas.getBoundingClientRect();
+  const axis = symmetryAxisState();
+  const cx = box.left + r.x + axis.x * ui.zoom;
+  const cy = box.top + r.y + axis.y * ui.zoom;
+  const base = (ui.symmetry === 'horizontal' ? 0 : -90) + axis.angle;
+  const rad = (base * Math.PI) / 180;
+  const reach = 28;
+  return {
+    axis,
+    center: { x: cx, y: cy },
+    rotate: { x: cx + Math.cos(rad) * reach, y: cy + Math.sin(rad) * reach },
+  };
+}
+
+/** Which symmetry handle (if any) is under a client point. */
+export function symmetryHandleHit(clientX, clientY, pointerType = 'mouse') {
+  if (ui.symmetry === 'none' || !state.session) return null;
+  const pos = symmetryHandlePositions();
+  const radius = pointerType === 'touch' ? 18 : 12;
+  const rd = Math.hypot(clientX - pos.rotate.x, clientY - pos.rotate.y);
+  if (rd <= radius) return 'rotate';
+  const cd = Math.hypot(clientX - pos.center.x, clientY - pos.center.y);
+  if (cd <= radius) return 'move';
+  return null;
+}
+
 export function clampZoom(z) {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 }
@@ -439,31 +478,66 @@ export function draw() {
     vctx.stroke();
   }
 
+  let symmetryGuide = null;
   if (ui.symmetry !== 'none') {
-    const axisX = r.x + (state.cw / 2) * ui.zoom;
-    const axisY = r.y + (state.ch / 2) * ui.zoom;
+    const axis = symmetryAxisState();
+    const cx = r.x + axis.x * ui.zoom;
+    const cy = r.y + axis.y * ui.zoom;
+    const rad = (axis.angle * Math.PI) / 180;
+    const length = Math.hypot(r.w, r.h) * 2;
+    const strokeLine = (angle) => {
+      const dx = Math.cos(angle) * length;
+      const dy = Math.sin(angle) * length;
+      vctx.moveTo(cx - dx, cy - dy);
+      vctx.lineTo(cx + dx, cy + dy);
+    };
     vctx.save();
+    vctx.beginPath();
+    vctx.rect(r.x, r.y, r.w, r.h);
+    vctx.clip();
     vctx.strokeStyle = cssVar('--guide');
     vctx.lineWidth = 1;
     vctx.setLineDash([5, 4]);
     vctx.beginPath();
-    if (ui.symmetry === 'vertical' || ui.symmetry === 'both') {
-      const x = Math.round(axisX) + 0.5;
-      vctx.moveTo(x, r.y);
-      vctx.lineTo(x, r.y + r.h);
-    }
-    if (ui.symmetry === 'horizontal' || ui.symmetry === 'both') {
-      const y = Math.round(axisY) + 0.5;
-      vctx.moveTo(r.x, y);
-      vctx.lineTo(r.x + r.w, y);
-    }
+    if (ui.symmetry === 'vertical' || ui.symmetry === 'both') strokeLine(rad + Math.PI / 2);
+    if (ui.symmetry === 'horizontal' || ui.symmetry === 'both') strokeLine(rad);
     vctx.stroke();
     vctx.restore();
+    symmetryGuide = { cx, cy, rad };
   }
 
   vctx.strokeStyle = cssVar('--canvas-edge');
   vctx.lineWidth = 1;
   vctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+
+  if (symmetryGuide) {
+    const { cx, cy, rad } = symmetryGuide;
+    const base = (ui.symmetry === 'horizontal' ? 0 : -Math.PI / 2) + rad;
+    const hx = cx + Math.cos(base) * 28;
+    const hy = cy + Math.sin(base) * 28;
+    vctx.save();
+    vctx.setLineDash([]);
+    vctx.lineWidth = 1.5;
+    // Center handle: drag to move both axes.
+    vctx.beginPath();
+    vctx.arc(cx, cy, 5, 0, Math.PI * 2);
+    vctx.fillStyle = cssVar('--brand');
+    vctx.fill();
+    vctx.strokeStyle = cssVar('--surface-panel');
+    vctx.stroke();
+    // Rotation handle: drag around the center.
+    vctx.beginPath();
+    vctx.arc(hx, hy, 6, 0, Math.PI * 2);
+    vctx.fillStyle = cssVar('--brand');
+    vctx.fill();
+    vctx.strokeStyle = cssVar('--surface-panel');
+    vctx.stroke();
+    vctx.beginPath();
+    vctx.arc(hx, hy, 2.2, 0, Math.PI * 2);
+    vctx.fillStyle = cssVar('--surface-panel');
+    vctx.fill();
+    vctx.restore();
+  }
 
   if (ui.selection) {
     const s = ui.selection;

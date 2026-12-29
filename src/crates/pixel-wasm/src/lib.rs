@@ -36,53 +36,134 @@ const SHAPE_LINE: u8 = 0;
 const SHAPE_RECT: u8 = 1;
 const SHAPE_ELLIPSE: u8 = 2;
 
-/// Display-only mirror axes (canvas centre). Not document state: a gesture
-/// takes the mode active when it starts and bakes the mirrored pixels once.
+/// Display-only mirror axes. Not document state: a gesture snapshots the
+/// mode and axis when it starts and bakes the mirrored pixels once. A `None`
+/// centre follows the canvas centre; explicit coordinates are in canvas pixel
+/// edges (0..width, 0..height), so the default centre is `(width/2, height/2)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Symmetry {
+enum SymmetryMode {
     None,
     Vertical,
     Horizontal,
     Both,
 }
 
-impl Symmetry {
+impl SymmetryMode {
     fn parse(mode: &str) -> Result<Self, JsError> {
         match mode {
-            "none" => Ok(Symmetry::None),
-            "vertical" => Ok(Symmetry::Vertical),
-            "horizontal" => Ok(Symmetry::Horizontal),
-            "both" => Ok(Symmetry::Both),
+            "none" => Ok(SymmetryMode::None),
+            "vertical" => Ok(SymmetryMode::Vertical),
+            "horizontal" => Ok(SymmetryMode::Horizontal),
+            "both" => Ok(SymmetryMode::Both),
             other => Err(err(format!("unknown symmetry mode {other}"))),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            SymmetryMode::None => "none",
+            SymmetryMode::Vertical => "vertical",
+            SymmetryMode::Horizontal => "horizontal",
+            SymmetryMode::Both => "both",
         }
     }
 }
 
-/// Mirror canvas points across the requested centre axes, de-duplicated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Symmetry {
+    mode: SymmetryMode,
+    center: Option<(f64, f64)>,
+    angle_deg: f64,
+}
+
+impl Default for Symmetry {
+    fn default() -> Self {
+        Self {
+            mode: SymmetryMode::None,
+            center: None,
+            angle_deg: 0.0,
+        }
+    }
+}
+
+impl Symmetry {
+    fn normalize_angle(deg: f64) -> f64 {
+        let a = deg % 360.0;
+        if a < 0.0 {
+            a + 360.0
+        } else {
+            a
+        }
+    }
+
+    fn center(&self, width: u32, height: u32) -> (f64, f64) {
+        match self.center {
+            Some((x, y)) => (x.clamp(0.0, width as f64), y.clamp(0.0, height as f64)),
+            None => (width as f64 / 2.0, height as f64 / 2.0),
+        }
+    }
+}
+
+fn reflect_point(px: f64, py: f64, cx: f64, cy: f64, line_angle: f64) -> (f64, f64) {
+    let (sin, cos) = line_angle.sin_cos();
+    let dx = px - cx;
+    let dy = py - cy;
+    let along = dx * cos + dy * sin;
+    (2.0 * (cx + along * cos) - px, 2.0 * (cy + along * sin) - py)
+}
+
+fn push_mirrored(out: &mut Vec<(i32, i32)>, qx: f64, qy: f64, width: u32, height: u32) {
+    if !qx.is_finite() || !qy.is_finite() {
+        return;
+    }
+    let ix = (qx - 0.5).round();
+    let iy = (qy - 0.5).round();
+    if ix < 0.0 || iy < 0.0 || ix >= width as f64 || iy >= height as f64 {
+        return;
+    }
+    out.push((ix as i32, iy as i32));
+}
+
+/// Mirror canvas points across the configured axes, de-duplicated and filtered
+/// to the canvas. Pixel centres are at `(x + 0.5, y + 0.5)`; the classic
+/// centre axis at `width/2, height/2` with angle 0 reproduces the original
+/// `width - 1 - x` / `height - 1 - y` behaviour exactly.
 fn symmetry_points(
-    mode: Symmetry,
+    symmetry: Symmetry,
     width: u32,
     height: u32,
     points: &[(i32, i32)],
 ) -> Vec<(i32, i32)> {
-    if mode == Symmetry::None {
+    if symmetry.mode == SymmetryMode::None {
         return points.to_vec();
     }
-    let max_x = width as i32 - 1;
-    let max_y = height as i32 - 1;
+    let (cx, cy) = symmetry.center(width, height);
+    let base = symmetry.angle_deg.to_radians();
+    let vertical = base + std::f64::consts::FRAC_PI_2;
+    let horizontal = base;
     let mut out = Vec::with_capacity(points.len() * 4);
     for &(x, y) in points {
-        let mx = max_x - x;
-        let my = max_y - y;
         out.push((x, y));
-        if matches!(mode, Symmetry::Vertical | Symmetry::Both) {
-            out.push((mx, y));
-        }
-        if matches!(mode, Symmetry::Horizontal | Symmetry::Both) {
-            out.push((x, my));
-        }
-        if mode == Symmetry::Both {
-            out.push((mx, my));
+        let px = x as f64 + 0.5;
+        let py = y as f64 + 0.5;
+        match symmetry.mode {
+            SymmetryMode::None => {}
+            SymmetryMode::Vertical => {
+                let (mx, my) = reflect_point(px, py, cx, cy, vertical);
+                push_mirrored(&mut out, mx, my, width, height);
+            }
+            SymmetryMode::Horizontal => {
+                let (mx, my) = reflect_point(px, py, cx, cy, horizontal);
+                push_mirrored(&mut out, mx, my, width, height);
+            }
+            SymmetryMode::Both => {
+                let (vx, vy) = reflect_point(px, py, cx, cy, vertical);
+                push_mirrored(&mut out, vx, vy, width, height);
+                let (hx, hy) = reflect_point(px, py, cx, cy, horizontal);
+                push_mirrored(&mut out, hx, hy, width, height);
+                let (bx, by) = reflect_point(vx, vy, cx, cy, horizontal);
+                push_mirrored(&mut out, bx, by, width, height);
+            }
         }
     }
     out.sort_unstable();
@@ -1362,17 +1443,49 @@ impl Session {
     /// canvas centre; the mode is not saved in the document and does not bump
     /// the revision.
     pub fn set_symmetry(&mut self, mode: &str) -> Result<(), JsError> {
-        self.symmetry = Symmetry::parse(mode)?;
+        self.symmetry.mode = SymmetryMode::parse(mode)?;
         Ok(())
     }
 
     pub fn symmetry(&self) -> String {
-        match self.symmetry {
-            Symmetry::None => "none",
-            Symmetry::Vertical => "vertical",
-            Symmetry::Horizontal => "horizontal",
-            Symmetry::Both => "both",
+        self.symmetry.mode.as_str().to_string()
+    }
+
+    /// Move / rotate the display-only mirror axes. Coordinates use canvas pixel
+    /// edges and are clamped to the canvas; the angle is normalised to [0, 360).
+    pub fn set_symmetry_axis(
+        &mut self,
+        center_x: f64,
+        center_y: f64,
+        angle_deg: f64,
+    ) -> Result<(), JsError> {
+        if !center_x.is_finite() || !center_y.is_finite() || !angle_deg.is_finite() {
+            return Err(err("对称轴参数无效"));
         }
+        let canvas = self.editor.document().canvas();
+        let x = center_x.clamp(0.0, canvas.width as f64);
+        let y = center_y.clamp(0.0, canvas.height as f64);
+        self.symmetry.center = Some((x, y));
+        self.symmetry.angle_deg = Symmetry::normalize_angle(angle_deg);
+        Ok(())
+    }
+
+    /// Restore the mirror axes to the canvas centre with zero rotation.
+    pub fn reset_symmetry_axis(&mut self) {
+        self.symmetry.center = None;
+        self.symmetry.angle_deg = 0.0;
+    }
+
+    /// Effective axis state used by the UI: `{centerX, centerY, angleDeg, custom}`.
+    pub fn symmetry_axis_json(&self) -> String {
+        let canvas = self.editor.document().canvas();
+        let (center_x, center_y) = self.symmetry.center(canvas.width, canvas.height);
+        serde_json::json!({
+            "centerX": center_x,
+            "centerY": center_y,
+            "angleDeg": self.symmetry.angle_deg,
+            "custom": self.symmetry.center.is_some(),
+        })
         .to_string()
     }
 
@@ -3782,7 +3895,7 @@ impl Session {
             onion_next: Color::rgba(80, 160, 255, 255),
             onion_layer: -1,
             onion_wrap: false,
-            symmetry: Symmetry::None,
+            symmetry: Symmetry::default(),
             hash_cache: None,
             export_overlay: None,
             export_metadata: Vec::new(),
@@ -4106,6 +4219,62 @@ mod tests {
             );
             assert_eq!(current.undo_depth(), 0, "{name} added history");
         }
+    }
+
+    #[test]
+    fn symmetry_axis_supports_move_rotate_clamp_and_reset() {
+        let red = packed(Color::rgb(255, 0, 0));
+        let mut moved = Session::new(16, 16).unwrap();
+        moved.set_symmetry("vertical").unwrap();
+        moved.set_symmetry_axis(4.0, 8.0, 0.0).unwrap();
+        moved
+            .begin_stroke_brush(0, 0, 1, 3, 1, "square", 255, false, red)
+            .unwrap();
+        moved.end_stroke().unwrap();
+        assert_eq!(alpha_at(&moved, 1, 3), 255, "seed missing");
+        assert_eq!(alpha_at(&moved, 6, 3), 255, "moved axis mirror missing");
+        assert_eq!(alpha_at(&moved, 14, 3), 0, "old centre mirror was painted");
+
+        let mut rotated = Session::new(16, 16).unwrap();
+        rotated.set_symmetry("vertical").unwrap();
+        rotated.set_symmetry_axis(8.0, 8.0, 90.0).unwrap();
+        rotated
+            .begin_stroke_brush(0, 0, 2, 3, 1, "square", 255, false, red)
+            .unwrap();
+        rotated.end_stroke().unwrap();
+        assert_eq!(alpha_at(&rotated, 2, 3), 255, "seed missing");
+        assert_eq!(
+            alpha_at(&rotated, 2, 12),
+            255,
+            "rotated axis mirror missing"
+        );
+        assert_eq!(alpha_at(&rotated, 13, 3), 0, "unrotated mirror was painted");
+
+        let mut edges = Session::new(8, 8).unwrap();
+        edges.set_symmetry("vertical").unwrap();
+        edges.set_symmetry_axis(-50.0, 99.0, -90.0).unwrap();
+        let axis: serde_json::Value = serde_json::from_str(&edges.symmetry_axis_json()).unwrap();
+        assert_eq!(axis["centerX"].as_f64(), Some(0.0));
+        assert_eq!(axis["centerY"].as_f64(), Some(8.0));
+        assert_eq!(axis["angleDeg"].as_f64(), Some(270.0));
+        assert_eq!(axis["custom"].as_bool(), Some(true));
+        edges
+            .begin_stroke_brush(0, 0, 1, 2, 1, "square", 255, false, red)
+            .unwrap();
+        edges.end_stroke().unwrap();
+        assert_eq!(alpha_at(&edges, 1, 2), 255, "seed missing near edge");
+        assert_eq!(
+            alpha_at(&edges, 6, 2),
+            0,
+            "out-of-bounds mirror was not filtered"
+        );
+
+        edges.reset_symmetry_axis();
+        let reset: serde_json::Value = serde_json::from_str(&edges.symmetry_axis_json()).unwrap();
+        assert_eq!(reset["centerX"].as_f64(), Some(4.0));
+        assert_eq!(reset["centerY"].as_f64(), Some(4.0));
+        assert_eq!(reset["angleDeg"].as_f64(), Some(0.0));
+        assert_eq!(reset["custom"].as_bool(), Some(false));
     }
 
     #[test]

@@ -360,7 +360,7 @@
     </div>
     <div id="symmetry-controls" class="context-group context-section" hidden>
       <div class="context-row wide">
-        <div class="context-row-head"><span>对称</span></div>
+        <div class="context-row-head"><span>对称</span><button type="button" id="symmetry-reset" class="symmetry-reset" title="对称轴回到画布中心并清零旋转">重置轴</button></div>
         <div class="context-seg" role="group" aria-label="对称轴">
           <button type="button" data-symmetry="none" class="active" aria-pressed="true" title="关闭对称">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="m7 7 10 10"/></svg>关
@@ -996,8 +996,29 @@
           <span class="home-sync-label">同步</span>
         </button>
         <button id="gallery-settings" class="home-settings" type="button">设置</button>
+        <button id="projects-new" class="home-new" type="button">+ 新建</button>
       </div>
     </header>
+    <aside id="home-sidebar" class="home-sidebar" aria-label="工程库导航">
+      <div class="home-nav-group">
+        <div class="home-nav-label">工程库</div>
+        <div id="home-nav-main"></div>
+      </div>
+      <div class="home-nav-group">
+        <div class="home-nav-label"><span>分类标签</span><button id="home-cat-add" class="home-nav-add" type="button" aria-label="新建分类标签" title="新建分类标签"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        <div id="home-cat-nav"></div>
+      </div>
+      <div class="home-nav-group">
+        <div class="home-nav-label">其他</div>
+        <div id="home-nav-other"></div>
+      </div>
+      <div class="home-sidebar-foot">
+        <div class="home-storage-card">
+          <div class="home-storage-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7Z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg><span>本机工程库</span></div>
+          <div id="home-storage-meta" class="home-storage-meta">—</div>
+        </div>
+      </div>
+    </aside>
     <section class="home-hero" id="home-hero" hidden>
       <div class="home-hero-art" aria-hidden="true">
         <img id="home-hero-img" src="./icon.svg" alt="">
@@ -1024,7 +1045,7 @@
         <div class="lib-tools">
           <button id="libSort" class="lib-sort" type="button" title="排序：编辑时间 新→旧" aria-haspopup="menu" aria-expanded="false" aria-controls="library-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg><span id="libSortTxt">编辑时间 新→旧</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <button id="libMore" class="lib-more" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="library-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="lib-more-txt">更多</span></button>
-          <button id="projects-new" class="home-new lib-new" type="button">+ 新建</button>
+          <button id="home-preview-toggle" class="lib-preview-toggle" type="button" title="显示/隐藏预览栏" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>预览</span></button>
         </div>
       </div>
       <div class="lib-chips-wrap">
@@ -1046,6 +1067,31 @@
         <button id="selDone" class="selbar-done" type="button">完成</button>
       </div>
     </section>
+    <aside id="home-inspector" class="home-inspector" aria-label="选中工程预览">
+      <div class="home-insp-head">
+        <span id="home-insp-kicker" class="home-insp-kicker">选中工程</span>
+        <button id="home-insp-close" class="home-insp-close" type="button" title="收起预览栏" aria-label="收起预览栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="home-insp-body">
+        <div id="home-insp-single" class="home-insp-single">
+          <div class="home-insp-preview"><img id="home-insp-thumb" alt=""></div>
+          <div class="home-insp-title-row"><h2 id="home-insp-name">—</h2><span id="home-insp-tag" class="home-insp-tag"></span></div>
+          <p id="home-insp-sub" class="home-insp-sub">—</p>
+          <dl id="home-insp-meta" class="home-meta-list"></dl>
+          <div id="home-insp-palette" class="home-insp-palette"></div>
+        </div>
+        <div id="home-insp-multi" class="home-insp-multi" hidden>
+          <div id="home-multi-thumbs" class="home-multi-thumbs"></div>
+          <div class="home-insp-title-row"><h2 id="home-multi-title">已选 0 个工程</h2></div>
+          <p id="home-multi-sub" class="home-insp-sub"></p>
+          <dl id="home-multi-meta" class="home-meta-list"></dl>
+        </div>
+      </div>
+      <div class="home-insp-footer">
+        <button id="home-insp-open" class="primary home-insp-open" type="button">打开工程</button>
+        <p id="home-insp-hint" class="home-insp-hint">单击卡片选中预览，双击或打开进入编辑器；更多操作在卡片 ⋯ 菜单中。</p>
+      </div>
+    </aside>
     <div class="home-foot"><span>本地优先 · MPL-2.0</span><span>数据只存本机</span></div>
     <div class="dialog-actions home-close-row" hidden><button id="projects-cancel">关闭</button></div>
   </div>

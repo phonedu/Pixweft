@@ -224,7 +224,7 @@ fn startup_reports_loopback_url_and_credentials() {
     );
     assert_eq!(server.startup["token"], TOKEN);
     assert_eq!(server.startup["pairCode"], PAIR);
-    assert_eq!(server.startup["tools"], 25);
+    assert_eq!(server.startup["tools"], 26);
     let protocols = server.startup["protocols"].as_array().expect("protocols");
     assert!(protocols.iter().any(|p| p == "2025-06-18"));
 }
@@ -283,7 +283,7 @@ fn protocol_initialize_list_call_ping_notifications_and_errors() {
 
     let listed = rpc(&server, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 25);
+    assert_eq!(tools.len(), 26);
     let names: Vec<&str> = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("tool name"))
@@ -295,6 +295,7 @@ fn protocol_initialize_list_call_ping_notifications_and_errors() {
         "document.diff",
         "document.qa",
         "document.export",
+        "command.schema",
         "transaction.apply",
         "history.undo",
         "history.redo",

@@ -6,6 +6,8 @@ import { $, playPageEnter, viewCanvas } from './dom.js';
 import { rgbaToPacked, packedToRgba } from './color.js';
 import {
   canvasRect,
+  symmetryAxisState,
+  symmetryHandleHit,
   toPixel,
   toPixelClamped,
   draw,
@@ -25,6 +27,8 @@ import {
   updateUndoButtons,
   updateContextBar,
   showZoomHud,
+  setSymmetryAxis,
+  persistViewPrefs,
 } from './chrome.js';
 import { afterEdit, scheduleAutosave } from './persistence.js';
 import { commandPaletteOpen, closeCommandPalette, handleKey } from './commands.js';
@@ -217,6 +221,8 @@ function endGesture() {
       } else {
         state.session.end_move();
       }
+    } else if (g.mode === 'symmetry') {
+      persistViewPrefs();
     } else if (g.mode === 'select') {
       // A tap (allowing for touch jitter) deselects in "new" mode; a real drag
       // commits the shape (or combines it with the current selection).
@@ -374,6 +380,33 @@ export function deleteSelection() {
   }
 }
 
+function updateSymmetryDrag(e) {
+  const g = state.gesture;
+  if (!g || g.mode !== 'symmetry') return;
+  const axis = ui.symmetryAxis || symmetryAxisState();
+  if (g.handle === 'move') {
+    const box = viewCanvas.getBoundingClientRect();
+    const r = canvasRect();
+    let x = (e.clientX - box.left - r.x) / ui.zoom;
+    let y = (e.clientY - box.top - r.y) / ui.zoom;
+    x = Math.round(Math.min(state.cw, Math.max(0, x)) * 2) / 2;
+    y = Math.round(Math.min(state.ch, Math.max(0, y)) * 2) / 2;
+    setSymmetryAxis(x, y, axis.angle, { persist: false });
+    return;
+  }
+  const box = viewCanvas.getBoundingClientRect();
+  const r = canvasRect();
+  const cx = box.left + r.x + axis.x * ui.zoom;
+  const cy = box.top + r.y + axis.y * ui.zoom;
+  const dx = e.clientX - cx;
+  const dy = e.clientY - cy;
+  if (Math.hypot(dx, dy) < 2) return;
+  const baseDeg = ui.symmetry === 'horizontal' ? 0 : -90;
+  let angle = (Math.atan2(dy, dx) * 180) / Math.PI - baseDeg;
+  if (e.shiftKey) angle = Math.round(angle / 15) * 15;
+  setSymmetryAxis(axis.x, axis.y, angle, { persist: false });
+}
+
 function onPointerDown(e) {
   if (!state.session) return;
   state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
@@ -412,6 +445,14 @@ function onPointerDown(e) {
     viewCanvas.classList.add('panning');
     beginGesture('pan', { startX: e.clientX, startY: e.clientY, panX: ui.panX, panY: ui.panY }, e.pointerId);
     return;
+  }
+
+  if (e.button === 0 && !ui.transform && ui.symmetry !== 'none') {
+    const hit = symmetryHandleHit(e.clientX, e.clientY, e.pointerType);
+    if (hit) {
+      beginGesture('symmetry', { handle: hit, startAxis: symmetryAxisState() }, e.pointerId);
+      return;
+    }
   }
 
   if (ui.transform && e.button === 0) {
@@ -583,6 +624,11 @@ function onPointerMove(e) {
 
   if (!state.gesture) {
     scheduleDraw();
+    return;
+  }
+
+  if (state.gesture.mode === 'symmetry') {
+    updateSymmetryDrag(e);
     return;
   }
 

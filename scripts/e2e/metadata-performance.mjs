@@ -396,7 +396,8 @@ export async function run(ctx) {
         proto.layer_thumbnail = origLayer;
         return counts;
       });
-      assert(calls.layer === 1, `layer thumbnail repainted ${calls.layer} times, expected 1`);
+      // Panel + timeline row each repaint once per coalesced burst.
+      assert(calls.layer === 2, `layer thumbnail repainted ${calls.layer} times, expected 2`);
       assert(calls.frame === 1, `frame thumbnail repainted ${calls.frame} times, expected 1`);
     });
     await runStep("1024x64 editing fits the interactive frame budget", async () => {
