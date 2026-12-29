@@ -1282,7 +1282,12 @@ export async function run(ctx) {
       await page.locator("#project-action-name").fill("星点工程·新");
       await page.locator("#project-action-ok").click();
       await page.waitForFunction(() => document.querySelector("#project-action-dialog").hidden);
-      await wait(120);
+      await waitDb(page, (data) => data.projects.some((item) => item.id === seeded.projectId && item.name === "星点工程·新"),
+        "renamed project saved");
+      await page.waitForFunction((id) => {
+        const name = document.querySelector(`.project-item[data-id="${id}"] .project-name`);
+        return Boolean(name && name.textContent === "星点工程·新");
+      }, seeded.projectId, { timeout: 8000 });
 
       await showNotesHome(page);
       await clickNoteByTitle(page, "星点设定·改");
@@ -1310,9 +1315,15 @@ export async function run(ctx) {
 
       await showNotesHome(page);
       await clickNoteByTitle(page, "星点设定·改");
-      await page.waitForFunction(() => document.querySelectorAll(".notes-ref-card").length === 2
-        && [...document.querySelectorAll(".notes-ref-card")].every((el) => el.dataset.status === "stale"),
-      undefined, { timeout: 10000 });
+      await page.waitForFunction((refId) => {
+        const cards = [...document.querySelectorAll(".notes-ref-card")];
+        if (cards.length !== 2 || !cards.every((el) => el.dataset.status === "stale")) return false;
+        const card = document.querySelector(`.notes-ref-card[data-ref-id="${CSS.escape(refId)}"]`);
+        if (!card) return false;
+        const aria = card.getAttribute("aria-label") || "";
+        const sub = card.querySelector(".notes-ref-sub")?.textContent || "";
+        return aria.includes("已过期·尺寸已变") && sub.includes("（现 40×32）");
+      }, seeded.frameRefId, { timeout: 10000 });
       const staleCard = page.locator(`.notes-ref-card[data-ref-id="${seeded.frameRefId}"]`);
       const staleAria = await staleCard.getAttribute("aria-label");
       assert(staleAria.includes("已过期·尺寸已变"), `stale aria mismatch: ${staleAria}`);
