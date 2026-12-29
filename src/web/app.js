@@ -2144,6 +2144,7 @@ function buildMaterialGroup() {
     ['panelAlpha', '面板不透明度', '浮动面板衬底的浓淡', '50', '100', '1'],
     ['blur', '背景模糊', '面板与菜单的毛玻璃半径', '0', '48', '1'],
     ['shadowStrength', '阴影强度', '浮层的投影浓度', '0', '100', '1'],
+    ['lineStrength', '线条强度', '分隔线与控件描边的浓度', '0', '100', '1'],
   ];
   for (const [option, label, note, min, max, step] of rows) {
     const row = document.createElement('div');
@@ -2173,7 +2174,8 @@ function buildMaterialGroup() {
       const number = Number(range.value);
       if (option === 'panelAlpha') themeDraft.options.panelAlpha = number / 100;
       else if (option === 'blur') themeDraft.options.blur = number;
-      else themeDraft.options.shadowStrength = number / 100;
+      else if (option === 'shadowStrength') themeDraft.options.shadowStrength = number / 100;
+      else themeDraft.options.lineStrength = number / 100;
       syncThemeEditor({ skip: range });
       scheduleThemePreview();
     });
@@ -2223,6 +2225,7 @@ function syncThemePreview() {
   preview.style.setProperty('--pv-chrome', value('surface-chrome'));
   const panel = value('surface-panel');
   preview.style.setProperty('--pv-panel', withAlpha(panel, themeDraft.options?.panelAlpha ?? 1) || panel);
+  preview.style.setProperty('--pv-line', withAlpha(value('text-primary'), themeDraft.options?.lineStrength ?? 0.2) || value('text-primary'));
   preview.style.setProperty('--pv-status', value('surface-status'));
   preview.style.setProperty('--pv-text', value('text-primary'));
   preview.style.setProperty('--pv-text-2', value('text-secondary'));

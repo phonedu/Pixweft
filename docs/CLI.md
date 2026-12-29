@@ -13,13 +13,14 @@ Windows 下可执行文件为 `src\target\debug\pixel-cli.exe`。
 ## 全局约定
 
 - **输出**：除顶层 `--version`/`-V` 外，成功时 `stdout` 恰好输出一个 JSON 文档，`stderr` 只放诊断信息。`qa` 与 `batch` 在 QA 失败时也会向 `stdout` 输出一个完整 JSON 报告，并以退出码 `6` 结束；其它失败只在 `stderr` 输出原因。
+- **上下文裁剪**：`inspect`、`qa`、`batch` 均支持 `--summary`（省略大块数组：inspect 的 `layers`/`frames`、qa 的 `document`/`frameStats`、batch 内嵌 `qa.document`/`qa.frameStats`）与 `--fields <a,b,...>`（只保留指定顶层字段，保持请求顺序；空项忽略，未知字段退出 `2` 且不输出 JSON）。两者可同时使用；字段名以对应命令的完整 JSON 顶层键为准。
 - **源文件只读**：`inspect`、`export`、`qa`、`batch` 都不会修改输入 `.pxproj` 的字节或 mtime；`verify-watermark` 与 `schema` 不读取工程文件。
 - **退出码**：
 
 | 退出码 | 含义 |
 |---|---|
 | `0` | 成功 |
-| `2` | 命令行用法/参数错误（clap） |
+| `2` | 命令行用法/参数错误（clap，或 `--fields` 指定了未知顶层字段） |
 | `3` | 输入错误：工程缺失、损坏、无法读取，或 `schema --command` 指定了未知命令 ID |
 | `4` | 输出错误：目标已存在且未加 `--overwrite`，或写入失败 |
 | `5` | 渲染/导出错误：帧越界、非法渲染或精灵表参数等 |
@@ -32,17 +33,17 @@ Windows 下可执行文件为 `src\target\debug\pixel-cli.exe`。
 
 输出 CLI 名称与版本 JSON：`name` 固定为 `pixel-cli`，`version` 与 `src/Cargo.toml` 的包版本一致。
 
-### `inspect <file>`
+### `inspect <file> [--summary] [--fields <list>]`
 
-输出工程摘要：`path`、`name`、`canvas`、`colorMode`、图层/帧/Cel/调色板计数，以及逐图层与逐帧信息。
+输出工程摘要：`path`、`name`、`canvas`、`colorMode`、图层/帧/Cel/调色板计数，以及逐图层与逐帧信息。`--summary` 省略 `layers` 与 `frames` 数组，仅保留计数；`--fields` 只保留指定的顶层字段（例如 `--fields path,canvas,layerCount,frameCount`）。
 
 ### `export <file> --output <png>`
 
 导出单帧 PNG。参数：`--frame <N>`（默认 `0`）、`--scale 1|2|4`（默认 `1`）、`--overwrite`。会按工程背景色合成背景；输出 JSON 含 `path`、`frame`、`scale`、`width`、`height` 与像素哈希 `hash`。
 
-### `qa <file>`
+### `qa <file> [--summary] [--fields <list>]`
 
-只读校验工程并输出 QA JSON。顶层字段：
+只读校验工程并输出 QA JSON。`--summary` 省略 `document` 与 `frameStats`（保留 `ok`/`path`/`documentHash`/`checks`/`warnings`/`errors`）；`--fields` 做顶层字段投影（例如 `--fields ok,errors,warnings`）。顶层字段：
 
 | 字段 | 含义 |
 |---|---|
@@ -57,9 +58,9 @@ Windows 下可执行文件为 `src\target\debug\pixel-cli.exe`。
 
 结构检查覆盖：画布非零、图层 ID 唯一与组父链合法、帧 ID 唯一且时长非零、Cel 唯一与图层/帧引用完整、独立 Cel 允许自由尺寸（每边像素积 1..=1,048,576）且链接 Cel 共享组图像合法、标签 ID 唯一与首尾帧顺序正确、逐帧可渲染。标签首帧晚于末帧会被判为错误。实现位于共享 crate `pixel-qa`，本地 MCP 的 `document.qa` 复用同一报告语义（`path` 为 `mcp://session`）。
 
-### `batch <file> --out-dir <dir>`
+### `batch <file> --out-dir <dir> [--summary] [--fields <list>]`
 
-一次打开工程：先做 QA，通过后导出所选帧 PNG 与精灵表 PNG+JSON，并把 QA、导出摘要与文件校验和合并成单个 JSON 输出。QA 失败时不创建输出目录、不写任何文件，直出 `{"ok":false,...,"outputs":[]}` 并以 `6` 退出。
+一次打开工程：先做 QA，通过后导出所选帧 PNG 与精灵表 PNG+JSON，并把 QA、导出摘要与文件校验和合并成单个 JSON 输出。`--summary` 仅裁掉内嵌 `qa` 的 `document` 与 `frameStats`（不改变导出行为）；`--fields` 对 batch 顶层字段做投影（例如 `--fields ok,qa,sheet,outputs`）。QA 失败时不创建输出目录、不写任何文件，直出 `{"ok":false,...,"outputs":[]}` 并以 `6` 退出。
 
 参数：
 

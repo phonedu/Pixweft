@@ -219,6 +219,75 @@ fn inspect_outputs_summary_and_does_not_modify_source() {
     assert_eq!(fs::read(&path).unwrap(), before, "source file modified");
 }
 
+#[test]
+fn inspect_summary_and_fields_project_output() {
+    let dir = temp_dir();
+    let path = save_project(&dir, "hero.pxproj");
+
+    let out = run(&["inspect", path.to_str().unwrap(), "--summary"]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let v = json_stdout(&out);
+    assert_eq!(v["layerCount"], 2);
+    assert_eq!(v["frameCount"], 2);
+    assert!(v.get("layers").is_none(), "--summary should drop layers");
+    assert!(v.get("frames").is_none(), "--summary should drop frames");
+
+    let out = run(&[
+        "inspect",
+        path.to_str().unwrap(),
+        "--fields",
+        "path,canvas,layerCount,frameCount",
+    ]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let v = json_stdout(&out);
+    let obj = v.as_object().expect("object");
+    let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["canvas", "frameCount", "layerCount", "path"]);
+
+    let bad = run(&["inspect", path.to_str().unwrap(), "--fields", "nope"]);
+    assert_eq!(bad.code, 2, "unknown field should be a usage error");
+    assert!(bad.stdout.is_empty(), "usage error must not emit JSON");
+    assert!(
+        bad.stderr.contains("unknown field `nope`"),
+        "stderr: {}",
+        bad.stderr
+    );
+}
+
+#[test]
+fn qa_summary_and_fields_project_output() {
+    let dir = temp_dir();
+    let path = save_project(&dir, "hero.pxproj");
+
+    let out = run(&["qa", path.to_str().unwrap(), "--summary"]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let v = json_stdout(&out);
+    assert_eq!(v["ok"], true);
+    assert!(
+        v.get("document").is_none(),
+        "--summary should drop document"
+    );
+    assert!(
+        v.get("frameStats").is_none(),
+        "--summary should drop frameStats"
+    );
+    assert_eq!(v["checks"].as_array().unwrap().len(), 6);
+
+    let out = run(&[
+        "qa",
+        path.to_str().unwrap(),
+        "--fields",
+        "ok,errors,warnings",
+    ]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let v = json_stdout(&out);
+    let obj = v.as_object().expect("object");
+    let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["errors", "ok", "warnings"]);
+}
+
 // ---- export ---------------------------------------------------------------
 
 #[test]
@@ -748,6 +817,39 @@ fn batch_exports_aseprite_hash_and_array_with_selected_frames() {
     assert_eq!(array_json["frames"].as_array().unwrap().len(), 1);
     assert_eq!(array_json["frames"][0]["filename"], "hero_0");
     assert_eq!(v["sheet"]["frameIndices"], serde_json::json!([1]));
+}
+
+#[test]
+fn batch_summary_and_fields_project_output() {
+    let dir = temp_dir();
+    let path = save_project(&dir, "hero.pxproj");
+    let out_dir = dir.join("out");
+
+    let out = run(&[
+        "batch",
+        path.to_str().unwrap(),
+        "--out-dir",
+        out_dir.to_str().unwrap(),
+        "--summary",
+        "--fields",
+        "ok,qa,sheet,outputs",
+    ]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let v = json_stdout(&out);
+    let obj = v.as_object().expect("object");
+    let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["ok", "outputs", "qa", "sheet"]);
+    assert!(
+        v["qa"].get("document").is_none(),
+        "batch --summary drops qa.document"
+    );
+    assert!(
+        v["qa"].get("frameStats").is_none(),
+        "batch --summary drops qa.frameStats"
+    );
+    assert_eq!(v["qa"]["checks"].as_array().unwrap().len(), 6);
+    assert!(!v["outputs"].as_array().unwrap().is_empty());
 }
 
 #[test]

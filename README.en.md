@@ -22,7 +22,7 @@ Keep working on the same `.pxproj` project across Windows, Linux, macOS and Andr
 ## Why Pixweft
 
 - **Continue on any device**: sketch on the desktop, add touches on your phone. One `.pxproj` opens in Windows, Linux, macOS (Apple Silicon) and Android apps; the website also offers a simplified test entry (not a supported product form).
-- **Pixel art and frame-by-frame animation in one loop**: pencil/eraser/fill/shapes/symmetry/reference image, selections and transforms, layer groups, six blend modes, linked cels, timeline, tags and onion skin; export PNG, GIF, APNG and sprite sheet PNG+JSON.
+- **Pixel art and frame-by-frame animation in one loop**: pencil/eraser/fill/shapes/movable rotating symmetry axis/reference image, selections and transforms, layer groups, six blend modes, linked cels, timeline, tags and onion skin; export PNG, GIF, APNG and sprite sheet PNG+JSON.
 - **Free, open source and local-first**: MPL-2.0, no account, no cloud backend, no telemetry. Autosave, recovery snapshots and conflict copies stay on your device; project data does not leave it by default.
 - **Takes in other people's projects**: read-only `.aseprite` import (new project + loss report); `.pxproj` is a frozen public format (`schemaVersion = 10`) with lossless round-trip.
 
@@ -116,10 +116,11 @@ Get installers, `SHA256SUMS` and release notes from [GitHub Releases](https://gi
 
 ## Highlights
 
-- **Pixel drawing**: pencil, eraser, fill, eyedropper, hollow line/rectangle/ellipse, symmetry, pixel grid and reference images.
+- **Pixel drawing**: pencil, eraser, fill, eyedropper, hollow line/rectangle/ellipse, symmetry with a movable/rotatable axis and reset, pixel grid and reference images.
 - **Selection and transforms**: rectangle/ellipse/lasso/magic wand, move/nudge, flip/rotate/scale, crop, in-app clipboard.
-- **Layers and animation**: layer groups, six blend modes, linked cels, multi-frame timeline, per-frame duration, tags and playback direction, onion skin, FPS preview.
-- **Colors and themes**: HSV/RGB/HEX/Alpha, palette and `.gpl` import/export, fixed system/dark/light themes plus removable high-contrast/custom themes and the [theme repository](https://github.com/phonedu/Pixweft-themes), workspace background.
+- **Layers and animation**: layer groups, six blend modes, linked cels, multi-frame timeline with current-frame layer-row thumbnails, per-frame duration, tags and playback direction, onion skin, FPS preview.
+- **Project library and panels**: on wide screens (≥1024) the Home library uses a left category sidebar and adaptive grid; from 1440 a collapsible preview inspector shows the real thumbnail, canvas/frame count/size/archive time and palette; the right panel has Layers/Properties/Color/Reference tabs with visibility management and desktop width resizing.
+- **Colors and themes**: HSV/RGB/HEX/Alpha, palette and `.gpl` import/export, fixed system/dark/light themes plus removable high-contrast/custom themes and the [theme repository](https://github.com/phonedu/Pixweft-themes), workspace and Home backgrounds.
 - **Import and export**: lossless `.pxproj`, PNG, GIF, APNG, sprite sheet PNG+JSON, ZIP backup of all projects, and read-only `.aseprite` import from Settings (new project + loss report).
 - **Cross-device**: Windows NSIS, Linux deb/AppImage, macOS Apple Silicon DMG and Android arm64 APK share one Rust/WASM core; the website also keeps a simplified browser test entry.
 - **Local first**: autosave, recovery snapshots, conflict copies; optional private-repository (Gitee / GitHub) project-library sync for desktop/Android apps (the website test entry is not a supported sync surface), plus WebDAV on desktop/Android; off by default.
@@ -148,7 +149,7 @@ Most detailed guides are currently in Chinese; this README summarizes installati
 
 ## Development and contributing
 
-The design principle is “document editing is all commands”: GUI, shortcuts, command palette and future script/CLI/AI consumers share one command surface; document editing already uses the command bus. The core is written in Rust and compiled to WebAssembly; all shells share it.
+The design principle is “document editing is all commands”: the GUI, shortcuts, command palette, the source-built `pixel-cli`, and the local MCP server `pixel-ai` share one command surface; document editing already uses the command bus, while some shell actions are still being wired in. The core is written in Rust and compiled to WebAssembly; all shells share it.
 
 Requirements: Node.js 22, Rust 1.99.1 (see `rust-toolchain.toml`), `wasm-pack`.
 

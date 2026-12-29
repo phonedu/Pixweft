@@ -165,7 +165,7 @@ export async function run(ctx) {
         materials: document.querySelectorAll("#te-advanced .te-row[data-option]").length,
       }));
       assert(opened.title === "编辑主题", `editor title is ${opened.title}`);
-      assert(opened.simple === 26 && opened.advanced === 10 && opened.materials === 3,
+      assert(opened.simple === 26 && opened.advanced === 10 && opened.materials === 4,
         `editor token counts ${JSON.stringify(opened)}`);
 
       // Mode tabs are settings pages too: each newly shown section crossfades
@@ -196,6 +196,21 @@ export async function run(ctx) {
       assert(!simplePane.hidden && simplePane.name === "overlay-rise-in" && simplePane.duration.includes("0.15s")
         && simplePane.overflow <= 1, `simple tab entry mismatch: ${JSON.stringify(simplePane)}`);
       await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+
+      await page.locator('[data-te-mode="advanced"]').click();
+      await page.locator('#te-advanced .te-row[data-option="lineStrength"] .te-range').evaluate((el) => {
+        el.value = "60";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await page.waitForTimeout(120);
+      const lineStrength = await page.evaluate(() => ({
+        text: document.querySelector('#te-advanced .te-row[data-option="lineStrength"] .te-value')?.textContent,
+        preview: document.querySelector("#te-preview")?.style.getPropertyValue("--pv-line"),
+      }));
+      assert(lineStrength.text === "60%" && Boolean(lineStrength.preview),
+        `lineStrength control did not update preview: ${JSON.stringify(lineStrength)}`);
+      await page.locator('[data-te-mode="simple"]').click();
+      await page.waitForTimeout(80);
 
       await page.locator("#te-name").fill("E2E 主题");
       await setHex("surface-desk", "#101820");
@@ -263,6 +278,8 @@ export async function run(ctx) {
       const savedDb = (await idbThemes()).find((theme) => theme.name === "E2E 主题");
       assert(savedDb && Object.keys(savedDb.colors).length === 36 && savedDb.builtin === false,
         `IDB theme shape: ${JSON.stringify(savedDb && { colors: Object.keys(savedDb.colors).length, builtin: savedDb.builtin })}`);
+      assert(savedDb.options?.lineStrength === 0.6,
+        `lineStrength was not saved: ${JSON.stringify(savedDb.options)}`);
       assert((await docHash()) === before, "saving a theme changed the document hash");
 
       await page.locator(".custom-theme-row.on .custom-theme-icon").first().click();

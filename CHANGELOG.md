@@ -2,6 +2,13 @@
 
 本文件记录用户可见变化。项目在公开首版前处于持续整备期，格式与行为可能有明确记录的调整。
 
+## 未发布
+
+### 变更
+
+- 设置 → 外观 → 主题编辑器在「高级 → 材质」补齐「线条强度」滑杆（0–100%），读写主题 JSON 既有的 `options.lineStrength` 并同步主题预览的分隔线浓度；不新增主题字段，旧主题与主题仓库主题保持兼容。壳层 BUILD 递增至 `20261229.02`、Service Worker 缓存 `pixweft-v182`。
+- 无头 CLI（`pixel-cli`）的 `inspect`/`qa`/`batch` 新增 `--summary`（省略大块数组/内嵌报告）与 `--fields`（顶层字段投影，未知字段退出 2）；本地 MCP `document.inspect` 支持 `detail`/`sections`、`document.qa` 支持 `detail`/`includeDocument`/`includeFrameStats`、`document.render`/`document.export` 支持 `metadataOnly`，并新增 `command.schema` 工具按需查询命令 JSON Schema；默认调用保持兼容，工具总数 26。细节见 `docs/CLI.md`、`docs/MCP.md`。
+
 ## 0.1.14 — 2026-12-29
 
 ### 新增

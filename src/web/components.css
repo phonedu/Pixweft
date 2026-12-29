@@ -5273,6 +5273,7 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
   --pv-checker-b: var(--checker-b);
   --pv-edge: var(--canvas-edge);
   --pv-warning: var(--status-warning);
+  --pv-line: var(--line-soft);
   min-height: 188px;
   display: flex;
   flex-direction: column;
@@ -5324,6 +5325,7 @@ body.timeline-resizing { cursor: ns-resize; user-select: none; }
 }
 #settings-dialog .te-pv-panel {
   width: 58px;
+  border-inline-start: 1px solid var(--pv-line);
   flex: none;
   display: flex;
   flex-direction: column;
