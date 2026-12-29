@@ -1069,7 +1069,6 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     }
 
     buildDom();
-    layer.hidden = false;
     if (chip) chip.hidden = true;
     dom.moreMenu.hidden = true;
     dom.more.setAttribute('aria-expanded', 'false');
@@ -1114,6 +1113,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     if (state.readOnly) {
       renderReadonly(doc, record);
       state.overlayUnregister = host.registerOverlay ? host.registerOverlay({ close: () => close() }) : null;
+      layer.hidden = false;
       syncViewportInset();
       return true;
     }
@@ -1187,6 +1187,9 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     state.overlayUnregister = host.registerOverlay
       ? host.registerOverlay({ close: () => close() })
       : null;
+    // Reveal the editor page only after the Lexical adapter is mounted, so
+    // early clicks/typing cannot land on the raw contenteditable root.
+    layer.hidden = false;
     syncViewportInset();
     if (vv) syncViewportInset();
     void probeMissingProjects(mySeq);

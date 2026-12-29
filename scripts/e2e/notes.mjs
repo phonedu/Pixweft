@@ -113,7 +113,7 @@ async function waitDb(page, predicate, label, timeout = 9000) {
     await wait(60);
   }
   const status = await page.locator(".notes-save-status").getAttribute("data-state").catch(() => "?");
-  const titles = last ? last.notes.map((rec) => `${rec.title || "(untitled)"}#${docOf(rec).revision}`).join(", ") : "?";
+  const titles = last ? last.notes.map((rec) => `${rec.title || "(untitled)"}#${docOf(rec).revision}:${JSON.stringify(noteText(rec))}`).join(", ") : "?";
   throw new Error(`timed out waiting for ${label}; status=${status}; notes=[${titles}]`);
 }
 
