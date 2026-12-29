@@ -618,24 +618,48 @@ export async function run(ctx) {
       await page.waitForSelector(".notes-format-dock:not([hidden]) .notes-formatbar");
       const barInfo = await page.evaluate(() => {
         const bar = document.querySelector(".notes-formatbar");
+        const buttons = [...bar.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
         return {
           role: bar.getAttribute("role"),
           label: bar.getAttribute("aria-label"),
           marks: [...bar.querySelectorAll("[data-fmt]")].map((btn) => btn.dataset.fmt),
           actions: [...bar.querySelectorAll("[data-fmtaction]")].map((btn) => btn.dataset.fmtaction),
-          blockLabel: bar.querySelector(".notes-fmt-blocklabel")?.textContent || "",
+          buttons: buttons.map((btn) => ({
+            text: btn.innerText.trim(),
+            icons: btn.querySelectorAll("svg").length,
+            aria: btn.getAttribute("aria-label") || "",
+            title: btn.title || "",
+          })),
+          blockAria: bar.querySelector('[data-fmtaction="block-menu"]')?.getAttribute("aria-label") || "",
+          blockTitle: bar.querySelector('[data-fmtaction="block-menu"]')?.title || "",
         };
       });
       assert(barInfo.role === "toolbar" && barInfo.label === "文本格式", "desktop format bar should expose toolbar semantics");
       assert(barInfo.marks.join(",") === "bold,italic,strike,code", `format bar marks mismatch: ${barInfo.marks}`);
       assert(["block-menu", "link", "undo", "redo", "collapse"].every((a) => barInfo.actions.includes(a)),
         `format bar actions missing: ${barInfo.actions}`);
-      assert(barInfo.blockLabel === "段落", `format bar block label mismatch: ${barInfo.blockLabel}`);
+      assert(barInfo.blockAria === "块类型：段落" && barInfo.blockTitle === "块类型：段落",
+        `format bar block aria/title mismatch: ${barInfo.blockAria} / ${barInfo.blockTitle}`);
+      assert(barInfo.buttons.length >= 8 && barInfo.buttons.every((btn) => btn.text === "" && btn.icons === 1),
+        `desktop format bar controls should be icon-only: ${JSON.stringify(barInfo.buttons)}`);
+      assert(barInfo.buttons.every((btn) => btn.aria && btn.title),
+        "every desktop format bar control needs Chinese aria-label and title");
 
-      // Collapse preference hides the bar and keeps an explicit expand button.
+      // Collapse preference hides the bar and keeps an explicit icon-only expand button.
       await page.locator('.notes-formatbar [data-fmtaction="collapse"]').click();
       assert(await page.locator(".notes-formatbar").evaluate((el) => el.hidden), "collapsed format bar should hide");
       await page.waitForSelector(".notes-format-expand:not([hidden])");
+      const expandInfo = await page.evaluate(() => {
+        const btn = document.querySelector(".notes-format-expand");
+        return {
+          text: btn.innerText.trim(),
+          icons: btn.querySelectorAll("svg").length,
+          aria: btn.getAttribute("aria-label") || "",
+          title: btn.title || "",
+        };
+      });
+      assert(expandInfo.text === "" && expandInfo.icons === 1 && expandInfo.aria === "展开格式栏" && expandInfo.title === "展开格式栏",
+        `expand format bar control should be an icon-only labelled button: ${JSON.stringify(expandInfo)}`);
       assert(await page.evaluate(() => localStorage.getItem("pixweft:notes:formatbar")) === "collapsed",
         "format bar collapse preference should persist locally");
       await page.locator(".notes-format-expand").click();
@@ -807,6 +831,7 @@ export async function run(ctx) {
         "paragraph converted to heading 2 keeping id and inline marks");
       assert((await page.locator(".note-editor-root h2").innerText()).trim() === "甲乙丙",
         "heading conversion should keep text");
+      await page.waitForFunction(() => document.querySelector('.notes-formatbar [data-fmtaction="block-menu"]')?.getAttribute("aria-label") === "块类型：标题 2");
       assert(await page.evaluate(() => document.activeElement === document.querySelector(".note-editor-root")),
         "block conversion should keep editor focus");
 
@@ -925,7 +950,11 @@ export async function run(ctx) {
           const buttons = [...bar.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
           return {
             dockHidden: dock.hidden || getComputedStyle(dock).display === "none",
-            labels: [...bar.querySelectorAll(".notes-mobile-key-label")].map((el) => el.textContent),
+            labels: buttons.map((btn) => btn.getAttribute("aria-label") || ""),
+            titles: buttons.map((btn) => btn.title || ""),
+            texts: buttons.map((btn) => btn.innerText.trim()),
+            icons: buttons.map((btn) => btn.querySelectorAll("svg").length),
+            labelSpans: bar.querySelectorAll(".notes-mobile-key-label").length,
             rects: buttons.map((btn) => {
               const rect = btn.getBoundingClientRect();
               return { w: rect.width, h: rect.height };
@@ -935,21 +964,90 @@ export async function run(ctx) {
         });
         assert(mobileInfo.dockHidden, "touch mode should hide the desktop constant bar");
         assert(["插入", "文本", "文字", "列表", "撤销", "重做", "完成"].every((label) => mobileInfo.labels.includes(label)),
-          `mobile main bar labels missing: ${mobileInfo.labels}`);
+          `mobile main bar aria labels missing: ${mobileInfo.labels}`);
+        assert(mobileInfo.titles.every((title, index) => title === mobileInfo.labels[index]),
+          `mobile main bar titles should mirror aria labels: ${JSON.stringify(mobileInfo)}`);
+        assert(mobileInfo.labelSpans === 0 && mobileInfo.texts.every((text) => text === "") && mobileInfo.icons.every((count) => count >= 1),
+          `mobile main bar controls should be icon-only: ${JSON.stringify(mobileInfo)}`);
         assert(mobileInfo.rects.length >= 7 && mobileInfo.rects.every((rect) => rect.w >= 44 && rect.h >= 44),
           `mobile format keys should be at least 44x44: ${JSON.stringify(mobileInfo.rects)}`);
         assert(mobileInfo.overflow <= 1, `mobile note page should not overflow: ${mobileInfo.overflow}`);
+        const touchTools = await mpage.evaluate(() => {
+          const pageEl = document.querySelector(".notes-page");
+          const tools = document.querySelector(".notes-blocktools");
+          const visible = [...tools.querySelectorAll(".notes-tool-btn")].filter((btn) => btn.offsetParent !== null);
+          const btn = visible[0] || null;
+          const style = btn ? getComputedStyle(btn) : null;
+          const toolsRect = tools.getBoundingClientRect();
+          const blockRect = document.querySelector(".note-editor-root p").getBoundingClientRect();
+          const barTop = document.querySelector(".notes-mobile-bar").getBoundingClientRect().top;
+          return {
+            touchClass: pageEl.classList.contains("is-touch"),
+            toolsHidden: tools.hidden,
+            visibleCount: visible.length,
+            aria: visible.map((item) => item.getAttribute("aria-label") || ""),
+            width: style ? style.width : "",
+            height: style ? style.height : "",
+            icons: btn ? btn.querySelectorAll("svg").length : 0,
+            text: btn ? btn.innerText.trim() : "",
+            toolsRight: toolsRect.right,
+            toolsBottom: toolsRect.bottom,
+            blockLeft: blockRect.left,
+            barTop,
+          };
+        });
+        assert(touchTools.touchClass && !touchTools.toolsHidden && touchTools.visibleCount === 1,
+          `touch editing should force-show only the block handle: ${JSON.stringify(touchTools)}`);
+        assert(touchTools.aria[0] === "块操作" && touchTools.width === "44px" && touchTools.height === "44px"
+          && touchTools.icons === 1 && touchTools.text === "",
+          `touch block handle should be a 44px icon-only control: ${JSON.stringify(touchTools)}`);
+        assert(touchTools.toolsRight <= touchTools.blockLeft - 1 && touchTools.toolsBottom <= touchTools.barTop - 1,
+          `touch block handle should stay in the gutter above the mobile bar: ${JSON.stringify(touchTools)}`);
+        await mpage.locator(".notes-tool-more").tap();
+        await mpage.waitForSelector('.notes-block-menu:not([hidden]) [data-blocktype="h2"]');
+        const touchMenuInfo = await mpage.evaluate(() => {
+          const menu = document.querySelector(".notes-block-menu");
+          const buttons = [...menu.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
+          const menuRect = menu.getBoundingClientRect();
+          return {
+            keys: buttons.map((btn) => btn.dataset.blocktype || "").filter(Boolean),
+            insertKinds: buttons.filter((btn) => btn.dataset.blockact === "insert").map((btn) => btn.dataset.kind || ""),
+            insertLabel: menu.querySelector(".notes-menu-label")?.textContent || "",
+            hasDelete: buttons.some((btn) => btn.dataset.blockact === "delete"),
+            editorFocused: document.activeElement === document.querySelector(".note-editor-root"),
+            x: menuRect.left,
+            bottom: menuRect.bottom,
+            vw: window.innerWidth,
+            barTop: document.querySelector(".notes-mobile-bar").getBoundingClientRect().top,
+          };
+        });
+        assert(touchMenuInfo.keys.join(",") === "text,h1,h2,h3,bullet,ordered,todo,quote,code,divider"
+          && touchMenuInfo.insertKinds.join(",") === "frame,layer" && touchMenuInfo.insertLabel === "在下方插入"
+          && touchMenuInfo.hasDelete,
+          `mobile block menu should carry block types, insert entries and delete: ${JSON.stringify(touchMenuInfo)}`);
+        assert(touchMenuInfo.editorFocused, `opening the mobile block menu should keep editor focus and keyboard: ${JSON.stringify(touchMenuInfo)}`);
+        assert(touchMenuInfo.x >= 0 && touchMenuInfo.x < touchMenuInfo.vw && touchMenuInfo.bottom <= touchMenuInfo.barTop + 1,
+          `mobile block menu should stay inside the viewport above the bar: ${JSON.stringify(touchMenuInfo)}`);
+        await mpage.keyboard.press("Escape");
+        await mpage.waitForFunction(() => document.querySelector(".notes-block-menu").hidden);
 
-        // Marks panel opens above the main bar; tapping bold keeps focus/selection and toggles state.
+        // Marks panel opens above the main bar as a single icon-only unstretched row; tapping bold keeps focus/selection.
         await mpage.locator('.notes-mobile-bar [data-mobilepanel="marks"]').tap();
         await mpage.waitForSelector(".notes-mobile-panel:not([hidden])");
         const panelLayout = await mpage.evaluate(() => {
-          const panel = document.querySelector(".notes-mobile-panel").getBoundingClientRect();
+          const panelEl = document.querySelector(".notes-mobile-panel");
+          const panel = panelEl.getBoundingClientRect();
           const bar = document.querySelector(".notes-mobile-bar").getBoundingClientRect();
-          const buttons = [...document.querySelectorAll(".notes-mobile-panel button")].filter((btn) => btn.offsetParent !== null);
+          const buttons = [...panelEl.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
           return {
             panelBottom: panel.bottom,
             barTop: bar.top,
+            rows: new Set(buttons.map((btn) => Math.round(btn.getBoundingClientRect().top))).size,
+            scrollOverflow: panelEl.scrollWidth - panelEl.clientWidth,
+            icons: panelEl.querySelectorAll("svg").length,
+            labels: panelEl.querySelectorAll(".notes-mobile-item-label").length,
+            texts: buttons.map((btn) => btn.innerText.trim()),
+            aria: buttons.map((btn) => btn.getAttribute("aria-label") || ""),
             rects: buttons.map((btn) => {
               const rect = btn.getBoundingClientRect();
               return { w: rect.width, h: rect.height };
@@ -957,8 +1055,15 @@ export async function run(ctx) {
           };
         });
         assert(panelLayout.panelBottom <= panelLayout.barTop + 1, "mobile panel should sit directly above the main bar");
-        assert(panelLayout.rects.every((rect) => rect.w >= 44 && rect.h >= 44),
-          `mobile panel keys should be at least 44x44: ${JSON.stringify(panelLayout.rects)}`);
+        assert(panelLayout.rects.length === 5 && panelLayout.rows === 1,
+          `marks panel should stay a single row of 5 items: ${JSON.stringify(panelLayout)}`);
+        assert(panelLayout.rects.every((rect) => rect.w >= 44 && rect.w <= 56 && rect.h >= 44 && rect.h <= 56),
+          `marks panel keys should stay compact and unstretched: ${JSON.stringify(panelLayout.rects)}`);
+        assert(panelLayout.scrollOverflow <= 1 && panelLayout.icons >= 5,
+          `marks panel should fit without wrapping or overflow: ${JSON.stringify(panelLayout)}`);
+        assert(panelLayout.labels === 0 && panelLayout.texts.every((text) => text === "")
+          && panelLayout.aria.join(",") === "粗体,斜体,删除线,行内代码,链接",
+          `mobile panels should be icon-only with Chinese aria labels: ${JSON.stringify(panelLayout)}`);
         await mpage.locator('.notes-mobile-panel [data-fmt="bold"]').tap();
         await mpage.waitForFunction(() => document.querySelector('.notes-mobile-panel [data-fmt="bold"]')?.getAttribute("aria-pressed") === "true");
         assert(await mpage.evaluate(() => document.activeElement === document.querySelector(".note-editor-root")),
@@ -969,25 +1074,99 @@ export async function run(ctx) {
             && Array.isArray(run.marks) && run.marks.includes("bold")), "mobile bold text saved");
         const mobileNoteId = mdbNote.notes[0].id;
 
-        // Block panel converts the block to heading 2.
+        // List panel owns only list types; block panel owns the remaining block types (no duplicates).
+        await mpage.locator('.notes-mobile-bar [data-mobilepanel="list"]').tap();
+        await mpage.waitForSelector('.notes-mobile-panel:not([hidden]) [data-mobile-block="bullet"]');
+        const listPanelInfo = await mpage.evaluate(() => {
+          const panelEl = document.querySelector(".notes-mobile-panel");
+          const buttons = [...panelEl.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
+          return {
+            keys: buttons.map((btn) => btn.dataset.mobileBlock || ""),
+            aria: buttons.map((btn) => btn.getAttribute("aria-label") || ""),
+            labels: panelEl.querySelectorAll(".notes-mobile-item-label").length,
+            texts: buttons.map((btn) => btn.innerText.trim()),
+            icons: buttons.map((btn) => btn.querySelectorAll("svg").length),
+          };
+        });
+        assert(listPanelInfo.keys.join(",") === "bullet,ordered,todo" && listPanelInfo.aria.join(",") === "无序列表,有序列表,待办",
+          `list panel should own exactly the three list types: ${JSON.stringify(listPanelInfo)}`);
+        assert(listPanelInfo.labels === 0 && listPanelInfo.texts.every((text) => text === "")
+          && listPanelInfo.icons.every((count) => count === 1),
+          `list panel should be icon-only: ${JSON.stringify(listPanelInfo)}`);
+
+        // Block panel converts the block to heading 2 in a compact icon-only row layout.
         await mpage.locator('.notes-mobile-bar [data-mobilepanel="block"]').tap();
         await mpage.waitForSelector('.notes-mobile-panel:not([hidden]) [data-mobile-block="h2"]');
+        const blockPanelInfo = await mpage.evaluate(() => {
+          const panelEl = document.querySelector(".notes-mobile-panel");
+          const panel = panelEl.getBoundingClientRect();
+          const bar = document.querySelector(".notes-mobile-bar").getBoundingClientRect();
+          const buttons = [...panelEl.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
+          return {
+            panelBottom: panel.bottom,
+            barTop: bar.top,
+            count: buttons.length,
+            keys: buttons.map((btn) => btn.dataset.mobileBlock || ""),
+            aria: buttons.map((btn) => btn.getAttribute("aria-label") || ""),
+            labels: panelEl.querySelectorAll(".notes-mobile-item-label").length,
+            texts: buttons.map((btn) => btn.innerText.trim()),
+            icons: buttons.map((btn) => btn.querySelectorAll("svg").length),
+            scrollOverflow: panelEl.scrollWidth - panelEl.clientWidth,
+            rects: buttons.map((btn) => {
+              const rect = btn.getBoundingClientRect();
+              return { w: rect.width, h: rect.height };
+            }),
+          };
+        });
+        assert(blockPanelInfo.count === 7 && blockPanelInfo.keys.join(",") === "text,h1,h2,h3,quote,code,divider"
+          && blockPanelInfo.aria.join(",") === "段落,标题 1,标题 2,标题 3,引用,代码块,分割线",
+          `block panel should list 7 non-list block types: ${JSON.stringify(blockPanelInfo)}`);
+        assert(blockPanelInfo.panelBottom <= blockPanelInfo.barTop + 1
+          && blockPanelInfo.rects.every((rect) => rect.w >= 44 && rect.h >= 44) && blockPanelInfo.scrollOverflow <= 1,
+          `block panel keys should be at least 44x44 above the bar without horizontal overflow: ${JSON.stringify(blockPanelInfo)}`);
+        assert(blockPanelInfo.labels === 0 && blockPanelInfo.texts.every((text) => text === "")
+          && blockPanelInfo.icons.every((count) => count === 1),
+          `block panel should be icon-only: ${JSON.stringify(blockPanelInfo)}`);
         await mpage.locator('.notes-mobile-panel [data-mobile-block="h2"]').tap();
         await mpage.waitForSelector(".note-editor-root h2");
         await waitNote(mpage, mobileNoteId,
           (item) => docOf(item).blocks[0]?.type === "heading" && docOf(item).blocks[0]?.level === 2,
           "mobile block panel converts to heading 2");
 
-        // Insert panel lists snapshot entries and closes on outside touch.
+        // Insert panel only carries insertable objects (snapshots); no list/block duplicates.
         await mpage.locator('.notes-mobile-bar [data-mobilepanel="insert"]').tap();
         await mpage.waitForSelector(".notes-mobile-panel:not([hidden])");
-        const insertInfo = await mpage.evaluate(() => ({
-          hasFrame: Boolean(document.querySelector('[data-mobileinsert="snapshot-frame"]')),
-          hasLayer: Boolean(document.querySelector('[data-mobileinsert="snapshot-layer"]')),
-          hasDivider: Boolean(document.querySelector('[data-mobile-block="divider"]')),
-        }));
-        assert(insertInfo.hasFrame && insertInfo.hasLayer && insertInfo.hasDivider,
-          `mobile insert panel entries missing: ${JSON.stringify(insertInfo)}`);
+        const insertInfo = await mpage.evaluate(() => {
+          const panelEl = document.querySelector(".notes-mobile-panel");
+          const panel = panelEl.getBoundingClientRect();
+          const bar = document.querySelector(".notes-mobile-bar").getBoundingClientRect();
+          const buttons = [...panelEl.querySelectorAll("button")].filter((btn) => btn.offsetParent !== null);
+          return {
+            hasFrame: Boolean(document.querySelector('[data-mobileinsert="snapshot-frame"]')),
+            hasLayer: Boolean(document.querySelector('[data-mobileinsert="snapshot-layer"]')),
+            blockCount: panelEl.querySelectorAll("[data-mobile-block]").length,
+            panelBottom: panel.bottom,
+            barTop: bar.top,
+            count: buttons.length,
+            labels: panelEl.querySelectorAll(".notes-mobile-item-label").length,
+            texts: buttons.map((btn) => btn.innerText.trim()),
+            aria: buttons.map((btn) => btn.getAttribute("aria-label") || ""),
+            icons: buttons.map((btn) => btn.querySelectorAll("svg").length),
+            scrollOverflow: panelEl.scrollWidth - panelEl.clientWidth,
+            rects: buttons.map((btn) => {
+              const rect = btn.getBoundingClientRect();
+              return { w: rect.width, h: rect.height };
+            }),
+          };
+        });
+        assert(insertInfo.hasFrame && insertInfo.hasLayer && insertInfo.blockCount === 0 && insertInfo.count === 2,
+          `mobile insert panel should only carry snapshots: ${JSON.stringify(insertInfo)}`);
+        assert(insertInfo.panelBottom <= insertInfo.barTop + 1
+          && insertInfo.rects.every((rect) => rect.w >= 44 && rect.h >= 44) && insertInfo.scrollOverflow <= 1,
+          `insert panel keys should be at least 44x44 above the bar without horizontal overflow: ${JSON.stringify(insertInfo)}`);
+        assert(insertInfo.labels === 0 && insertInfo.texts.every((text) => text === "")
+          && insertInfo.aria.join(",") === "画布快照,图层快照" && insertInfo.icons.every((count) => count === 1),
+          `insert panel should be icon-only with Chinese aria labels: ${JSON.stringify(insertInfo)}`);
         const headBox = await mpage.locator(".notes-head").boundingBox();
         await mpage.touchscreen.tap(headBox.x + headBox.width / 2, headBox.y + 12);
         await mpage.waitForFunction(() => document.querySelector(".notes-mobile-panel").hidden);
@@ -1010,16 +1189,46 @@ export async function run(ctx) {
       const project = (await dbAll(page)).projects.find((item) => item.id === seeded.projectId);
       assert(Boolean(project && project.updatedAt), "project record should expose updatedAt");
 
-      // Focus the text block; block tools should show with 44px targets.
+      // Focus the text block; desktop block tools stay compact, icon-only and in the left gutter.
       await page.locator(".note-editor-root p").first().click();
       await page.keyboard.press("End");
       await page.waitForSelector(".notes-blocktools:not([hidden])");
-      const toolRects = await page.locator(".notes-tool-btn").evaluateAll((els) => els.map((el) => {
-        const rect = el.getBoundingClientRect();
-        return { w: rect.width, h: rect.height };
-      }));
-      assert(toolRects.length >= 2 && toolRects.every((rect) => rect.w >= 44 && rect.h >= 44),
-        `block tools should be at least 44x44: ${JSON.stringify(toolRects)}`);
+      const toolInfo = await page.evaluate(() => {
+        const tools = document.querySelector(".notes-blocktools");
+        const toolsRect = tools.getBoundingClientRect();
+        const blockRect = document.querySelector(".note-editor-root p").getBoundingClientRect();
+        const dockRect = document.querySelector(".notes-format-dock").getBoundingClientRect();
+        const buttons = [...tools.querySelectorAll(".notes-tool-btn")];
+        return {
+          tools: { left: toolsRect.left, top: toolsRect.top, right: toolsRect.right, bottom: toolsRect.bottom },
+          block: { left: blockRect.left, top: blockRect.top, bottom: blockRect.bottom },
+          dockBottom: dockRect.bottom,
+          buttons: buttons.map((btn) => {
+            const rect = btn.getBoundingClientRect();
+            return {
+              left: rect.left,
+              top: rect.top,
+              w: rect.width,
+              h: rect.height,
+              text: btn.innerText.trim(),
+              icons: btn.querySelectorAll("svg").length,
+              aria: btn.getAttribute("aria-label") || "",
+              title: btn.title || "",
+            };
+          }),
+        };
+      });
+      assert(toolInfo.buttons.length === 2 && toolInfo.buttons.every((btn) => btn.w <= 36 && btn.h <= 36 && btn.w >= 28 && btn.h >= 28),
+        `desktop block tools should be compact: ${JSON.stringify(toolInfo.buttons)}`);
+      assert(toolInfo.buttons.every((btn) => btn.text === "" && btn.icons === 1 && btn.aria && btn.title),
+        `desktop block tools should be labelled linear icons: ${JSON.stringify(toolInfo.buttons)}`);
+      assert(toolInfo.buttons.map((btn) => btn.aria).join(",") === "块操作,在下方插入",
+        `desktop block tools should order handle then add: ${JSON.stringify(toolInfo.buttons)}`);
+      assert(toolInfo.buttons[0].left < toolInfo.buttons[1].left
+        && Math.abs(toolInfo.buttons[0].top - toolInfo.buttons[1].top) <= 1,
+        `desktop block handle should sit left of the add button on one row: ${JSON.stringify(toolInfo.buttons)}`);
+      assert(toolInfo.tools.right <= toolInfo.block.left - 1 && toolInfo.tools.top >= toolInfo.dockBottom + 1,
+        `block tools should sit in the gutter without covering text or the format bar: ${JSON.stringify(toolInfo)}`);
 
       await page.locator(".notes-tool-add").click();
       await page.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="frame"]:not([disabled])');

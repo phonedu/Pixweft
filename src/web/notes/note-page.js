@@ -17,13 +17,7 @@ import {
   appendBlockTypeItems,
   blockTypeKeyFor,
 } from './note-format-bar.js';
-
-function el(tag, className = '', text = '') {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
+import { el, svgIcon } from './notes-ui.js';
 
 function toastHost(host) {
   return (message, options) => {
@@ -83,10 +77,11 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     page.setAttribute('aria-label', '笔记编辑');
 
     const head = el('header', 'notes-head');
-    const back = el('button', 'notes-icon-btn notes-back', '‹');
+    const back = el('button', 'notes-icon-btn notes-back');
     back.type = 'button';
     back.setAttribute('aria-label', '返回笔记列表');
     back.title = '返回笔记列表';
+    back.appendChild(svgIcon('chevronLeft', 20));
     const title = el('input', 'notes-title');
     title.type = 'text';
     title.placeholder = '未命名笔记';
@@ -94,11 +89,12 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     title.maxLength = 200;
     title.autocomplete = 'off';
     title.spellcheck = false;
-    const more = el('button', 'notes-icon-btn notes-more', '⋯');
+    const more = el('button', 'notes-icon-btn notes-more');
     more.type = 'button';
     more.setAttribute('aria-label', '笔记操作');
     more.setAttribute('aria-haspopup', 'menu');
     more.title = '笔记操作';
+    more.appendChild(svgIcon('more', 20));
     head.append(back, title, more);
 
     const statusBar = el('div', 'notes-savebar');
@@ -145,17 +141,19 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     const tools = el('div', 'notes-blocktools');
     tools.hidden = true;
     tools.dataset.noteKeepActive = '1';
-    const addBtn = el('button', 'notes-tool-btn notes-tool-add', '＋');
+    const addBtn = el('button', 'notes-tool-btn notes-tool-add');
     addBtn.type = 'button';
     addBtn.setAttribute('aria-label', '在下方插入');
     addBtn.setAttribute('aria-haspopup', 'menu');
-    addBtn.title = '插入（当前画布快照）';
-    const moreBlockBtn = el('button', 'notes-tool-btn notes-tool-more', '⋯');
+    addBtn.title = '在下方插入';
+    addBtn.appendChild(svgIcon('plus', 18));
+    const moreBlockBtn = el('button', 'notes-tool-btn notes-tool-more');
     moreBlockBtn.type = 'button';
     moreBlockBtn.setAttribute('aria-label', '块操作');
     moreBlockBtn.setAttribute('aria-haspopup', 'menu');
     moreBlockBtn.title = '块操作';
-    tools.append(addBtn, moreBlockBtn);
+    moreBlockBtn.appendChild(svgIcon('gripVertical', 18));
+    tools.append(moreBlockBtn, addBtn);
 
     const blockMenu = el('div', 'notes-block-menu');
     blockMenu.setAttribute('role', 'menu');
@@ -197,6 +195,12 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
 
   function wireStaticDom() {
     if (!dom) return;
+    // Keep the editor selection and mobile keyboard while tapping block tools/menu.
+    const keepFocus = (event) => event.preventDefault();
+    for (const node of [dom.tools, dom.blockMenu]) {
+      node.addEventListener('pointerdown', keepFocus);
+      node.addEventListener('mousedown', keepFocus);
+    }
     dom.back.addEventListener('click', () => { void close(); });
     dom.title.addEventListener('input', () => {
       if (!state || !state.noteStore || state.readOnly) return;
@@ -317,7 +321,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       event.preventDefault();
       event.stopPropagation();
       closeBlockMenu();
-      dom.addBtn.focus();
+      (touchMode ? dom.moreBlockBtn : dom.addBtn).focus();
     } else if (dom && !dom.moreMenu.hidden) {
       event.preventDefault();
       event.stopPropagation();
@@ -348,6 +352,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     const vvInset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
     const inset = Math.max(vvInset, nativeKeyboardInset === null ? 0 : nativeKeyboardInset);
     dom.page.style.setProperty('--notes-kb-inset', `${Math.round(inset)}px`);
+    if (state) state.viewportInset = inset;
     if (!state) return;
     const mobile = dom.page.classList.contains('has-mobile-format');
     const extra = mobile ? 176 : 96;
@@ -446,17 +451,33 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       hideTools();
       return;
     }
-    if ((touchMode && state.mobileFormatActive) || state.formatSelection) {
+    if (state.formatSelection) {
+      hideTools();
+      return;
+    }
+    const vv = window.visualViewport || null;
+    const vy = vv ? vv.offsetTop : 0;
+    const vh = vv ? vv.height : window.innerHeight;
+    const kb = Math.max(0, Number(state.viewportInset) || 0);
+    const scrollRect = dom.editorScroll.getBoundingClientRect();
+    const topBound = Math.max(scrollRect.top, vy) + 4;
+    const bottomBound = Math.min(scrollRect.bottom, vy + vh, window.innerHeight - kb) - 4;
+    if (rect.bottom <= topBound || rect.top >= bottomBound) {
       hideTools();
       return;
     }
     dom.tools.hidden = false;
-    const width = dom.tools.offsetWidth || 44;
-    const height = dom.tools.offsetHeight || 92;
-    let left = rect.left - width - 10;
-    if (left < 1) left = 4;
+    const width = dom.tools.offsetWidth || (touchMode ? 44 : 66);
+    const height = dom.tools.offsetHeight || (touchMode ? 44 : 32);
+    let left = rect.left - width - 8;
+    if (left < 4) left = 4;
+    // Never draw the tools over the text column; hide when the gutter is too narrow.
+    if (left + width > rect.left - 4 || bottomBound - topBound < height) {
+      hideTools();
+      return;
+    }
     let top = rect.top;
-    top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
+    top = Math.max(topBound, Math.min(top, bottomBound - height));
     dom.tools.style.left = `${Math.round(left)}px`;
     dom.tools.style.top = `${Math.round(top)}px`;
     // Keep the open menu anchored when scrolling/repositioning.
@@ -482,7 +503,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     state.mobileFormatActive = mobileActive;
     formatUI.updateFormatState(fs);
     if (prevSel !== showBubble || prevMobile !== mobileActive) {
-      if (showBubble || mobileActive) hideTools();
+      if (showBubble) hideTools();
       else if (state.adapter) state.adapter.reportActiveBlock();
     }
   }
@@ -492,12 +513,16 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     menu.style.left = '';
     menu.style.top = '';
     menu.hidden = false;
+    const inset = Math.max(0, Number(state && state.viewportInset) || 0);
+    const bottomLimit = Math.max(120, window.innerHeight - inset);
+    const menuLimit = Math.min(360, Math.max(120, bottomLimit - 16));
+    menu.style.maxHeight = `${menuLimit}px`;
     const w = menu.offsetWidth || 220;
     const h = menu.offsetHeight || 100;
     let left = preferRight ? rect.right + 8 : rect.left;
     if (left + w > window.innerWidth - 8) left = Math.max(8, rect.left - w - 8);
     let top = rect.top;
-    if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+    if (top + h > bottomLimit - 8) top = Math.max(8, bottomLimit - h - 8);
     menu.style.left = `${Math.round(Math.max(8, left))}px`;
     menu.style.top = `${Math.round(Math.max(8, top))}px`;
   }
@@ -565,6 +590,28 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       sep.setAttribute('role', 'separator');
       menu.appendChild(sep);
     }
+    if (touchMode) {
+      const sepInsert = el('div', 'notes-block-menu-sep');
+      sepInsert.setAttribute('role', 'separator');
+      menu.appendChild(sepInsert);
+      const insertLabel = el('div', 'notes-menu-label', '在下方插入');
+      menu.appendChild(insertLabel);
+      const frameTarget = canCapture('frame');
+      const layerTarget = canCapture('layer');
+      for (const [kind, label, disabled] of [
+        ['frame', '画布快照', !frameTarget],
+        ['layer', '图层快照', !layerTarget],
+      ]) {
+        const btn = el('button', 'notes-menu-item', label);
+        btn.type = 'button';
+        btn.setAttribute('role', 'menuitem');
+        btn.dataset.blockact = 'insert';
+        btn.dataset.kind = kind;
+        btn.disabled = Boolean(disabled);
+        if (disabled) btn.title = '当前没有可用的画布';
+        menu.appendChild(btn);
+      }
+    }
     if (info && info.type === 'snapshot') {
       const view = state.manager.getView(info.refId);
       if (view && view.status === 'stale') {
@@ -584,7 +631,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.moreBlockBtn.classList.add('is-active');
     dom.addBtn.classList.remove('is-active');
     anchorMenu(menu, dom.moreBlockBtn, true);
-    menu.querySelector('button:not(:disabled)')?.focus();
+    if (!touchMode) menu.querySelector('button:not(:disabled)')?.focus();
   }
 
   /** Any block carrying a ref string (snapshot or unknown/future block types). */
@@ -1117,6 +1164,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       mobileFormatActive: false,
       formatSelection: false,
       composing: false,
+      viewportInset: 0,
       lastFormat: null,
     };
 
@@ -1151,6 +1199,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
         if (state) state.composing = Boolean(active);
         if (state && state.noteStore) state.noteStore.setComposing(active);
         if (formatUI) formatUI.setContext({ composing: Boolean(active) });
+        if (state && state.adapter) state.adapter.reportActiveBlock();
       },
       onOpenRef: (refId) => { void handleOpenRef(refId); },
       onActiveBlockChange: (blockId, rect) => handleActiveBlock(blockId, rect),

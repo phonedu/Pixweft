@@ -2,39 +2,13 @@
 // Every button is a projection of the single format state emitted by the
 // editor adapter; this module never imports Lexical or the public facade.
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-const ICON_PATHS = {
-  bold: ['M6 4h8a4 4 0 0 1 0 8H6z', 'M6 12h9a4 4 0 0 1 0 8H6z'],
-  italic: ['M19 4h-9', 'M14 20H5', 'M15 4 9 20'],
-  strike: ['M16 4H9a3 3 0 0 0-2.83 4', 'M14 12a4 4 0 0 1 0 8H6', 'M4 12h16'],
-  code: ['M16 18l6-6-6-6', 'M8 6l-6 6 6 6'],
-  link: [
-    'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71',
-    'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
-  ],
-  undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11'],
-  redo: ['M15 14l5-5-5-5', 'M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13'],
-  heading: ['M6 12h12', 'M6 20V4', 'M18 20V4'],
-  list: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
-  ordered: ['M10 6h11', 'M10 12h11', 'M10 18h11', 'M4 6h1v4', 'M4 10h2', 'M6 18H4c0-1 2-2 2-3s-1-1.5-2-1'],
-  check: ['M9 11l3 3L22 4', 'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'],
-  quote: ['M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z', 'M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z'],
-  minus: ['M5 12h14'],
-  terminal: ['M4 17l6-6-6-6', 'M12 19h8'],
-  plus: ['M5 12h14', 'M12 5v14'],
-  chevronDown: ['M6 9l6 6 6-6'],
-  chevronLeft: ['M15 18l-6-6 6-6'],
-  collapse: ['M18 15l-6-6-6 6'],
-  paragraph: ['M13 4v16', 'M17 4v16', 'M19 4H9.5a4.5 4.5 0 0 0 0 9H13'],
-  trash: ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'],
-};
+import { el, svgIcon } from './notes-ui.js';
 
 export const BLOCK_TYPE_ITEMS = [
   { key: 'text', type: 'text', label: '段落', icon: 'paragraph' },
-  { key: 'h1', type: 'heading', attrs: { level: 1 }, label: '标题 1', icon: 'heading' },
-  { key: 'h2', type: 'heading', attrs: { level: 2 }, label: '标题 2', icon: 'heading' },
-  { key: 'h3', type: 'heading', attrs: { level: 3 }, label: '标题 3', icon: 'heading' },
+  { key: 'h1', type: 'heading', attrs: { level: 1 }, label: '标题 1', icon: 'heading1' },
+  { key: 'h2', type: 'heading', attrs: { level: 2 }, label: '标题 2', icon: 'heading2' },
+  { key: 'h3', type: 'heading', attrs: { level: 3 }, label: '标题 3', icon: 'heading3' },
   { key: 'bullet', type: 'list', attrs: { ordered: false }, label: '无序列表', icon: 'list' },
   { key: 'ordered', type: 'list', attrs: { ordered: true }, label: '有序列表', icon: 'ordered' },
   { key: 'todo', type: 'todo', label: '待办', icon: 'check' },
@@ -42,6 +16,12 @@ export const BLOCK_TYPE_ITEMS = [
   { key: 'code', type: 'code', label: '代码块', icon: 'terminal' },
   { key: 'divider', type: 'divider', label: '分割线', icon: 'minus' },
 ];
+
+// Mobile surfaces split block types so each entry appears exactly once:
+// T = paragraph/headings/quote/code/divider, list key = bullet/ordered/todo,
+// + = insertable objects (snapshots now, images later).
+const BLOCK_PANEL_KEYS = ['text', 'h1', 'h2', 'h3', 'quote', 'code', 'divider'];
+const LIST_PANEL_KEYS = ['bullet', 'ordered', 'todo'];
 
 const BLOCK_LABELS = new Map(BLOCK_TYPE_ITEMS.map((item) => [item.key, item.label]));
 
@@ -77,33 +57,6 @@ export function validateLinkHref(raw) {
     return { ok: false, message: '仅支持 http://、https:// 或 mailto: 链接' };
   }
   return { ok: true, href };
-}
-
-function svgIcon(name, size = 20) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-  for (const d of ICON_PATHS[name] || []) {
-    const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('d', d);
-    svg.appendChild(path);
-  }
-  return svg;
-}
-
-function el(tag, className = '', text = '') {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
 }
 
 function keepSelection(container) {
@@ -191,10 +144,8 @@ export function createNoteFormatUI(page, opts = {}) {
   blockBtn.setAttribute('aria-haspopup', 'menu');
   blockBtn.setAttribute('aria-expanded', 'false');
   blockBtn.setAttribute('aria-label', '块类型：段落');
-  blockBtn.title = '块类型';
-  const blockGlyph = el('span', 'notes-fmt-aa', 'Aa');
-  const blockLabel = el('span', 'notes-fmt-blocklabel', '段落');
-  blockBtn.append(blockGlyph, blockLabel, svgIcon('chevronDown', 16));
+  blockBtn.title = '块类型：段落';
+  blockBtn.appendChild(svgIcon('type', 20));
 
   const markDefs = [
     ['bold', '粗体', 'bold'],
@@ -216,13 +167,13 @@ export function createNoteFormatUI(page, opts = {}) {
   for (const btn of barMarkBtns) bar.append(btn);
   bar.append(barLinkBtn, el('span', 'notes-fmt-sep'), barUndoBtn, barRedoBtn, collapseBtn);
 
-  const expandBtn = el('button', 'notes-format-expand', '格式');
+  const expandBtn = el('button', 'notes-format-expand');
   expandBtn.type = 'button';
   expandBtn.dataset.fmtaction = 'expand';
   expandBtn.setAttribute('aria-label', '展开格式栏');
   expandBtn.title = '展开格式栏';
   expandBtn.hidden = true;
-  expandBtn.append(svgIcon('paragraph', 18), el('span', 'notes-format-expand-label', '格式'));
+  expandBtn.appendChild(svgIcon('type', 18));
 
   dock.append(bar, expandBtn);
   const moreMenu = page.querySelector('.notes-more-menu');
@@ -314,13 +265,13 @@ export function createNoteFormatUI(page, opts = {}) {
   mobileMain.setAttribute('role', 'toolbar');
   mobileMain.setAttribute('aria-label', '文本格式');
   const mainDefs = [
-    ['insert', '插入', 'insert', 'plus', '＋'],
-    ['block', '文本', 'block', 'heading', 'Tт'],
-    ['marks', '文字', 'marks', 'bold', 'Aa'],
-    ['list', '列表', 'list', 'list', ''],
+    ['insert', '插入', 'plus'],
+    ['block', '文本', 'type'],
+    ['marks', '文字', 'bold'],
+    ['list', '列表', 'list'],
   ];
   const mobileMainBtns = {};
-  for (const [panel, label, icon, iconName, glyph] of mainDefs) {
+  for (const [panel, label, iconName] of mainDefs) {
     const btn = el('button', 'notes-mobile-key notes-mobile-panelbtn');
     btn.type = 'button';
     btn.dataset.mobilepanel = panel;
@@ -328,23 +279,17 @@ export function createNoteFormatUI(page, opts = {}) {
     btn.setAttribute('aria-expanded', 'false');
     btn.title = label;
     const visual = el('span', 'notes-mobile-key-icon');
-    if (glyph === '＋') visual.textContent = '＋';
-    else if (glyph === 'Tт') visual.textContent = 'Tт';
-    else if (glyph === 'Aa') visual.textContent = 'Aa';
-    else visual.appendChild(svgIcon(iconName, 20));
-    btn.append(visual, el('span', 'notes-mobile-key-label', label));
+    visual.appendChild(svgIcon(iconName, 20));
+    btn.appendChild(visual);
     mobileMain.appendChild(btn);
     mobileMainBtns[panel] = btn;
   }
   const mobileUndo = makeIconButton({ label: '撤销', icon: 'undo', action: 'undo', extraClass: 'notes-mobile-key' });
   mobileUndo.removeAttribute('aria-pressed');
-  mobileUndo.append(el('span', 'notes-mobile-key-label', '撤销'));
   const mobileRedo = makeIconButton({ label: '重做', icon: 'redo', action: 'redo', extraClass: 'notes-mobile-key' });
   mobileRedo.removeAttribute('aria-pressed');
-  mobileRedo.append(el('span', 'notes-mobile-key-label', '重做'));
   const mobileDone = makeIconButton({ label: '完成', icon: 'check', action: 'done', extraClass: 'notes-mobile-key notes-mobile-done' });
   mobileDone.removeAttribute('aria-pressed');
-  mobileDone.append(el('span', 'notes-mobile-key-label', '完成'));
   const mobileActions = el('span', 'notes-mobile-actions');
   mobileActions.append(mobileUndo, mobileRedo, mobileDone);
   mobileMain.appendChild(mobileActions);
@@ -384,7 +329,7 @@ export function createNoteFormatUI(page, opts = {}) {
     const currentKey = blockTypeKeyFor(fs.blockType, fs.blockAttrs);
     blockBtn.disabled = ctx.readOnly || !editable;
     blockBtn.setAttribute('aria-label', `块类型：${label}`);
-    blockLabel.textContent = label;
+    blockBtn.title = `块类型：${label}`;
     for (const btn of mobilePanelEl.querySelectorAll('[data-mobile-block]')) {
       const key = btn.dataset.mobileBlock;
       const pressed = key === currentKey;
@@ -518,6 +463,7 @@ export function createNoteFormatUI(page, opts = {}) {
   function closeMobilePanel() {
     mobilePanel = '';
     mobilePanelEl.hidden = true;
+    delete mobilePanelEl.dataset.panel;
     mobilePanelEl.replaceChildren();
     for (const btn of Object.values(mobileMainBtns)) {
       btn.classList.remove('is-active');
@@ -713,7 +659,7 @@ export function createNoteFormatUI(page, opts = {}) {
     }
   });
 
-  function buildPanelButton({ label, icon, dataset, pressed = null, action = null, disabled = false, text = '' }) {
+  function buildPanelButton({ label, icon, dataset, pressed = null, action = null, disabled = false }) {
     const btn = el('button', 'notes-mobile-item');
     btn.type = 'button';
     btn.setAttribute('aria-label', label);
@@ -722,15 +668,14 @@ export function createNoteFormatUI(page, opts = {}) {
     if (pressed !== null) btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
     if (action) btn.dataset.fmtaction = action;
     btn.disabled = disabled;
-    if (text) btn.appendChild(el('span', 'notes-mobile-item-glyph', text));
-    else btn.appendChild(svgIcon(icon || 'paragraph', 20));
-    btn.appendChild(el('span', 'notes-mobile-item-label', label));
+    btn.appendChild(svgIcon(icon || 'paragraph', 20));
     return btn;
   }
 
   function openMobilePanel(name) {
     mobilePanel = name;
     mobilePanelEl.replaceChildren();
+    mobilePanelEl.dataset.panel = name;
     mobilePanelEl.hidden = false;
     const currentKey = blockTypeKeyFor(formatState.blockType, formatState.blockAttrs);
     if (name === 'marks') {
@@ -752,7 +697,8 @@ export function createNoteFormatUI(page, opts = {}) {
       linkBtn.setAttribute('aria-pressed', formatState.linkHref ? 'true' : 'false');
       mobilePanelEl.appendChild(linkBtn);
     } else if (name === 'block') {
-      for (const item of BLOCK_TYPE_ITEMS) {
+      for (const key of BLOCK_PANEL_KEYS) {
+        const item = BLOCK_TYPE_ITEMS.find((entry) => entry.key === key);
         const btn = buildPanelButton({
           label: item.label, icon: item.icon,
           dataset: { mobileBlock: item.key },
@@ -761,7 +707,7 @@ export function createNoteFormatUI(page, opts = {}) {
         mobilePanelEl.appendChild(btn);
       }
     } else if (name === 'list') {
-      for (const key of ['bullet', 'ordered', 'todo']) {
+      for (const key of LIST_PANEL_KEYS) {
         const item = BLOCK_TYPE_ITEMS.find((entry) => entry.key === key);
         const btn = buildPanelButton({
           label: item.label, icon: item.icon,
@@ -771,22 +717,13 @@ export function createNoteFormatUI(page, opts = {}) {
         mobilePanelEl.appendChild(btn);
       }
     } else if (name === 'insert') {
-      for (const item of BLOCK_TYPE_ITEMS) {
-        if (item.key === 'text' || item.key === 'h1' || item.key === 'h2' || item.key === 'h3') continue;
-        const btn = buildPanelButton({
-          label: item.label, icon: item.icon,
-          dataset: { mobileBlock: item.key },
-          pressed: item.key === currentKey,
-        });
-        mobilePanelEl.appendChild(btn);
-      }
       const frame = buildPanelButton({
-        label: '当前画布快照', icon: 'plus',
+        label: '画布快照', icon: 'frame',
         dataset: { mobileinsert: 'snapshot-frame' },
         disabled: !canInsertSnapshot('frame'),
       });
       const layer = buildPanelButton({
-        label: '当前图层快照', icon: 'plus',
+        label: '图层快照', icon: 'layers',
         dataset: { mobileinsert: 'snapshot-layer' },
         disabled: !canInsertSnapshot('layer'),
       });

@@ -2,6 +2,8 @@
 // home header/list DOM without importing host shell modules; persistence's
 // project view is parked (hidden) while the notes segment is active.
 
+import { el } from './notes-ui.js';
+
 const TAB_KEY = 'pixweft:notes:tab';
 const SORT_KEY = 'pixweft:notes:sort';
 const PROJECT_SEARCH_PLACEHOLDER = '搜索工程名、尺寸或分类标签…';
@@ -23,13 +25,6 @@ const SORTS = {
     },
   },
 };
-
-function el(tag, className = '', text = '') {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
 
 function readStoredTab() {
   try {
