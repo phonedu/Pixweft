@@ -116,7 +116,6 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
   const countEl = document.getElementById('projects-count');
   const selAll = document.getElementById('selAll');
   const libSort = document.getElementById('libSort');
-  const libSortTxt = document.getElementById('libSortTxt');
   const libMore = document.getElementById('libMore');
   const newBtn = document.getElementById('projects-new');
   const search = document.getElementById('home-search');
@@ -173,7 +172,7 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
       chipsHidden: chipsWrap ? chipsWrap.hidden : false,
       moreHidden: homeMore ? homeMore.hidden : false,
       selAllHidden: selAll ? selAll.hidden : true,
-      sortTxt: libSortTxt ? libSortTxt.textContent : '',
+      sortLabel: libSort ? libSort.getAttribute('aria-label') || '' : '',
       sortTitle: libSort ? libSort.title : '',
       newDisplay: newBtn ? newBtn.style.display : '',
       countDisplay: countEl ? countEl.style.display : '',
@@ -209,8 +208,10 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
     }
     if (searchLabel) searchLabel.classList.toggle('has-val', Boolean(notesSearch));
     const label = sortLabel(notesSort);
-    if (libSortTxt && libSortTxt.textContent !== label) libSortTxt.textContent = label;
-    if (libSort && libSort.title !== `排序：${label}`) libSort.title = `排序：${label}`;
+    if (libSort) {
+      if (libSort.title !== `排序：${label}`) libSort.title = `排序：${label}`;
+      if (libSort.getAttribute('aria-label') !== `排序：${label}`) libSort.setAttribute('aria-label', `排序：${label}`);
+    }
     if (libMore && libMore.title !== '更多') libMore.title = '更多';
     paintSeg('notes');
   }
@@ -224,8 +225,10 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
     if (chipsWrap) chipsWrap.hidden = parked.chipsHidden;
     if (homeMore) homeMore.hidden = parked.moreHidden;
     if (selAll) selAll.hidden = parked.selAllHidden;
-    if (libSortTxt) libSortTxt.textContent = parked.sortTxt;
-    if (libSort) libSort.title = parked.sortTitle;
+    if (libSort) {
+      libSort.title = parked.sortTitle;
+      if (parked.sortLabel) libSort.setAttribute('aria-label', parked.sortLabel);
+    }
     if (search) {
       search.value = parked.searchValue;
       search.setAttribute('placeholder', parked.searchPlaceholder);

@@ -304,10 +304,9 @@ export async function run(ctx) {
           };
           const panel = document.querySelector("#panels");
           const list = document.querySelector("#layer-list");
-          const footer = document.querySelector(".layer-reference");
           const scrim = document.querySelector("#panel-scrim");
-          const ref = rect("#layer-reference-open");
           const p = rect("#panels");
+          const actions = rect(".layer-list-actions");
           return {
             open: panel.classList.contains("open"),
             panel: p,
@@ -317,8 +316,8 @@ export async function run(ctx) {
             timelineOpen: document.documentElement.classList.contains("timeline-open"),
             scrim: { hidden: scrim.hidden, ...rect("#panel-scrim") },
             list: { scroll: list.scrollHeight, client: list.clientHeight, top: list.scrollTop },
-            footer: { ...rect(".layer-reference"), scroll: footer.scrollHeight, client: footer.clientHeight },
-            ref: { ...ref, inside: ref.top >= p.top - 1 && ref.bottom <= p.bottom + 1 && ref.x >= p.x - 1 && ref.right <= p.right + 1 },
+            actions: { ...actions, inside: actions.top >= p.top - 1 && actions.bottom <= p.bottom + 1 && actions.x >= p.x - 1 && actions.right <= p.right + 1 },
+            referenceFooters: document.querySelectorAll(".layer-reference").length,
             rows: list.children.length,
             headerH: document.querySelector("#panels .panel-tabs").getBoundingClientRect().height,
             radius: getComputedStyle(panel).borderRadius,
@@ -328,13 +327,13 @@ export async function run(ctx) {
         await phonePage.waitForTimeout(260);
         const oneLayer = await readDrawer();
         assert(oneLayer.open && oneLayer.rows === 1, `phone drawer did not open with one layer: ${JSON.stringify(oneLayer)}`);
-        assert(oneLayer.panel.h >= 288 && oneLayer.panel.h <= 300,
-          `one-layer phone panel should sit at its minimum height: ${oneLayer.panel.h}`);
+        assert(oneLayer.panel.h >= 148 && oneLayer.panel.h <= 168,
+          `one-layer phone panel should size to its content: ${oneLayer.panel.h}`);
         for (let i = 0; i < 3; i += 1) await phonePage.locator("#layer-add").click();
         await phonePage.waitForTimeout(120);
         const fourLayers = await readDrawer();
-        assert(fourLayers.rows === 4 && fourLayers.panel.h >= 430 && fourLayers.panel.h <= 442,
-          `four-layer phone panel should define the maximum height: ${JSON.stringify({ rows: fourLayers.rows, h: fourLayers.panel.h })}`);
+        assert(fourLayers.rows === 4 && fourLayers.panel.h >= 292 && fourLayers.panel.h <= 310,
+          `four-layer phone panel should size to its content: ${JSON.stringify({ rows: fourLayers.rows, h: fourLayers.panel.h })}`);
         assert(fourLayers.list.scroll <= fourLayers.list.client + 1,
           `four-layer phone panel should show all rows without scrolling: ${JSON.stringify(fourLayers.list)}`);
         for (let i = 0; i < 8; i += 1) await phonePage.locator("#layer-add").click();
@@ -347,16 +346,16 @@ export async function run(ctx) {
         assert(drawer.panel.right <= 390 - 7 && drawer.panel.y >= drawer.topbar.bottom + 7
           && drawer.panel.bottom <= 844 - 7,
           `phone drawer leaves its expected inset: ${JSON.stringify(drawer.panel)}`);
-        assert(drawer.panel.h >= fourLayers.panel.h - 1 && drawer.panel.h <= fourLayers.panel.h + 2,
-          `phone drawer should not grow past the four-layer maximum: ${fourLayers.panel.h} -> ${drawer.panel.h}`);
+        assert(drawer.panel.h >= 430 && drawer.panel.h <= 442,
+          `phone drawer should cap at the four-layer maximum height: ${drawer.panel.h}`);
         assert(drawer.panel.bottom <= 844 - 200,
           `phone drawer should not run toward the bottom edge: bottom ${drawer.panel.bottom}`);
         assert(drawer.headerH === 44 && drawer.radius === "14px",
           `phone drawer header/radius: ${drawer.headerH}/${drawer.radius}`);
         assert(drawer.list.scroll > drawer.list.client,
           `phone layer list does not scroll independently: ${JSON.stringify(drawer.list)}`);
-        assert(drawer.ref.inside && drawer.footer.bottom <= drawer.panel.bottom + 1,
-          `phone reference footer is outside the drawer: ${JSON.stringify({ footer: drawer.footer, ref: drawer.ref, panel: drawer.panel })}`);
+        assert(drawer.actions.inside && drawer.referenceFooters === 0,
+          `phone layer action bar is outside the drawer or reference footer returned: ${JSON.stringify({ actions: drawer.actions, footers: drawer.referenceFooters, panel: drawer.panel })}`);
         assert(!drawer.scrim.hidden && drawer.scrim.top >= drawer.topbar.bottom - 1
           && drawer.scrim.bottom >= 843,
           `phone drawer scrim does not respect the topbar: ${JSON.stringify(drawer.scrim)}`);
@@ -380,16 +379,16 @@ export async function run(ctx) {
           `phone drawer overlaps the timeline: ${withTimeline.panel.bottom} vs ${withTimeline.timeline.top}`);
         assert(withTimeline.scrim.bottom <= withTimeline.timeline.top + 1,
           `phone scrim covers the timeline: ${withTimeline.scrim.bottom} vs ${withTimeline.timeline.top}`);
-        assert(withTimeline.ref.inside && withTimeline.footer.bottom <= withTimeline.panel.bottom + 1,
-          `phone reference footer clipped above the timeline: ${JSON.stringify(withTimeline)}`);
+        assert(withTimeline.actions.inside && withTimeline.referenceFooters === 0,
+          `phone layer action bar clipped above the timeline: ${JSON.stringify(withTimeline)}`);
 
         await phonePage.setViewportSize({ width: 344, height: 820 });
         await phonePage.waitForTimeout(300);
         const folded = await readDrawer();
         assert(folded.panel.w <= 268 && folded.panel.x >= folded.dock.right + 7,
           `folded phone drawer overlaps the rail: ${JSON.stringify(folded.panel)} vs ${folded.dock.right}`);
-        assert(folded.ref.inside && folded.footer.bottom <= folded.panel.bottom + 1,
-          "folded phone drawer clipped the reference footer");
+        assert(folded.actions.inside && folded.referenceFooters === 0,
+          "folded phone drawer clipped the layer action bar");
       } finally {
         await phoneContext.close();
       }

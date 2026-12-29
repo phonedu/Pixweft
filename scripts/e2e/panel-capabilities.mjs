@@ -428,13 +428,71 @@ export async function run(ctx) {
     }
   });
 
+  await runStep("layer create actions sit in the layers pane footer with distinct icons", async () => {
+    const { context, page, errors } = await freshPage(browser, base, { width: 1280, height: 800 }, { theme: "light" });
+    try {
+      const layout = await page.evaluate(() => {
+        const box = (el) => {
+          const rect = el.getBoundingClientRect();
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right };
+        };
+        const header = document.querySelector(".panel-tab-actions");
+        const footer = document.querySelector("#panel-layers .layer-list-actions");
+        const manage = document.querySelector("#panel-tabs-manage");
+        const add = document.querySelector("#layer-add");
+        const group = document.querySelector("#layer-group-add");
+        return {
+          addInHeader: !!header?.querySelector("#layer-add"),
+          groupInHeader: !!header?.querySelector("#layer-group-add"),
+          footerOwnsActions: !!footer && footer.contains(add) && footer.contains(group),
+          manageText: manage.textContent.trim(),
+          manageIcon: !!manage.querySelector("svg"),
+          manageLabel: manage.getAttribute("aria-label"),
+          manageTitle: manage.title,
+          addLabel: add.getAttribute("aria-label"),
+          groupLabel: group.getAttribute("aria-label"),
+          addBox: box(add),
+          groupBox: box(group),
+          footerBox: box(footer),
+          paneBox: box(document.querySelector("#panel-layers")),
+          paneBottom: document.querySelector("#panel-layers").getBoundingClientRect().bottom,
+          rows: document.querySelectorAll("#layer-list .layer-row").length,
+        };
+      });
+      assert(!layout.addInHeader && !layout.groupInHeader, "layer create actions should leave the tab header");
+      assert(layout.footerOwnsActions, "layer create actions are not in the layers pane footer");
+      assert(layout.manageText === "" && layout.manageIcon, "panel tab manage trigger should use an icon, not text");
+      assert(layout.manageLabel === "管理面板页签" && layout.manageTitle === "管理面板页签", "manage trigger lost its accessible name");
+      assert(layout.addLabel === "新增图层" && layout.groupLabel === "新建组", `layer action labels mismatch: ${layout.addLabel}/${layout.groupLabel}`);
+      assert(layout.addBox.x >= layout.paneBox.x && layout.groupBox.right <= layout.paneBox.right
+        && layout.groupBox.x > layout.addBox.x && layout.groupBox.y >= layout.addBox.y,
+        `layer action buttons misplaced: ${JSON.stringify({ add: layout.addBox, group: layout.groupBox, pane: layout.paneBox })}`);
+      assert(layout.addBox.y >= layout.footerBox.y && layout.groupBox.y >= layout.footerBox.y
+        && layout.footerBox.y <= layout.paneBottom,
+        "layer action bar escaped the layers pane");
+      await page.locator("#layer-add").click();
+      await page.waitForTimeout(60);
+      assert(await page.locator("#layer-list .layer-row").count() === layout.rows + 1, "new layer icon did not add a layer");
+      await page.locator("#layer-group-add").click();
+      await page.waitForTimeout(60);
+      assert(await page.locator("#layer-list .layer-row.group").count() === 1, "new group icon did not add a group");
+      await page.locator("#panel-tab-color").click();
+      assert(await page.locator("#layer-add").isHidden(), "layer actions should hide with the layers pane");
+      assert(await page.locator("#panel-tabs-manage").isVisible(), "panel tab manage trigger disappeared on color tab");
+      assert(errors.length === 0, `layer action layout produced page errors: ${errors.join(" | ")}`);
+    } finally {
+      await context.close();
+    }
+  });
+
   await runStep("props tab owns layer controls and shows live selection readout", async () => {
     const { context, page, errors } = await freshPage(browser, base, { width: 1280, height: 800 }, { theme: "light" });
     try {
       assert(await page.locator("#panel-tab-props").isVisible(), "props tab is not visible");
       assert(await page.locator("#panel-props").isHidden(), "props pane should start hidden");
       assert(await page.locator("#layer-opacity").isHidden(), "layer opacity should start in the hidden props pane");
-      assert(await page.locator("#layer-reference-open").isVisible(), "reference shortcut should stay in the layers tab");
+      assert(await page.locator(".layer-reference").count() === 0, "reference footer should be removed from the layers tab");
+      assert(await page.locator("#panel-tab-reference").isVisible(), "reference tab should be visible in the panel");
 
       await page.locator("#panel-tab-props").click();
       assert(await page.locator("#panel-props").isVisible(), "props pane did not open");

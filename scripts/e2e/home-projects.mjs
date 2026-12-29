@@ -909,8 +909,9 @@ export async function run(ctx) {
         assert(await p.evaluate(() => localStorage.getItem("pixeltool:library:view")) === null
           && await p.evaluate(() => localStorage.getItem("pixeltool:library:sort")) === "name:asc",
           "sort preference not stored locally, or retired view preference still written");
-        assert((await p.locator("#libSortTxt").textContent()) === "名称 A→Z",
-          "sort toolbar should spell out the key and direction");
+        const sortLabel = await p.locator("#libSort").getAttribute("aria-label");
+        assert(sortLabel === "排序：名称 A→Z" && (await p.locator("#libSort").textContent()).trim() === "",
+          `sort icon button should carry the key and direction in its label: ${sortLabel}`);
         // A leftover view preference from the old three-view build must be ignored.
         await p.evaluate(() => localStorage.setItem("pixeltool:library:view", "list"));
         await p.reload();
@@ -921,10 +922,10 @@ export async function run(ctx) {
         const restored = await p.evaluate(() => ({
           cards: document.querySelectorAll("#projects-list .project-card.hcard").length,
           rows: document.querySelectorAll("#projects-list .project-card.lrow, #projects-list .tgroup").length,
-          sort: document.querySelector("#libSortTxt").textContent,
+          sort: document.querySelector("#libSort").getAttribute("aria-label"),
           names: [...document.querySelectorAll(".project-name")].map((n) => n.textContent).join(","),
         }));
-        assert(restored.cards === 3 && restored.rows === 0 && restored.sort === "名称 A→Z" && restored.names === "Alpha,Beta,Gamma",
+        assert(restored.cards === 3 && restored.rows === 0 && restored.sort === "排序：名称 A→Z" && restored.names === "Alpha,Beta,Gamma",
           `sort preference did not survive reload, or old view preference leaked back: ${JSON.stringify(restored)}`);
 
         // Rename Beta to bump its edit time while its creation time stays put.
@@ -1016,7 +1017,7 @@ export async function run(ctx) {
           };
         });
         assert(moreMenu.labels === 0 && moreMenu.seps === 0 && moreMenu.note
-          && moreMenu.items.join("|") === "多选|新建分类标签…|打开工程 / 导入图像…",
+          && moreMenu.items.join("|") === "多选|打开工程 / 导入图像…",
           `more menu should be one flat group: ${JSON.stringify(moreMenu)}`);
         await p.locator("#libMore").click();
         await p.waitForFunction(() => document.querySelector("#library-menu").hidden);
@@ -1106,15 +1107,18 @@ export async function run(ctx) {
             viewExists: Boolean(document.querySelector("#libView")),
             filterExists: Boolean(document.querySelector("#libFilter")),
             sort: getComputedStyle(document.querySelector("#libSort")).display,
-            sortText: document.querySelector("#libSortTxt").textContent.trim(),
+            sortText: document.querySelector("#libSort").textContent.trim(),
+            sortLabel: document.querySelector("#libSort").getAttribute("aria-label") || "",
             sortWidth: +sort.width.toFixed(1),
             moreRight: +more.right.toFixed(1),
             moreVisible: getComputedStyle(document.querySelector("#libMore")).display !== "none",
             newBtn: getComputedStyle(document.querySelector("#projects-new")).display,
             title: document.querySelector("#libTitle").textContent.trim(),
             titleFont: getComputedStyle(document.querySelector("#libTitle")).fontSize,
-            chipAddLabel: document.querySelector(".lib-chip-add-txt")
-              ? getComputedStyle(document.querySelector(".lib-chip-add-txt")).display : "",
+            moreText: document.querySelector("#libMore").textContent.trim(),
+            moreLabel: document.querySelector("#libMore").getAttribute("aria-label") || "",
+            chipAddText: document.querySelector("#chipAdd").textContent.trim(),
+            chipAddLabel: document.querySelector("#chipAdd").getAttribute("aria-label") || "",
             cols: list.classList.contains("home-grid")
               ? getComputedStyle(list).gridTemplateColumns.split(" ").filter(Boolean).length : 0,
             overflow: head.scrollWidth > head.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth + 1,
@@ -1123,11 +1127,13 @@ export async function run(ctx) {
         });
         assert(!narrow.viewExists && !narrow.filterExists && narrow.sort !== "none" && narrow.moreVisible && narrow.newBtn === "none",
           `narrow library toolbar wrong: ${JSON.stringify(narrow)}`);
-        assert(narrow.sortText === "编辑时间 新→旧" && narrow.sortWidth >= 70 && narrow.moreRight <= narrow.viewport - 8
-          && !narrow.overflow,
+        assert(narrow.sortLabel === "排序：编辑时间 新→旧" && narrow.sortText === "" && narrow.sortWidth >= 32
+          && narrow.moreRight <= narrow.viewport - 8 && !narrow.overflow,
           `narrow library toolbar should fit sort and more without overflow: ${JSON.stringify(narrow)}`);
-        assert(narrow.title === "全部工程" && narrow.titleFont === "28px" && narrow.chipAddLabel === "none" && narrow.cols === 2,
-          `narrow library layout wrong: ${JSON.stringify(narrow)}`);
+        assert(narrow.title === "全部工程" && narrow.titleFont === "28px" && narrow.cols === 2
+          && narrow.moreText === "" && narrow.moreLabel === "更多"
+          && narrow.chipAddText === "" && narrow.chipAddLabel.includes("分类标签"),
+        `narrow library layout wrong: ${JSON.stringify(narrow)}`);
         await p.locator("#libSort").click();
         await p.waitForFunction(() => !document.querySelector("#library-menu").hidden
           && /排序方式/.test(document.querySelector("#library-menu").textContent));

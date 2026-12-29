@@ -137,16 +137,21 @@ export async function run(ctx) {
           const labelledSegs = [
             ...pop.querySelectorAll("[data-symmetry], [data-select-mode]"),
           ].filter(visible);
+          const reset = pop.querySelector("#symmetry-reset");
+          const iconInfo = (button) => ({
+            label: button.getAttribute("aria-label") || "",
+            title: button.title,
+            icon: Boolean(button.querySelector("svg")),
+            text: button.textContent.trim(),
+          });
           return {
             rows: rows.length,
             labels: rows.map((row) => row.querySelector(".context-row-head > span")?.textContent?.trim()
               || row.querySelector(".context-action")?.textContent?.replace(/\s+/g, " ").trim() || ""),
             sliders: rows.map((row) => row.querySelector('input[type="range"]')?.getBoundingClientRect().width || 0),
-            segs: labelledSegs.map((button) => ({
-              text: button.textContent.trim(),
-              icon: Boolean(button.querySelector("svg")),
-            })),
-            actions: [...pop.querySelectorAll(".icon-action")].filter(visible).map((button) => button.textContent.trim()),
+            segs: labelledSegs.map(iconInfo),
+            actions: [...pop.querySelectorAll(".icon-action")].filter(visible).map(iconInfo),
+            reset: reset && visible(reset) ? iconInfo(reset) : null,
             fit: pop.scrollWidth <= pop.clientWidth + 1,
           };
         });
@@ -154,11 +159,16 @@ export async function run(ctx) {
         assert(layout.labels.every(Boolean), `${tool} has an unlabeled row`);
         assert(layout.sliders.every((width) => width === 0 || width >= 130),
           `${tool} slider is narrower than 130px: ${JSON.stringify(layout.sliders)}`);
-        assert(layout.segs.every((seg) => seg.text && seg.icon),
-          `${tool} segment lacks icon+text: ${JSON.stringify(layout.segs)}`);
+        assert(layout.segs.every((seg) => seg.icon && seg.label && seg.title && !seg.text),
+          `${tool} segment should be an icon-only button with label/title: ${JSON.stringify(layout.segs)}`);
+        if (layout.reset) {
+          assert(layout.reset.icon && layout.reset.label && layout.reset.title && !layout.reset.text,
+            `${tool} symmetry reset should be an icon-only button with label/title: ${JSON.stringify(layout.reset)}`);
+        }
         if (tool === "select" || tool === "select-wand") {
-          assert(layout.actions.length === 9 && layout.actions.every(Boolean),
-            `${tool} transform actions lack visible labels`);
+          assert(layout.actions.length === 9 && layout.actions.every((action) =>
+            action.icon && action.label && action.title && !action.text),
+          `${tool} transform actions should be icon-only with label/title: ${JSON.stringify(layout.actions)}`);
         }
         assert(layout.fit, `${tool} flyout has horizontal overflow`);
         await page.keyboard.press("Escape");
@@ -675,11 +685,15 @@ export async function run(ctx) {
         const buttons = [...document.querySelectorAll("#settings-dialog .settings-panel.on .settings-help-btn")];
         const descs = [...document.querySelectorAll("#settings-dialog .settings-panel.on .settings-section-desc")]
           .map((el) => el.textContent.trim());
-        return { count: buttons.length, descs };
+        const themeCards = [...document.querySelectorAll("#settings-dialog .settings-panel.on .settings-theme .theme-copy")]
+          .map((el) => el.textContent.trim());
+        return { count: buttons.length, descs, themeCards };
       });
       assert(initial.count === 0, `redesigned panels should keep copy inline, got ${initial.count} help toggles`);
-      assert(initial.descs.some((text) => text.includes("选择一套预设，或复制当前主题后再自定义")),
-        `appearance section descriptions missing: ${JSON.stringify(initial.descs)}`);
+      assert(initial.descs.length === 1 && initial.descs[0].includes("自动拉取公开主题"),
+        `appearance should keep only the theme-repository note: ${JSON.stringify(initial.descs)}`);
+      assert(initial.themeCards.join("|") === "跟随系统|深色|浅色",
+        `fixed theme cards should not repeat titles with sublabels: ${JSON.stringify(initial.themeCards)}`);
       assert(await page.locator("#settings-help-popover").isHidden(), "help popover starts visible");
 
       await page.locator('[data-settings-cat="storage"]').click();
@@ -700,6 +714,14 @@ export async function run(ctx) {
       await page.waitForFunction(() => document.querySelector('[data-settings-panel="theme-editor"]')?.classList.contains("on"));
       await page.locator('[data-te-mode="background"]').click();
       const helpButton = page.locator(".settings-panel.on .settings-help-btn").first();
+      const helpInfo = await helpButton.evaluate((el) => ({
+        label: el.getAttribute("aria-label") || "",
+        title: el.title,
+        text: el.textContent.trim(),
+        icon: Boolean(el.querySelector(".settings-help-mark")),
+      }));
+      assert(helpInfo.icon && helpInfo.label && helpInfo.title && helpInfo.text === "?",
+        `help button should be an icon-only "?" control: ${JSON.stringify(helpInfo)}`);
       await helpButton.scrollIntoViewIfNeeded();
       await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
       await page.waitForTimeout(120);
@@ -767,7 +789,8 @@ export async function run(ctx) {
           width: innerWidth,
         };
       });
-      assert(mobileRect.height >= 44, `mobile help button touch height ${mobileRect.height}px`);
+      assert(mobileRect.height >= 44 && mobileRect.width >= 44,
+        `mobile help button touch target ${mobileRect.width}x${mobileRect.height}px`);
       assert(contentInfo.overflow <= 1, `settings content overflows 390 by ${contentInfo.overflow}px`);
       assert(contentInfo.buttonRight <= contentInfo.width + 1,
         `mobile help button overflows: ${contentInfo.buttonRight}/${contentInfo.width}`);
@@ -1851,6 +1874,17 @@ export async function run(ctx) {
         }));
         assert(webdavUi.label === "WebDAV" && (webdavUi.switchLabel || "").includes("WebDAV") && webdavUi.ruleHidden === false,
           `switching to WebDAV did not update the sync chrome: ${JSON.stringify(webdavUi)}`);
+        const rulesTrigger = await page.evaluate(() => {
+          const button = document.querySelector("#sync-rules-btn");
+          return {
+            label: button.getAttribute("aria-label") || "",
+            title: button.title,
+            text: button.textContent.trim(),
+            icon: Boolean(button.querySelector("svg")),
+          };
+        });
+        assert(rulesTrigger.icon && rulesTrigger.label && rulesTrigger.title && !rulesTrigger.text,
+          `sync rules trigger should be icon-only with label/title: ${JSON.stringify(rulesTrigger)}`);
         await page.locator("#sync-rules-btn").click();
         const webdavRules = await page.evaluate(() => ({
           hidden: document.querySelector("#sync-rules-popover").hidden,

@@ -399,6 +399,17 @@ export async function run(ctx) {
       // NW anchor leaves the origin at (0,0); shrink preview warns and cancel is a no-op.
       await openMore(page);
       await page.locator("#btn-canvas").click();
+      const anchors = await page.evaluate(() =>
+        [...document.querySelectorAll(".anchor-grid button")].map((button) => ({
+          id: button.dataset.anchor,
+          label: button.getAttribute("aria-label") || "",
+          title: button.title,
+          icon: Boolean(button.querySelector("svg")),
+          text: button.textContent.trim(),
+        })));
+      assert(anchors.length === 9 && anchors.every((anchor) =>
+        anchor.icon && anchor.label && anchor.title && !anchor.text),
+      `canvas anchors should be icon-only with label/title: ${JSON.stringify(anchors)}`);
       await page.locator('[data-anchor="nw"]').click();
       await page.locator("#canvas-width").fill("6");
       await page.locator("#canvas-height").fill("6");

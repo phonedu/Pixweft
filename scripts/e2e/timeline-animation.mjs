@@ -662,8 +662,21 @@ export async function run(ctx) {
       assert(ordered, "timeline toolbar controls are out of prototype order");
       assert(await page.evaluate(() => document.querySelectorAll("#frame-left, #frame-right").length === 0),
         "duplicate frame move buttons are still in the toolbar");
-      assert((await page.locator("#btn-onion").textContent()).includes("洋葱"),
-        "onion toggle has no visible label");
+      const toolbarIcons = await page.evaluate(() =>
+        ["frame-add", "timeline-more-btn", "btn-onion"].map((id) => {
+          const el = document.getElementById(id);
+          return {
+            id,
+            label: el.getAttribute("aria-label") || "",
+            title: el.title,
+            text: el.textContent.trim(),
+            icon: Boolean(el.querySelector("svg")),
+          };
+        }));
+      assert(toolbarIcons.every((button) => button.icon && button.label && button.title && !button.text),
+        `timeline icon buttons lack label/title: ${JSON.stringify(toolbarIcons)}`);
+      assert(toolbarIcons.find((button) => button.id === "btn-onion").label.includes("洋葱皮"),
+        "onion toggle kept its accessible label");
       assert((await page.locator("#tl-play-summary").textContent()).includes("FPS"),
         "playback summary is missing");
 

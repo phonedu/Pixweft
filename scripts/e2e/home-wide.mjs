@@ -31,6 +31,25 @@ async function layoutAt(page, width, height) {
       inspector: cs("#home-inspector").display,
       preview: document.querySelector("#projects-dialog").dataset.preview,
       toggle: cs("#home-preview-toggle").display,
+      previewButton: (() => {
+        const button = document.querySelector("#home-preview-toggle");
+        return {
+          label: button.getAttribute("aria-label") || "",
+          title: button.title,
+          text: button.textContent.trim(),
+          icon: Boolean(button.querySelector("svg")),
+        };
+      })(),
+      moreButton: (() => {
+        const button = document.querySelector("#libMore");
+        return {
+          label: button.getAttribute("aria-label") || "",
+          title: button.title,
+          text: button.textContent.trim(),
+          icon: Boolean(button.querySelector("svg")),
+        };
+      })(),
+      inspectorHint: Boolean(document.querySelector("#home-insp-hint")),
       title: cs("#libTitle").fontSize,
       cols: getComputedStyle(list).gridTemplateColumns.split(" ").filter((x) => x && x !== "none").length,
       cards: document.querySelectorAll("#projects-list .project-item").length,
@@ -64,6 +83,13 @@ export async function run(ctx) {
       assert(at1440.sidebar === "flex" && at1440.inspector === "none" && at1440.preview === "0" && at1440.toggle !== "none",
         `1440 should default to collapsed preview: ${JSON.stringify(at1440)}`);
       assert(at1440.overflow <= 1 && at1440.libOverflow <= 1, `1440 overflows: ${JSON.stringify(at1440)}`);
+      assert(at1440.previewButton.icon && at1440.previewButton.label && at1440.previewButton.title
+        && !at1440.previewButton.text,
+      `preview toggle should be icon-only with label/title: ${JSON.stringify(at1440.previewButton)}`);
+      assert(at1440.moreButton.icon && at1440.moreButton.label && at1440.moreButton.title
+        && !at1440.moreButton.text,
+      `home more menu should be icon-only with label/title: ${JSON.stringify(at1440.moreButton)}`);
+      assert(!at1440.inspectorHint, "preview inspector should not keep a repeated hint line");
 
       const at1600 = await layoutAt(page, 1600, 900);
       assert(at1600.sidebar === "flex" && at1600.inspector === "flex" && at1600.preview === "1",

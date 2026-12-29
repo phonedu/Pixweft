@@ -167,9 +167,9 @@ export async function run(ctx) {
       }
       assert((await page.locator(".layer-opacity span").first().textContent()).trim() === "图层不透明度",
         "layer opacity label should say it applies to the layer");
-      assert((await page.locator(".layer-reference-hint").textContent()).includes("参考图不是图层"),
-        "layer panel should explain that the reference image is not a layer");
-      assert(await page.locator("#layer-reference-open").isVisible(), "reference settings shortcut missing");
+      assert(await page.locator(".layer-reference").count() === 0, "layer panel reference footer should be removed");
+      assert((await page.locator("#reference-hint").textContent()).includes("参考图不是图层"),
+        "reference tab should explain that the reference image is not a layer");
       const before = await page.evaluate(() => {
         const session = window.__pt.session();
         return {
@@ -186,17 +186,13 @@ export async function run(ctx) {
       await grid.check();
       assert(await page.evaluate(() => window.__pt.ui.grid), "grid checkbox did not turn on");
       await page.locator("#canvas-cancel").click();
-      await page.locator("#layer-reference-open").click();
+      await page.locator("#panel-tab-reference").click();
       assert(
         (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
-        "reference shortcut did not select the reference tab"
+        "reference tab did not activate"
       );
       assert(await page.locator("#panel-reference").isVisible(), "reference pane is hidden");
-      assert(await page.locator("#canvas-dialog").isHidden(), "reference shortcut still opens canvas dialog");
-      assert(
-        (await page.evaluate(() => document.activeElement?.id)) === "reference-choose",
-        "empty reference shortcut should focus the choose-image button"
-      );
+      assert(await page.locator("#canvas-dialog").isHidden(), "reference tab opened canvas dialog");
 
       const pixels = Buffer.alloc(2 * 2 * 4);
       for (let i = 0; i < pixels.length; i += 4) {
@@ -240,21 +236,19 @@ export async function run(ctx) {
         el.dispatchEvent(new Event("change", { bubbles: true }));
       });
       await page.locator("#panel-tab-layers").click();
-      await page.locator("#layer-reference-open").click();
+      await page.locator("#panel-tab-reference").click();
       assert(
         (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
-        "reference shortcut did not switch back to the reference tab"
+        "reference tab did not switch back"
       );
-      assert(await page.locator("#panel-reference").isVisible(), "reference pane is hidden after shortcut");
-      assert(await page.locator("#canvas-dialog").isHidden(), "reference shortcut reopened the canvas dialog");
-      assert((await page.evaluate(() => document.activeElement?.id)) === "reference-opacity",
-        "reference shortcut did not focus the reference opacity slider");
+      assert(await page.locator("#panel-reference").isVisible(), "reference pane is hidden after switching back");
+      assert(await page.locator("#canvas-dialog").isHidden(), "reference tab reopened the canvas dialog");
       await page.locator("#reference-opacity").evaluate((el) => {
         el.value = "60";
         el.dispatchEvent(new Event("input", { bubbles: true }));
       });
       assert((await page.evaluate(() => window.__pt.ui.reference.opacity)) === 60,
-        "reference opacity slider did not update from the shortcut");
+        "reference opacity slider did not update");
       await page.locator("#reference-opacity").evaluate((el) => {
         el.value = "40";
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -327,22 +321,13 @@ export async function run(ctx) {
         await page.waitForTimeout(260);
       }
       await page.locator("#panel-tab-layers").click();
-      const referenceShortcut = await page.locator("#layer-reference-open").boundingBox();
-      assert(
-        referenceShortcut
-          && referenceShortcut.x >= 0 && referenceShortcut.x + referenceShortcut.width <= 390 + 1
-          && referenceShortcut.y >= 0 && referenceShortcut.y + referenceShortcut.height <= 844 + 1,
-        `reference shortcut is not reachable at 390×844: ${JSON.stringify(referenceShortcut)}`
-      );
-      await page.locator("#layer-reference-open").click();
+      await page.locator("#panel-tab-reference").click();
       assert(
         (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference",
-        "390 shortcut did not switch to the reference tab"
+        "390 reference tab did not activate"
       );
       assert(await page.locator("#panel-reference").isVisible(), "390 reference pane is hidden");
-      assert(await page.locator("#canvas-dialog").isHidden(), "390 shortcut opened canvas dialog");
-      assert((await page.evaluate(() => document.activeElement?.id)) === "reference-choose",
-        "empty reference shortcut should focus the choose-image button");
+      assert(await page.locator("#canvas-dialog").isHidden(), "390 reference tab opened canvas dialog");
       const narrowPanel = await page.locator("#panels").boundingBox();
       assert(
         narrowPanel.x >= 0 && narrowPanel.x + narrowPanel.width <= 390 + 1
@@ -726,7 +711,7 @@ export async function run(ctx) {
       await page.locator("#panel-tab-layers").click();
       await page.waitForTimeout(120);
       const layerH = await page.evaluate(() => document.querySelector("#panels").getBoundingClientRect().height);
-      assert(Math.abs(layerH - 292.3) <= 2, `one-layer phone panel height regressed: ${layerH}`);
+      assert(layerH >= 130 && layerH <= 180, `one-layer phone layer panel should size to content: ${layerH}`);
       await page.locator("#panels-close").click();
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.waitForTimeout(180);
@@ -994,6 +979,23 @@ export async function run(ctx) {
       });
       assert((await page.locator("#color-g").inputValue()) === "0", "negative RGB was not clamped");
 
+      const colourControls = await page.evaluate(() =>
+        ["color-swap", "color-reset", "palette-add", "palette-remove", "palette-left", "palette-right"].map((id) => {
+          const el = document.getElementById(id);
+          return {
+            id,
+            label: el.getAttribute("aria-label") || "",
+            title: el.title,
+            text: el.textContent.trim(),
+            icon: Boolean(el.querySelector("svg")),
+          };
+        }));
+      assert(colourControls.every((button) => button.icon && button.label && button.title && !button.text),
+        `colour panel actions should be icon-only with label/title: ${JSON.stringify(colourControls)}`);
+      const chips = await page.evaluate(() =>
+        ["fg-chip", "bg-chip"].map((id) => document.getElementById(id).textContent.trim()));
+      assert(chips.join("|") === "前景|背景",
+        `foreground/background chips keep their semantic labels: ${JSON.stringify(chips)}`);
       await page.locator("#color-swap").click();
       assert(
         (await page.locator("#color-hex").inputValue()).toLowerCase() === "#ffffff",

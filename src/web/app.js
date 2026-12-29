@@ -2307,12 +2307,12 @@ function buildMaterialGroup() {
   heading.textContent = '材质';
   box.appendChild(heading);
   const rows = [
-    ['panelAlpha', '面板不透明度', '浮动面板衬底的浓淡', '50', '100', '1'],
-    ['blur', '背景模糊', '面板与菜单的毛玻璃半径', '0', '48', '1'],
-    ['shadowStrength', '阴影强度', '浮层的投影浓度', '0', '100', '1'],
-    ['lineStrength', '线条强度', '分隔线与控件描边的浓度', '0', '100', '1'],
+    ['panelAlpha', '面板不透明度', '50', '100', '1'],
+    ['blur', '背景模糊', '0', '48', '1'],
+    ['shadowStrength', '阴影强度', '0', '100', '1'],
+    ['lineStrength', '线条强度', '0', '100', '1'],
   ];
-  for (const [option, label, note, min, max, step] of rows) {
+  for (const [option, label, min, max, step] of rows) {
     const row = document.createElement('div');
     row.className = 'te-row';
     row.dataset.option = option;
@@ -2320,9 +2320,7 @@ function buildMaterialGroup() {
     copy.className = 'te-label';
     const title = document.createElement('b');
     title.textContent = label;
-    const small = document.createElement('small');
-    small.textContent = note;
-    copy.append(title, small);
+    copy.append(title);
     const control = document.createElement('span');
     control.className = 'te-control';
     const range = document.createElement('input');
@@ -4431,8 +4429,8 @@ function wire() {
     const hint = $('#reference-hint');
     if (hint) {
       hint.textContent = reference
-        ? `参考图：${reference.name}（仅当前工程，不导出；本次会话有效）`
-        : '参考图仅当前工程、本次会话有效；不入画布或导出。';
+        ? `参考图：${reference.name}（不是图层，图层不透明度不会作用于它；仅当前工程，本次会话有效，不导出）`
+        : '参考图不是图层，图层不透明度不会作用于它；仅当前工程、本次会话有效，不入画布或导出。';
     }
   }
 
@@ -4590,15 +4588,6 @@ function wire() {
     $('#canvas-dialog').hidden = true;
   }
 
-  function openReferencePanel() {
-    closeToolPopover();
-    closeOnionPopover();
-    openPanelTab('reference');
-    syncReferenceControls();
-    const target = ui.reference ? $('#reference-opacity') : $('#reference-choose');
-    target?.focus({ preventScroll: true });
-  }
-
   function applyCanvasEdit(run) {
     try {
       if (!run()) {
@@ -4661,7 +4650,6 @@ function wire() {
     });
   }
   $('#btn-canvas').addEventListener('click', openCanvasDialog);
-  $('#layer-reference-open').addEventListener('click', openReferencePanel);
   $('#canvas-cancel').addEventListener('click', closeCanvasDialog);
   document.querySelectorAll('[data-anchor]').forEach((b) => {
     b.addEventListener('click', () => {

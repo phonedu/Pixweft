@@ -700,9 +700,15 @@ function updateLayerInspector(layers) {
   if (layerKind) layerKind.textContent = active.isGroup ? '图层组' : '像素图层';
   const inGroup = active.isGroup || !!active.group;
   const add = $('#layer-add');
-  if (add) add.title = inGroup ? '在当前组内新增图层' : '新增图层';
+  if (add) {
+    add.title = inGroup ? '在当前组内新增图层' : '新增图层';
+    add.setAttribute('aria-label', add.title);
+  }
   const groupAdd = $('#layer-group-add');
-  if (groupAdd) groupAdd.title = inGroup ? '在当前组内新建组' : '新建组';
+  if (groupAdd) {
+    groupAdd.title = inGroup ? '在当前组内新建组' : '新建组';
+    groupAdd.setAttribute('aria-label', groupAdd.title);
+  }
   const slider = $('#layer-opacity');
   if (slider) {
     slider.value = String(active.opacity);

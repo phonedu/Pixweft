@@ -265,11 +265,10 @@
   #panels { width: min(264px, 82vw); }
 }
 
-/* B0 phones: the layers dock is a floating right card clamped between the
-   one-layer height (min) and the four-layer height (max). It grows with its
-   content between those two sizes, scrolls the layer list past four layers,
-   keeps the reference footer outside the scroll area, and keeps clear of the viewport and the
-   timeline sheet when that opens. */
+/* B0 phones: the layers dock is a floating right card sized to its content
+   (header, rows, action bar) up to the four-layer height cap; past the cap
+   only the layer list scrolls, and the card keeps clear of the viewport and
+   the timeline sheet when that opens. */
 @media (max-width: 480px) {
   #panels {
     --phone-panel-fit: calc(100% - var(--topbar-h-mobile) - env(safe-area-inset-top) - var(--space-40) - var(--space-20) - var(--space-8) - env(safe-area-inset-bottom));
@@ -282,11 +281,7 @@
     box-shadow: var(--shadow-float);
     overflow: hidden;
   }
-  /* Keep the approved phone layer drawer rhythm (one layer = 292px,
-     four layers = 437px) after the layer controls moved to the 属性 tab. */
-  #panels[data-active-tab="layers"]:has(#layer-list > :nth-child(2)) { min-height: min(340px, var(--phone-panel-fit)); }
-  #panels[data-active-tab="layers"]:has(#layer-list > :nth-child(3)) { min-height: min(389px, var(--phone-panel-fit)); }
-  #panels[data-active-tab="layers"]:has(#layer-list > :nth-child(4)) { min-height: min(437px, var(--phone-panel-fit)); }
+  #panels[data-active-tab="layers"] { min-height: 0; }
   #panels .panel {
     display: flex;
     flex: 1;
@@ -320,10 +315,10 @@
     scrollbar-width: none;
   }
   #layer-list::-webkit-scrollbar { display: none; }
-  #panels .layer-reference {
+  #panels .layer-list-actions {
     flex: none;
     margin: 0;
-    padding: var(--space-10) var(--space-12) var(--space-12);
+    padding: var(--space-8) var(--space-12);
   }
   #panel-scrim {
     top: calc(var(--topbar-h-mobile) + env(safe-area-inset-top));
@@ -383,6 +378,8 @@
     position: absolute;
     inset: -8px -4px;
   }
+  .layer-list-actions .mini { width: var(--control-32); height: var(--control-32); }
+  .layer-list-actions .mini::before { inset: -6px; }
   .tool { height: var(--control-44); }
   /* The timeline toolbar clips vertically, so its buttons own the 44px row. */
   .timeline-toolbar { min-height: var(--control-44); }

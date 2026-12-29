@@ -1988,10 +1988,11 @@ function renderLibraryChips() {
 
 function updateLibraryToolbar(count) {
   const sortLabel = librarySortText();
-  const sortTxt = $('#libSortTxt');
-  if (sortTxt) sortTxt.textContent = sortLabel;
   const sortBtn = $('#libSort');
-  if (sortBtn) sortBtn.title = `排序：${sortLabel}`;
+  if (sortBtn) {
+    sortBtn.title = `排序：${sortLabel}`;
+    sortBtn.setAttribute('aria-label', `排序：${sortLabel}`);
+  }
   const title = $('#libTitle');
   if (title) {
     title.textContent = libraryTitle();
@@ -2321,14 +2322,12 @@ function renderHomeInspector(items = filteredLibraryItems()) {
   const multi = $('#home-insp-multi');
   const kicker = $('#home-insp-kicker');
   const openBtn = $('#home-insp-open');
-  const hint = $('#home-insp-hint');
   if (!single || !multi) return;
   if (projectsPickOn) {
     single.hidden = true;
     multi.hidden = false;
     if (kicker) kicker.textContent = '多选';
     if (openBtn) openBtn.hidden = true;
-    if (hint) hint.textContent = '使用底部操作条批量处理；点「完成」退出多选。';
     const selected = [...projectsPick]
       .map((id) => (projectsCache || []).find((rec) => rec.id === id))
       .filter(Boolean);
@@ -2379,7 +2378,6 @@ function renderHomeInspector(items = filteredLibraryItems()) {
   multi.hidden = true;
   if (kicker) kicker.textContent = '选中工程';
   if (openBtn) openBtn.hidden = false;
-  if (hint) hint.textContent = '单击卡片选中预览，双击或打开进入编辑器；更多操作在卡片 ⋯ 菜单中。';
   const rec = (projectsCache || []).find((item) => item.id === homeSelectedId)
     || items[0]?.rec || null;
   if (!rec) {
@@ -2816,9 +2814,8 @@ function openLibraryMenu(kind, anchor) {
     html += librarySortRows();
     html += libraryMenuNote('只在本机记住');
   } else {
-    // Single flat group: the old 整理/文件 headings and dividers only split three items.
+    // Single flat group: the old 整理/文件 headings and dividers only split the items.
     html += libraryMenuItem('select', '多选', projectsPickOn, 'squareCheck');
-    html += libraryMenuItem('newcat', '新建分类标签…', false, 'tag');
     html += libraryMenuItem('openfile', '打开工程 / 导入图像…', false, 'folderOpen');
     html += libraryMenuNote('支持 .pxproj / ZIP / PNG / .aseprite');
   }
@@ -2881,9 +2878,6 @@ function wireLibraryMenuOnce() {
     } else if (action === 'select') {
       closeLibraryMenu();
       enterSelection();
-    } else if (action === 'newcat') {
-      closeLibraryMenu();
-      openNewCategoryDialog(projectsPickOn && projectsPick.size ? [...projectsPick] : null);
     } else if (action === 'openfile') {
       closeLibraryMenu();
       const dialog = $('#projects-dialog');
