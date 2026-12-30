@@ -97,9 +97,11 @@ export async function run(ctx) {
       assert(desktop.saveState !== "none" && desktop.palette !== "none", "header status controls missing");
 
       await page.locator("#btn-home").click();
-      await page.waitForFunction(() => !document.querySelector("#projects-dialog").hidden);
-      // Modal focus is applied on the next animation frame after the dialog unhides.
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.waitForFunction(() => {
+        const dialog = document.querySelector("#projects-dialog");
+        return Boolean(dialog && !dialog.hidden && document.querySelector("#app").inert
+          && dialog.contains(document.activeElement));
+      });
       assert(await page.locator("#projects-dialog").isVisible(), "Home button did not open the project library");
       const modalFocus = await page.evaluate(() => ({
         appInert: document.querySelector("#app").inert,
@@ -1433,7 +1435,8 @@ export async function run(ctx) {
         await last.locator(".project-menu-btn").click();
         await p.waitForSelector(".project-menu.is-fixed:not([hidden])");
         await p.keyboard.press("Escape");
-        await p.waitForFunction(() => !document.querySelector(".project-menu.is-fixed"));
+        await p.waitForFunction(() => !document.querySelector(".project-menu.is-fixed")
+          && document.activeElement?.classList.contains("project-menu-btn"));
         assert(await last.locator(".project-menu-btn").evaluate((el) => el.getAttribute("aria-expanded")) === "false"
           && await p.evaluate(() => document.activeElement?.classList.contains("project-menu-btn")),
           "Escape should close the narrow card menu and restore trigger focus");
@@ -1455,8 +1458,10 @@ export async function run(ctx) {
         await mp.goto(`${base}/`);
         await mp.waitForSelector("#projects-dialog:not([hidden])");
         await mp.waitForFunction(() => document.documentElement.dataset.motionReady === "1");
-        // Initial focus lands on the animation frame after the dialog unhides.
-        await mp.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await mp.waitForFunction(() => {
+          const dialog = document.querySelector("#projects-dialog");
+          return Boolean(dialog && !dialog.hidden && dialog.contains(document.activeElement));
+        });
         const mobile = await mp.evaluate(() => {
           const nav = document.querySelector("#home-nav");
           const cs = getComputedStyle(nav);

@@ -102,7 +102,7 @@ export async function run(ctx) {
         `row-label search Enter did not open author: ${JSON.stringify(rowHit)}`);
       await mp.locator("#settings-back").click();
       await mp.waitForFunction(() => document.querySelector("#settings-shell").dataset.detail === "0");
-      await mp.waitForTimeout(80);
+      await mp.waitForFunction(() => Boolean(document.activeElement?.dataset?.settingsCat));
       const focused = await mp.evaluate(() => document.activeElement?.dataset?.settingsCat || null);
       assert(focused === "author", `back did not restore focus to the matched category: ${focused}`);
 

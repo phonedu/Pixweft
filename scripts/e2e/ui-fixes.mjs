@@ -21,11 +21,22 @@ async function freshPage(browser, base, viewport, options = {}) {
   return { context, page, errors };
 }
 
+async function waitForState(page, check, label, arg = undefined, timeout = 10000) {
+  try {
+    await page.waitForFunction(check, arg, { timeout });
+  } catch {
+    throw new Error(`timed out waiting for ${label}`);
+  }
+}
+
 async function openHome(page) {
   if (await page.evaluate(() => !document.querySelector("#projects-dialog").hidden)) return;
   await page.locator("#btn-home").click();
   await page.waitForSelector("#projects-dialog:not([hidden])");
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await waitForState(page, () => {
+    const dialog = document.querySelector("#projects-dialog");
+    return Boolean(dialog && !dialog.hidden && dialog.contains(document.activeElement));
+  }, "home gallery open with focus");
 }
 
 async function cardMenu(page, selector) {
@@ -68,10 +79,11 @@ export async function run(ctx) {
       // returns focus to the trigger.
       await cardMenu(page, "ui-beta");
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(60);
-      assert((await page.locator("#projects-list .project-menu:not([hidden])").count()) === 0,
-        "Esc did not close the card menu");
+      await waitForState(page, () => !document.querySelector("#projects-list .project-menu:not([hidden])"),
+        "card menu closed by Esc");
       assert(await page.locator("#projects-dialog").isVisible(), "Esc closed Home with the card menu");
+      await waitForState(page, () => Boolean(document.activeElement?.matches(".project-item .project-menu-btn")),
+        "card menu Esc restored focus to trigger");
       assert(await page.locator(".project-item").filter({ hasText: "ui-beta" })
         .locator(".project-menu-btn").evaluate((el) => el === document.activeElement), "Esc did not restore menu focus");
 
@@ -95,7 +107,8 @@ export async function run(ctx) {
       const check = page.locator(".project-item").filter({ hasText: "ui-beta" }).locator(".hc-check");
       await check.focus();
       await check.click();
-      await page.waitForTimeout(60);
+      await waitForState(page, () => document.activeElement?.classList.contains("hc-check") === true,
+        "checkbox toggle kept focus");
       assert(await page.evaluate(() => document.activeElement?.classList.contains("hc-check")),
         "checkbox toggle dropped focus to body");
       await page.locator("#selDone").click();
@@ -103,7 +116,9 @@ export async function run(ctx) {
       // U6: category navigation re-render keeps focus on the selected entry.
       const navArchive = page.locator('#home-sidebar .home-nav-item[data-folder="archive"]');
       await navArchive.click();
-      await page.waitForTimeout(60);
+      await waitForState(page, () =>
+        document.querySelector('#home-sidebar .home-nav-item[data-folder="archive"]') === document.activeElement,
+      "sidebar folder click kept focus");
       assert(await page.locator('#home-sidebar .home-nav-item[data-folder="archive"]')
         .evaluate((el) => el === document.activeElement), "sidebar folder click dropped focus");
       await page.locator('#home-sidebar .home-nav-item[data-folder="all"]').click();
@@ -113,7 +128,12 @@ export async function run(ctx) {
       await cardMenu(page, "ui-beta");
       await page.locator('#projects-list .project-menu:not([hidden]) .project-action').filter({ hasText: "分类标签" }).click();
       await page.waitForSelector("#library-move-dialog:not([hidden])");
-      await page.waitForTimeout(80);
+      await waitForState(page, () => {
+        const dialog = document.querySelector("#library-move-dialog");
+        return Boolean(dialog && !dialog.hidden
+          && document.querySelectorAll("#library-move-list [role='radio']").length >= 1
+          && dialog.contains(document.activeElement));
+      }, "category move dialog open with focus");
       const radio = await page.evaluate(() => {
         const list = document.querySelector("#library-move-list");
         const items = [...list.querySelectorAll('[role="radio"]')];
@@ -134,7 +154,8 @@ export async function run(ctx) {
       // Add a second category so arrow-key roving has somewhere to move.
       await page.locator("#library-move-new").click();
       await page.waitForSelector("#project-action-dialog:not([hidden])");
-      await page.waitForTimeout(80);
+      await waitForState(page, () => document.activeElement?.id === "project-action-name",
+        "new-category dialog kept focus");
       assert(await page.evaluate(() => document.activeElement?.id === "project-action-name"),
         "new-category dialog lost focus to the closing move dialog");
       await page.locator("#project-action-name").fill("测试分类");
@@ -143,13 +164,20 @@ export async function run(ctx) {
       await cardMenu(page, "ui-beta");
       await page.locator('#projects-list .project-menu:not([hidden]) .project-action').filter({ hasText: "分类标签" }).click();
       await page.waitForSelector("#library-move-dialog:not([hidden])");
-      await page.waitForTimeout(60);
+      await waitForState(page, () => Boolean(document.activeElement?.dataset?.cat),
+        "move dialog focused a category radio");
       const beforeArrow = await page.evaluate(() => document.activeElement?.dataset?.cat || "");
       await page.keyboard.press("ArrowDown");
+      await waitForState(page, (previous) => document.activeElement?.dataset?.cat
+        && document.activeElement.dataset.cat !== previous, "arrow key moved radio focus", beforeArrow);
       const afterArrow = await page.evaluate(() => document.activeElement?.dataset?.cat || "");
       assert(afterArrow && afterArrow !== beforeArrow, "arrow keys did not move radio focus");
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(60);
+      await waitForState(page, () => {
+        const dialog = document.querySelector("#library-move-dialog");
+        const home = document.querySelector("#projects-dialog");
+        return Boolean(dialog && dialog.hidden && home && !home.hidden);
+      }, "move dialog closed with Home open");
       assert(await page.locator("#library-move-dialog").isHidden(), "Esc did not close move dialog");
       assert(await page.locator("#projects-dialog").isVisible(), "Esc on move dialog closed Home");
       assert(errors.length === 0, `home fixes produced page errors: ${errors.join(" | ")}`);
@@ -164,14 +192,18 @@ export async function run(ctx) {
       await newCanvas(page, 16, 16, "ui-editor");
       await saveNow(page);
       await page.evaluate(() => window.__setTimelineOpen(false));
-      await page.waitForTimeout(120);
+      await waitForState(page, () => !document.querySelector("#timeline").classList.contains("open"),
+        "timeline collapsed");
 
       // U5: collapsing the desktop drawer removes it from tab order and returns
       // focus to the menu button.
       assert(!(await page.evaluate(() => document.querySelector("#panels").inert)),
         "open panels should not be inert");
       await page.locator("#btn-menu").click();
-      await page.waitForTimeout(60);
+      await waitForState(page, () => {
+        const panels = document.querySelector("#panels");
+        return Boolean(panels && panels.inert && panels.getAttribute("aria-hidden") === "true");
+      }, "panels collapsed and inert");
       const closed = await page.evaluate(() => ({
         inert: document.querySelector("#panels").inert,
         ariaHidden: document.querySelector("#panels").getAttribute("aria-hidden"),
@@ -179,7 +211,7 @@ export async function run(ctx) {
       assert(closed.inert && closed.ariaHidden === "true",
         `collapsed panels state wrong: ${JSON.stringify(closed)}`);
       await page.locator("#btn-menu").click();
-      await page.waitForTimeout(60);
+      await waitForState(page, () => !document.querySelector("#panels").inert, "panels reopened");
       assert(!(await page.evaluate(() => document.querySelector("#panels").inert)), "reopened panels stayed inert");
 
       // U7: layer menu Escape closes the menu and returns focus; it must not
@@ -187,7 +219,9 @@ export async function run(ctx) {
       await page.locator(".layer-row .more").first().click();
       await page.waitForSelector(".layer-menu");
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(60);
+      await waitForState(page, () => !document.querySelector(".layer-menu")
+        && document.activeElement === document.querySelector(".layer-row .more"),
+      "layer menu closed and focus restored");
       assert((await page.locator(".layer-menu").count()) === 0, "Esc did not close layer menu");
       assert(await page.locator(".layer-row .more").first().evaluate((el) => el === document.activeElement),
         "layer menu Esc did not restore focus to trigger");
@@ -199,7 +233,10 @@ export async function run(ctx) {
       await page.locator("#panel-tabs-manage").click();
       await page.waitForSelector("#panel-tabs-menu:not([hidden])");
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(60);
+      await waitForState(page, () => {
+        const menu = document.querySelector("#panel-tabs-menu");
+        return !menu || menu.hidden;
+      }, "panel tabs menu closed");
       assert((await page.locator("#panel-tabs-menu").count()) === 0 || await page.locator("#panel-tabs-menu").isHidden(),
         "Esc did not close panel tabs menu");
       assert(await page.evaluate(() => Boolean(window.__pt.ui.selection)),
@@ -209,7 +246,11 @@ export async function run(ctx) {
       await page.locator("#btn-more").click();
       await page.locator("#btn-project-info").click();
       await page.waitForSelector("#project-info-dialog:not([hidden])");
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await waitForState(page, () => {
+        const dialog = document.querySelector("#project-info-dialog");
+        return Boolean(dialog && !dialog.hidden && document.querySelector("#app").inert
+          && dialog.contains(document.activeElement));
+      }, "project info modal open with focus");
       const info = await page.evaluate(() => ({
         appInert: document.querySelector("#app").inert,
         inside: document.querySelector("#project-info-dialog").contains(document.activeElement),
@@ -219,8 +260,13 @@ export async function run(ctx) {
       assert(await page.evaluate(() => document.querySelector("#project-info-dialog").contains(document.activeElement)),
         "Tab escaped the project info dialog");
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(80);
+      await waitForState(page, () => {
+        const dialog = document.querySelector("#project-info-dialog");
+        return Boolean(dialog && dialog.hidden && !document.querySelector("#app").inert);
+      }, "project info closed and app no longer inert");
       assert(await page.locator("#project-info-dialog").isHidden(), "Esc did not close project info dialog");
+      await waitForState(page, () => document.activeElement?.id === "btn-more",
+        "project info close restored focus to more button");
       const afterInfo = await page.evaluate(() => ({
         appInert: document.querySelector("#app").inert,
         focus: document.activeElement?.id || "",
@@ -242,7 +288,8 @@ export async function run(ctx) {
       await page.waitForSelector("#panels.open");
       await page.locator("#panels-close").focus();
       await page.locator("#panels-close").click();
-      await page.waitForTimeout(60);
+      await waitForState(page, () => document.activeElement?.id === "btn-menu",
+        "phone drawer close restored focus to panel toggle");
       assert(await page.evaluate(() => document.activeElement?.id === "btn-menu"),
         "closing the phone drawer did not return focus to the panel toggle");
       await page.locator("#btn-menu").click();
@@ -274,7 +321,10 @@ export async function run(ctx) {
       assert(reachedNav, "Tab never reached the mobile capsule inside Home");
       await page.locator('#home-nav [data-home-tab="settings"]').click();
       await page.waitForSelector("#settings-dialog:not([hidden])");
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await waitForState(page, () => {
+        const dialog = document.querySelector("#settings-dialog");
+        return Boolean(dialog && !dialog.hidden && dialog.contains(document.activeElement));
+      }, "settings opened with focus");
       const settings = await page.evaluate(() => ({
         navInert: document.querySelector("#home-nav").inert,
         modal: document.querySelector("#settings-dialog").getAttribute("aria-modal"),

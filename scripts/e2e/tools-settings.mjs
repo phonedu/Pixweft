@@ -577,9 +577,10 @@ export async function run(ctx) {
       });
       assert(closed.hidden && closed.display === "none",
         `settings did not close instantly: ${JSON.stringify(closed)}`);
-      // Focus goes back to the opener on the next frame (existing modal.js
-      // behaviour), never on a timer.
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // Focus goes back to the opener asynchronously (existing modal.js
+      // behaviour); poll instead of assuming a fixed frame delay.
+      await page.waitForFunction(() =>
+        !document.querySelector("#settings-dialog").contains(document.activeElement));
       const focusInside = await page.evaluate(() =>
         document.querySelector("#settings-dialog").contains(document.activeElement));
       assert(!focusInside, "focus stayed inside the closed settings dialog");
