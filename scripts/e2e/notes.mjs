@@ -82,10 +82,10 @@ function dbAll(page) {
       const names = [...db.objectStoreNames];
       if (!names.includes("notes")) {
         db.close();
-        resolve({ version: db.version, notes: [], snaps: [], tombstones: [], projects: [] });
+        resolve({ version: db.version, notes: [], snaps: [], tombstones: [], drafts: [], projects: [] });
         return;
       }
-      const wanted = ["notes", "noteSnapshots", "noteTombstones", "projects"].filter((name) => names.includes(name));
+      const wanted = ["notes", "noteSnapshots", "noteTombstones", "noteDrafts", "projects"].filter((name) => names.includes(name));
       const tx = db.transaction(wanted, "readonly");
       const reqs = {};
       for (const name of wanted) reqs[name] = tx.objectStore(name).getAll();
@@ -93,11 +93,12 @@ function dbAll(page) {
         const notes = reqs.notes ? reqs.notes.result : [];
         const snaps = reqs.noteSnapshots ? reqs.noteSnapshots.result : [];
         const tombstones = reqs.noteTombstones ? reqs.noteTombstones.result : [];
+        const drafts = reqs.noteDrafts ? reqs.noteDrafts.result : [];
         const projects = (reqs.projects ? reqs.projects.result : []).map((rec) => ({
           id: rec.id, name: rec.name, updatedAt: rec.updatedAt,
         }));
         db.close();
-        resolve({ version: db.version, notes, snaps, tombstones, projects, stores: names });
+        resolve({ version: db.version, notes, snaps, tombstones, drafts, projects, stores: names });
       };
       tx.onerror = () => reject(tx.error);
     };
@@ -495,13 +496,23 @@ export async function run(ctx) {
       assert(restored.newVisible && restored.countVisible, "restoring desktop viewport should restore notes chrome");
     });
 
-    await runStep("notes: create, title/body queue, title-only save, IME composition, paste guard, undo/redo", async () => {
+    await runStep("notes: create draft, commit on close, title/body queue, title-only save, IME composition, paste guard, undo/redo", async () => {
       await page.locator("#projects-new").click();
       await page.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
-      let db = await waitDb(page, (data) => data.notes.length === 1, "new note record");
-      const noteId = db.notes[0].id;
+      await page.locator(".notes-title").fill("星点设定");
+      await page.locator(".note-editor-root").click();
+      await page.keyboard.type("AB");
+      let db = await waitDb(page, (data) => data.notes.length === 0 && data.drafts.length === 1
+        && noteText(data.drafts[0]) === "AB", "new note draft slot saved");
+      const noteId = db.drafts[0].id;
       seeded.noteId = noteId;
       assert(UUID_RE.test(noteId), `note id should be UUID: ${noteId}`);
+      assert(docOf(db.drafts[0]).title === "星点设定" && db.notes.length === 0,
+        "draft edits must stay in noteDrafts without a notes row");
+
+      await closeNote(page);
+      db = await waitDb(page, (data) => data.notes.length === 1 && data.notes[0].id === noteId
+        && data.drafts.length === 0, "draft committed on close");
       let rec = db.notes[0];
       let doc = docOf(rec);
       assert(doc.format === "pixweft-note" && doc.schemaVersion === 2 && doc.id === noteId,
@@ -509,16 +520,16 @@ export async function run(ctx) {
       assert(doc.blocks.length === 1 && doc.blocks[0].type === "text" && UUID_RE.test(doc.blocks[0].id)
         && Array.isArray(doc.blocks[0].runs), "new note should normalize to one text block with UUID block id and runs");
       assert(Array.isArray(doc.refs) && doc.refs.length === 0, "new note starts with empty refs");
-
-      await page.locator(".notes-title").fill("星点设定");
-      await page.locator(".note-editor-root").click();
-      await page.keyboard.type("AB");
-      rec = await waitNote(page, noteId, (item) => item.title === "星点设定" && noteText(item) === "AB", "title + body saved");
-      doc = docOf(rec);
       assert(doc.title === "星点设定" && rec.excerpt === "AB" && rec.fallbackTitle === "AB",
-        "record metadata should follow normalized doc after save");
-      assert(Number.isInteger(doc.revision) && doc.revision >= 2, "revision should advance per saved doc");
-      assert([...doc.refs.values?.() || []].length === 0, "sanity");
+        "record metadata should follow normalized doc after commit");
+      assert(doc.revision === 1, `committed draft should start at revision 1: ${doc.revision}`);
+      assert(Number.isFinite(doc.createdAt) && doc.createdAt === doc.updatedAt,
+        "committed draft should stamp createdAt/updatedAt together");
+
+      await clickNoteByTitle(page, "星点设定");
+      await page.waitForFunction(() => (document.querySelector(".note-editor-root")?.innerText || "").includes("AB"));
+      rec = await waitNote(page, noteId, (item) => item.title === "星点设定" && noteText(item) === "AB", "committed note reopened");
+      doc = docOf(rec);
 
       // IME composition: pausing while composing must not persist half-typed pinyin.
       await page.locator(".note-editor-root p").first().click();
@@ -1069,10 +1080,10 @@ export async function run(ctx) {
         assert(await mpage.evaluate(() => document.activeElement === document.querySelector(".note-editor-root")),
           "tapping a mobile format key should keep editor focus");
         await mpage.keyboard.type("M");
-        const mdbNote = await waitDb(mpage, (data) => data.notes.length === 1
-          && (docOf(data.notes[0]).blocks[0]?.runs || []).some((run) => (run.text || "").includes("M")
-            && Array.isArray(run.marks) && run.marks.includes("bold")), "mobile bold text saved");
-        const mobileNoteId = mdbNote.notes[0].id;
+        const mdbNote = await waitDb(mpage, (data) => data.notes.length === 0 && data.drafts.length === 1
+          && (docOf(data.drafts[0]).blocks[0]?.runs || []).some((run) => (run.text || "").includes("M")
+            && Array.isArray(run.marks) && run.marks.includes("bold")), "mobile bold draft saved");
+        const mobileNoteId = mdbNote.drafts[0].id;
 
         // List panel owns only list types; block panel owns the remaining block types (no duplicates).
         await mpage.locator('.notes-mobile-bar [data-mobilepanel="list"]').tap();
@@ -1129,9 +1140,9 @@ export async function run(ctx) {
           `block panel should be icon-only: ${JSON.stringify(blockPanelInfo)}`);
         await mpage.locator('.notes-mobile-panel [data-mobile-block="h2"]').tap();
         await mpage.waitForSelector(".note-editor-root h2");
-        await waitNote(mpage, mobileNoteId,
-          (item) => docOf(item).blocks[0]?.type === "heading" && docOf(item).blocks[0]?.level === 2,
-          "mobile block panel converts to heading 2");
+        await waitDb(mpage, (data) => data.notes.length === 0 && data.drafts.some((item) => item.id === mobileNoteId
+          && docOf(item).blocks[0]?.type === "heading" && docOf(item).blocks[0]?.level === 2),
+          "mobile block panel converts draft to heading 2");
 
         // Insert panel only carries insertable objects (snapshots); no list/block duplicates.
         await mpage.locator('.notes-mobile-bar [data-mobilepanel="insert"]').tap();
@@ -1715,6 +1726,137 @@ export async function run(ctx) {
     await coreContext.close();
   }
 
+  // --- Draft rules: local-only draft slot, effective-content judgment, default title ---
+  const draftContext = await makeContext(ctx);
+  const draftPage = await draftContext.newPage();
+  await attachPage(draftPage, ctx, "draft");
+  try {
+    await runStep("notes: new note drafts stay local-only, discard invalid content, recover on reload and keep title snapshot", async () => {
+      await draftPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(draftPage);
+      await goHome(draftPage);
+      await showNotesHome(draftPage);
+
+      const openNewDraft = async () => {
+        await draftPage.locator("#projects-new").click();
+        await draftPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      };
+      const expectDiscarded = async (label) => {
+        await closeNote(draftPage);
+        await draftPage.waitForSelector(".notes-empty");
+        const data = await waitDb(draftPage, (d) => d.notes.length === 0 && d.drafts.length === 0
+          && d.tombstones.length === 0, label);
+        assert(data.notes.length === 0 && data.drafts.length === 0 && data.tombstones.length === 0,
+          `${label}: draft must be discarded without a notes row or tombstone`);
+      };
+
+      // 1) Opened-but-empty draft writes nothing; leaving discards nothing.
+      await openNewDraft();
+      assert((await draftPage.locator(".notes-title").inputValue()) === "",
+        "home new-note entry should start with an empty title");
+      await wait(250);
+      let data = await dbAll(draftPage);
+      assert(data.notes.length === 0 && data.drafts.length === 0 && data.tombstones.length === 0,
+        "opening an empty draft must not write notes or a draft slot");
+      await expectDiscarded("empty draft");
+
+      // 2) Title-only draft: title is persisted to the local slot but never counts as content.
+      await openNewDraft();
+      await draftPage.locator(".notes-title").fill("只有标题");
+      data = await waitDb(draftPage, (d) => d.notes.length === 0 && d.drafts.length === 1
+        && docOf(d.drafts[0]).title === "只有标题", "title-only draft slot");
+      assert(noteText(data.drafts[0]) === "", "title-only draft should have an empty body");
+      await expectDiscarded("title-only draft");
+
+      // 3) Punctuation/full-width spaces only: discard without a record.
+      await openNewDraft();
+      await draftPage.locator(".note-editor-root").click();
+      await draftPage.keyboard.type("，。！？……　 ");
+      await waitDb(draftPage, (d) => d.notes.length === 0 && d.drafts.length === 1
+        && noteText(d.drafts[0]).includes("，"), "punctuation-only draft slot");
+      await expectDiscarded("punctuation-only draft");
+
+      // 4) Typed then undone back to empty: current state is empty, so discard.
+      await openNewDraft();
+      await draftPage.locator(".note-editor-root").click();
+      await draftPage.keyboard.type("A");
+      await wait(650);
+      await draftPage.keyboard.type("B");
+      await wait(650);
+      await waitDb(draftPage, (d) => d.notes.length === 0 && d.drafts.length === 1
+        && noteText(d.drafts[0]) === "AB", "typed draft before undo");
+      await draftPage.keyboard.press("Control+z");
+      await wait(120);
+      await draftPage.keyboard.press("Control+z");
+      await draftPage.waitForFunction(() => (document.querySelector(".note-editor-root")?.innerText || "").trim() === "",
+        undefined, { timeout: 5000 });
+      await waitDb(draftPage, (d) => d.notes.length === 0 && d.drafts.length === 1
+        && noteText(d.drafts[0]) === "", "undone-empty draft slot");
+      await expectDiscarded("undone-empty draft");
+
+      // 5) Refresh mid-draft keeps the draft in the local slot and recovers it from the home banner.
+      await draftPage.evaluate(async () => {
+        const mod = await import("/notes/index.js");
+        await mod.createAndOpenNewNote({ title: "工程名快照" });
+      });
+      await draftPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      assert((await draftPage.locator(".notes-title").inputValue()) === "工程名快照",
+        "project/editor entry should pre-fill the current project name snapshot");
+      await draftPage.locator(".note-editor-root").click();
+      await draftPage.keyboard.type("草稿正文");
+      data = await waitDb(draftPage, (d) => d.notes.length === 0 && d.drafts.length === 1
+        && docOf(d.drafts[0]).title === "工程名快照" && noteText(d.drafts[0]) === "草稿正文",
+        "project-title draft slot");
+      const draftId = data.drafts[0].id;
+      await draftPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "saved");
+
+      await draftPage.reload();
+      await waitSession(draftPage);
+      await goHome(draftPage);
+      await showNotesHome(draftPage);
+      await draftPage.waitForSelector(".notes-drafts .notes-draft-resume");
+      data = await dbAll(draftPage);
+      assert(data.notes.length === 0 && data.drafts.length === 1 && data.tombstones.length === 0,
+        "reload must keep the draft local-only until it is committed");
+      assert((await draftPage.locator(".notes-draft-title").innerText()).trim() === "工程名快照",
+        "recovery banner should show the draft title");
+      assert((await draftPage.locator(".notes-card").count()) === 0,
+        "draft must not appear as a library card");
+      await draftPage.locator(".notes-draft-resume").click();
+      await draftPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      assert((await draftPage.locator(".notes-title").inputValue()) === "工程名快照",
+        "recovered draft should keep its title");
+      await draftPage.waitForFunction(() => (document.querySelector(".note-editor-root")?.innerText || "").includes("草稿正文"));
+      await closeNote(draftPage);
+      const committed = await waitNote(draftPage, draftId,
+        (rec) => rec.title === "工程名快照" && noteText(rec) === "草稿正文", "recovered draft committed");
+      assert(docOf(committed).revision === 1, "recovered draft should commit at revision 1");
+      await waitDb(draftPage, (d) => d.notes.length === 1 && d.drafts.length === 0 && d.tombstones.length === 0,
+        "draft slot cleared after commit");
+      await draftPage.waitForSelector(".notes-card");
+
+      // 6) Discarding from the home banner removes the slot without note or tombstone.
+      await openNewDraft();
+      await draftPage.locator(".notes-title").fill("丢弃我");
+      await draftPage.locator(".note-editor-root").click();
+      await draftPage.keyboard.type("丢弃正文");
+      await waitDb(draftPage, (d) => d.notes.length === 1 && d.drafts.length === 1
+        && noteText(d.drafts[0]) === "丢弃正文", "second draft slot");
+      await draftPage.reload();
+      await waitSession(draftPage);
+      await goHome(draftPage);
+      await showNotesHome(draftPage);
+      await draftPage.waitForSelector(".notes-drafts .notes-draft-discard");
+      await draftPage.locator(".notes-drafts .notes-draft-discard").click();
+      await draftPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await draftPage.locator("#project-action-ok").click();
+      await waitDb(draftPage, (d) => d.notes.length === 1 && d.drafts.length === 0 && d.tombstones.length === 0,
+        "banner discard clears only the draft slot");
+    });
+  } finally {
+    await draftContext.close();
+  }
+
   // --- Seeded context: capacity, future schema, unknown blocks, missing refs ---
   const seedContext = await makeContext(ctx);
   const seedPage = await seedContext.newPage();
@@ -2102,13 +2244,16 @@ export async function run(ctx) {
       await swPage.locator(".notes-title").fill("离线笔记");
       await swPage.locator(".note-editor-root").click();
       await swPage.keyboard.type("离线正文");
-      let db = await waitDb(swPage, (data) => data.notes.length === 1 && noteText(data.notes[0]) === "离线正文", "online note saved");
-      const offlineNoteId = db.notes[0].id;
+      let db = await waitDb(swPage, (data) => data.notes.length === 0 && data.drafts.length === 1
+        && noteText(data.drafts[0]) === "离线正文", "online draft saved");
       await swPage.waitForFunction(() => document.querySelector(".notes-save-status").dataset.state === "saved");
       cached = await cacheList();
       assert(cached.some((entry) => entry.path === "/vendor/lexical.mjs" && entry.cache === precacheName),
         "opening the editor online should write vendor/lexical.mjs into runtime cache");
       await closeNote(swPage);
+      db = await waitDb(swPage, (data) => data.notes.length === 1 && data.drafts.length === 0
+        && noteText(data.notes[0]) === "离线正文", "online note committed on close");
+      const offlineNoteId = db.notes[0].id;
       await swPage.waitForSelector(".notes-card");
 
       await swContext.setOffline(true);
@@ -2160,7 +2305,7 @@ export async function run(ctx) {
   await attachPage(oldPage, ctx, "db-old");
   await attachPage(newPage, ctx, "db-new");
   try {
-    await runStep("notes: IndexedDB v6 blocks v7 with clear error, closes on versionchange for v8", async () => {
+    await runStep("notes: IndexedDB v6 blocks v8 with clear error, closes on versionchange for v9", async () => {
       await oldPage.goto(`${ctx.base}/manifest.webmanifest`);
       const opened = await oldPage.evaluate(() => new Promise((resolve) => {
         const req = indexedDB.open("pixeltool", 6);
@@ -2182,7 +2327,7 @@ export async function run(ctx) {
         const mod = await import("/storage.js");
         try { await mod.listNotes(); return "unexpected ok"; } catch (error) { return `error:${error.message}`; }
       });
-      assert(blocked.startsWith("error:"), `v7 upgrade should be blocked while v6 is open: ${blocked}`);
+      assert(blocked.startsWith("error:"), `v8 upgrade should be blocked while v6 is open: ${blocked}`);
       assert(blocked.includes("阻塞") || blocked.includes("标签页"),
         `blocked message should explain another tab is open: ${blocked}`);
       await oldPage.evaluate(() => { window.__oldDb.close(); });
@@ -2198,20 +2343,20 @@ export async function run(ctx) {
         return { list: list.length, stores };
       });
       assert(retry.list === 0, "retry listNotes should start empty");
-      for (const name of ["notes", "noteSnapshots", "noteTombstones"]) {
-        assert(retry.stores.includes(name), `v7 upgrade missing store ${name}`);
+      for (const name of ["notes", "noteSnapshots", "noteTombstones", "noteDrafts", "noteAssets", "noteIndex"]) {
+        assert(retry.stores.includes(name), `v8 upgrade missing store ${name}`);
       }
-      assert(retry.stores.length === 8, `v7 should have 8 stores: ${retry.stores.join(",")}`);
+      assert(retry.stores.length === 11, `v8 should have 11 stores: ${retry.stores.join(",")}`);
 
       const takeover = await oldPage.evaluate(() => new Promise((resolve) => {
-        const req = indexedDB.open("pixeltool", 8);
+        const req = indexedDB.open("pixeltool", 9);
         let settled = false;
         const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
         req.onsuccess = () => { req.result.close(); finish("opened"); };
         req.onblocked = () => finish("blocked");
         setTimeout(() => finish("timeout"), 2500);
       }));
-      assert(takeover === "opened", `v7 connection should auto-close on versionchange: ${takeover}`);
+      assert(takeover === "opened", `v8 connection should auto-close on versionchange: ${takeover}`);
     });
   } finally {
     await dbContext.close();
@@ -2230,14 +2375,17 @@ export async function run(ctx) {
 
       await backupPage.locator("#projects-new").click();
       await backupPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
-      const db0 = await waitDb(backupPage, (data) => data.notes.length === 1, "backup note created");
-      const mainId = db0.notes[0].id;
       await backupPage.locator(".notes-title").fill("备份笔记");
       await backupPage.locator(".note-editor-root").click();
       await backupPage.keyboard.type("本地正文");
-      const savedMain = await waitNote(backupPage, mainId,
-        (rec) => rec.title === "备份笔记" && noteText(rec) === "本地正文", "backup note saved");
+      const db0 = await waitDb(backupPage, (data) => data.notes.length === 0 && data.drafts.length === 1
+        && docOf(data.drafts[0]).title === "备份笔记" && noteText(data.drafts[0]) === "本地正文",
+        "backup draft saved without a notes row");
+      const mainId = db0.drafts[0].id;
       await closeNote(backupPage);
+      const savedMain = await waitNote(backupPage, mainId,
+        (rec) => rec.title === "备份笔记" && noteText(rec) === "本地正文", "backup note committed");
+      assert(docOf(savedMain).revision === 1, "backup note should commit at revision 1");
       await backupPage.waitForSelector(".notes-card");
       assert((await backupPage.locator(".notes-card").first().innerText()).includes("备份笔记"),
         "saved note should appear on notes home");
@@ -2349,15 +2497,17 @@ export async function run(ctx) {
       await showNotesHome(backupPage);
       await backupPage.locator("#projects-new").click();
       await backupPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
-      const dbNew = await waitDb(backupPage, (data) => data.notes.some((item) => !item.conflict && item.id !== mainId),
-        "new note created before restore");
-      const newId = dbNew.notes.find((item) => !item.conflict && item.id !== mainId).id;
       await backupPage.locator(".notes-title").fill("保留新笔记");
       await backupPage.locator(".note-editor-root").click();
       await backupPage.keyboard.type("不应被覆盖");
-      await waitNote(backupPage, newId, (rec) => rec.title === "保留新笔记" && noteText(rec) === "不应被覆盖",
-        "new note saved before restore");
+      const dbNew = await waitDb(backupPage, (data) => data.notes.every((item) => item.id === mainId || item.conflict)
+        && data.drafts.length === 1 && noteText(data.drafts[0]) === "不应被覆盖",
+        "new note draft saved before restore");
+      const newId = dbNew.drafts[0].id;
+      assert(newId !== mainId, "new draft id should be fresh");
       await closeNote(backupPage);
+      await waitNote(backupPage, newId, (rec) => rec.title === "保留新笔记" && noteText(rec) === "不应被覆盖",
+        "new note committed before restore");
 
       await openSettingsImport(backupPage);
       await backupPage.setInputFiles("#file-input", {
@@ -2403,14 +2553,15 @@ export async function run(ctx) {
       await showNotesHome(syncAPage);
       await syncAPage.locator("#projects-new").click();
       await syncAPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
-      const dbA = await waitDb(syncAPage, (data) => data.notes.length === 1, "sync A note created");
-      const noteId = dbA.notes[0].id;
-      syncNoteId = noteId;
       await syncAPage.locator(".notes-title").fill("同步笔记");
       await syncAPage.locator(".note-editor-root").click();
       await syncAPage.keyboard.type("云端同步正文");
-      await waitNote(syncAPage, noteId, (rec) => noteText(rec) === "云端同步正文", "sync A note saved");
+      const dbA = await waitDb(syncAPage, (data) => data.notes.length === 0 && data.drafts.length === 1
+        && noteText(data.drafts[0]) === "云端同步正文", "sync A draft saved");
+      const noteId = dbA.drafts[0].id;
+      syncNoteId = noteId;
       await closeNote(syncAPage);
+      await waitNote(syncAPage, noteId, (rec) => noteText(rec) === "云端同步正文", "sync A note committed");
 
       await configureFakeGiteeSync(syncAPage);
       const writesBefore = syncBackend.requests.filter((item) => item.method !== "GET" && item.method !== "OPTIONS").length;
@@ -2497,13 +2648,14 @@ export async function run(ctx) {
       await showNotesHome(syncAPage);
       await syncAPage.locator("#projects-new").click();
       await syncAPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
-      const beforeA = await waitDb(syncAPage, (data) => data.notes.filter((item) => !item.conflict && item.id !== syncNoteId).length === 1, "tombstone note created on A");
-      const tombId = beforeA.notes.find((item) => !item.conflict && item.id !== syncNoteId).id;
       await syncAPage.locator(".notes-title").fill("墓碑笔记");
       await syncAPage.locator(".note-editor-root").click();
       await syncAPage.keyboard.type("之后删除");
-      await waitNote(syncAPage, tombId, (rec) => noteText(rec) === "之后删除", "tombstone note saved on A");
+      const beforeA = await waitDb(syncAPage, (data) => data.notes.filter((item) => !item.conflict && item.id !== syncNoteId).length === 0
+        && data.drafts.length === 1 && noteText(data.drafts[0]) === "之后删除", "tombstone draft saved on A");
+      const tombId = beforeA.drafts[0].id;
       await closeNote(syncAPage);
+      await waitNote(syncAPage, tombId, (rec) => noteText(rec) === "之后删除", "tombstone note committed on A");
       await syncAPage.evaluate(() => window.__openSettings("sync"));
       await syncAPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
       await clickSyncAllAndConfirm(syncAPage);

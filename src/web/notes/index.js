@@ -5,7 +5,7 @@
 import { createNotePage } from './note-page.js';
 import { createNotesHome } from './notes-home.js';
 import {
-  buildNewNoteRecord,
+  buildNewNoteDraft,
   deriveExcerpt,
   deriveFallbackTitle,
 } from './note-store.js';
@@ -38,6 +38,7 @@ export function initNotes(nextDeps) {
     store: deps.store,
     host: deps.host,
     onOpenNote: (noteId) => { void openNote(noteId); },
+    onOpenDraft: (draftId) => { void openNoteDraft(draftId); },
     onNewNote: () => { void createAndOpenNewNote(); },
   });
   page = createNotePage({
@@ -91,25 +92,29 @@ export async function closeNotes() {
   return page.close();
 }
 
-export async function createAndOpenNewNote() {
+export async function openNoteDraft(draftId) {
+  if (!initialized || !draftId || !page) return false;
+  const ok = await page.openDraft(draftId);
+  if (ok && home) void home.refresh();
+  return ok;
+}
+
+/**
+ * Every new-note entry starts a local draft: nothing is written to `notes`
+ * until the page closes with effective content. `title` is only passed by
+ * project/editor entries (current project name snapshot); other entries keep
+ * it empty.
+ */
+export async function createAndOpenNewNote({ title = '' } = {}) {
   if (!initialized || !page) return null;
   let built;
   try {
-    built = buildNewNoteRecord(deps.normalize);
+    built = buildNewNoteDraft(deps.normalize, { title: typeof title === 'string' ? title : '' });
   } catch (error) {
     toast((error && error.message) || '新建笔记失败', { kind: 'error' });
     return null;
   }
-  let saved;
-  try {
-    saved = await deps.store.saveNote(built.record, null);
-  } catch (error) {
-    toast(`新建笔记失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
-    return null;
-  }
-  void saved;
-  if (home) await home.refresh();
-  const ok = await page.open(built.doc.id);
+  const ok = await page.openDraft({ id: built.doc.id, doc: built.doc, json: built.json });
   if (ok && home) void home.refresh();
   return ok ? built.doc.id : null;
 }

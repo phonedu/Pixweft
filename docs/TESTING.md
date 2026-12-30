@@ -26,7 +26,7 @@
 
 `npm run check:desktop`（完整桌面门禁）：在静态检查之外运行 `cargo clippy -p pixel-desktop --all-targets -- -D warnings` 与 `cargo test -p pixel-desktop --lib`（含诊断日志行校验、2 MB 轮转最多两份、`read_diag_files` 只保留两个固定文件中的合法行与 `~` 主目录缩写单测，共 16 项）；需要 Windows WebView2 或 Linux webkit2gtk/GTK 开发库。
 
-`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（`core-editor`、`selection-tools`、`home-projects`、`home-wide`、`timeline-animation`、`layers`、`interaction-guards`、`tools-settings`、`settings-mobile`、`typography`、`help-feedback`、`themes-backgrounds`、`canvas-tools`、`panel-capabilities`、`publish`、`ui-fixes`、`metadata-performance`、`notes`）。当前包含 182 项检查（以脚本输出为准；帮助与反馈场景覆盖桌面/390px 诊断开关、脱敏记录、最近记录、可编辑 Markdown 预览、复制、ZIP 导出内容与不含最近记录时的导出、关于页运行日志入口、二次确认清除与其它 localStorage 键隔离；导出场景覆盖署名与溯源总开关关闭后不写水印/元数据/追踪 ID、交付档案仍保留作者许可与 390px 布局；笔记场景 `notes.mjs` 覆盖首页笔记分段与默认工程库、编辑器行内格式/块类型/格式栏与移动主条/链接弹层/输入规则、快照引用与状态/跳转/刷新/删除、复制与单篇及全部 JSON 导出、搜索与重命名、容量/未来 schema/未知块/缺失引用降级、冲突副本与全量备份 v2 往返、IndexedDB v6→v7 升级与笔记同步（fake Gitee）、Service Worker 离线与 Lexical 懒加载缓存、性能预算）。CI 将同一入口按 `E2E_SHARD=1/2`、`E2E_SHARD=2/2` 拆成两个并行作业（各约一半模块、各自启动页面；本地不带该变量时一次跑完全部 182 项）。
+`npm run test:e2e`：先 `build:web`（wasm-pack → `src/web/pkg`），再由入口 `scripts/e2e.mjs` 用 Playwright 浏览器加载 `src/web` 按领域顺序运行端到端验收。共享静态服务/浏览器/路由 mock/夹具/页面 helper 与检查运行器在 `scripts/e2e/harness.mjs`，场景按领域拆在 `scripts/e2e/*.mjs`（`core-editor`、`selection-tools`、`home-projects`、`home-wide`、`timeline-animation`、`layers`、`interaction-guards`、`tools-settings`、`settings-mobile`、`typography`、`help-feedback`、`themes-backgrounds`、`canvas-tools`、`panel-capabilities`、`publish`、`ui-fixes`、`metadata-performance`、`notes`）。当前包含 183 项检查（以脚本输出为准；帮助与反馈场景覆盖桌面/390px 诊断开关、脱敏记录、最近记录、可编辑 Markdown 预览、复制、ZIP 导出内容与不含最近记录时的导出、关于页运行日志入口、二次确认清除与其它 localStorage 键隔离；导出场景覆盖署名与溯源总开关关闭后不写水印/元数据/追踪 ID、交付档案仍保留作者许可与 390px 布局；笔记场景 `notes.mjs` 覆盖首页笔记分段与默认工程库、新建草稿槽与默认标题/有效内容判定（空/仅标点/仅标题/撤销回空丢弃、刷新恢复、不写墓碑）、编辑器行内格式/块类型/格式栏与移动主条/链接弹层/输入规则、快照引用与状态/跳转/刷新/删除、复制与单篇及全部 JSON 导出、搜索与重命名、容量/未来 schema/未知块/缺失引用降级、冲突副本与全量备份 v2 往返、IndexedDB v6→v8 升级与笔记同步（fake Gitee）、Service Worker 离线与 Lexical 懒加载缓存、性能预算）。CI 将同一入口按 `E2E_SHARD=1/2`、`E2E_SHARD=2/2` 拆成两个并行作业（各约一半模块、各自启动页面；本地不带该变量时一次跑完全部 183 项）。
 
 `npm run check:full` = `check` + `test:e2e`。门禁红即停；未执行的门禁不得写成通过。
 
@@ -34,7 +34,7 @@
 
 | 层级 | 内容 | 位置 |
 |---|---|---|
-| 单元测试 | 文档模型、命令、撤销、选区、格式版本/上限、渲染、工具、同步（决策表/v2 状态迁移/冲突与守卫/fake provider；见 [SYNC.md](SYNC.md)）；`layer.merge_down`/`layer.flatten` 覆盖 wire id/版本钉住、直接 `Editor::dispatch` 合成与单步 undo/redo、失败不改哈希/revision，`pixel-wasm` 覆盖 Session 全语义与回滚；`pixel-notes` 覆盖 NoteDoc v2 归一化、校验、键序与 v1→v2 迁移 | `src/crates/*`、`scripts/*.test.mjs` |
+| 单元测试 | 文档模型、命令、撤销、选区、格式版本/上限、渲染、工具、同步（决策表/v2 状态迁移/冲突与守卫/fake provider；见 [SYNC.md](SYNC.md)）；`layer.merge_down`/`layer.flatten` 覆盖 wire id/版本钉住、直接 `Editor::dispatch` 合成与单步 undo/redo、失败不改哈希/revision，`pixel-wasm` 覆盖 Session 全语义与回滚；`pixel-notes` 覆盖 NoteDoc v2 归一化、校验、键序与 v1→v2 迁移；`notes-draft.test.mjs` 覆盖草稿有效内容判定、默认标题、提交戳与草稿槽写入 | `src/crates/*`、`scripts/*.test.mjs` |
 | 回放测试 | 命令序列→文档哈希一致、撤销/重做一致性 | `pixel-core/tests/replay.rs` |
 | 图像/Golden | 合成、混合模式、缩放、PNG/动画导出、精灵表（通用/Aseprite Hash/Array、padding/extrude、帧名模板与非法输入）、缩略图与局部脏区一致性；笔记 NoteDoc v2 金样（规范化幂等、迁移、降级占位、未来版本只读） | `pixel-render`/`pixel-io`/`pixel-wasm`/`pixel-notes` 测试 |
 | 格式往返/畸形 | `.pxproj`/PNG 往返、未知字段/资源、截断/炸弹/路径穿越/超限拒绝；笔记 NoteDoc v2 规范化/迁移与未来 schema 只读原样保留 | `pixel-io`、`pixel-wasm`、`pixel-notes`、e2e |

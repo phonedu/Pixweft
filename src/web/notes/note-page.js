@@ -6,6 +6,8 @@ import {
   createNoteStore,
   deriveExcerpt,
   deriveFallbackTitle,
+  hasEffectiveContent,
+  buildCommittedNoteRecord,
 } from './note-store.js';
 import {
   createSnapshotManager,
@@ -217,6 +219,9 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       if (!state || state.readOnly) return;
       const open = dom.moreMenu.hidden;
       closeBlockMenu();
+      const duplicate = dom.moreButtons.duplicate;
+      duplicate.disabled = Boolean(state.draft);
+      duplicate.title = state.draft ? '返回保存后可复制' : '';
       dom.moreMenu.hidden = !open;
       dom.more.setAttribute('aria-expanded', String(open));
       if (open) dom.moreButtons.rename.focus();
@@ -927,6 +932,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   // --- Duplicate / export / delete ---
   async function duplicateCurrentNote() {
     if (!state || state.readOnly || !state.noteStore) return;
+    if (state.draft) {
+      toast('草稿返回保存后才能复制', { kind: 'info' });
+      return;
+    }
     const token = seq;
     const saved = await state.noteStore.flush();
     if (!saved || token !== seq || !state) return;
@@ -1002,19 +1011,33 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     if (!state || !state.noteStore) return;
     const saved = await state.noteStore.flush();
     if (!saved) return;
-    const rec = await store.loadNote(state.noteId);
-    if (!rec) return;
     let doc;
-    try {
-      doc = JSON.parse(rec.doc);
-    } catch {
-      toast('笔记数据无法解析，导出失败', { kind: 'error' });
-      return;
+    let exportId = state.noteId;
+    if (state.draft) {
+      const draft = await store.loadNoteDraft(state.noteId);
+      let source = draft && typeof draft.doc === 'string' ? draft.doc : null;
+      if (!source && state.adapter) source = JSON.stringify(state.adapter.getDoc());
+      if (!source) return;
+      try {
+        doc = JSON.parse(normalize(source).json);
+      } catch {
+        toast('草稿数据无法解析，导出失败', { kind: 'error' });
+        return;
+      }
+    } else {
+      const rec = await store.loadNote(state.noteId);
+      if (!rec) return;
+      try {
+        doc = JSON.parse(rec.doc);
+      } catch {
+        toast('笔记数据无法解析，导出失败', { kind: 'error' });
+        return;
+      }
     }
     const bytes = new TextEncoder().encode(JSON.stringify(doc, null, 2));
     let ok = false;
     try {
-      ok = await host.saveBytes(bytes, `${rec.id}.json`, 'application/json');
+      ok = await host.saveBytes(bytes, `${exportId}.json`, 'application/json');
     } catch {
       ok = false;
     }
@@ -1024,6 +1047,19 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
 
   async function deleteCurrentNote() {
     if (!state || state.readOnly) return;
+    if (state.draft) {
+      const okDraft = await host.confirm({
+        title: '丢弃草稿',
+        message: '丢弃这篇尚未保存的草稿？',
+        confirmLabel: '丢弃',
+        danger: true,
+      });
+      if (!okDraft || !state) return;
+      const draftId = state.noteId;
+      await discardDraftStorage(draftId);
+      await finishClose({ skipFlush: true, revealList: true, toastMessage: '已丢弃草稿' });
+      return;
+    }
     const titleText = (state.noteStore.getMeta().title || '').trim() || '未命名笔记';
     const ok = await host.confirm({
       title: '删除笔记',
@@ -1087,44 +1123,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   }
 
   // --- Open / close ---
-  async function open(noteId) {
-    if (!noteId) return false;
-    if (state) {
-      const closed = await close();
-      if (!closed) return false;
-    }
-    if (!layer) {
-      toast('笔记页面容器缺失', { kind: 'error' });
-      return false;
-    }
-    const mySeq = ++seq;
-    let record;
-    try {
-      record = await store.loadNote(noteId);
-    } catch (error) {
-      toast((error && error.message) || '无法读取笔记', { kind: 'error' });
-      return false;
-    }
-    if (!record || !record.doc) {
-      toast('笔记不存在或已删除', { kind: 'error' });
-      return false;
-    }
-    let normalized;
-    try {
-      normalized = normalize(record.doc);
-    } catch (error) {
-      toast((error && error.message) || '笔记数据损坏，无法打开', { kind: 'error' });
-      return false;
-    }
-    if (mySeq !== seq) return false;
-    let doc;
-    try {
-      doc = JSON.parse(normalized.json);
-    } catch {
-      toast('笔记数据损坏，无法打开', { kind: 'error' });
-      return false;
-    }
-
+  async function mount(noteId, record, doc, normalized, { draft = false, mySeq }) {
     buildDom();
     if (chip) chip.hidden = true;
     dom.moreMenu.hidden = true;
@@ -1145,13 +1144,15 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.editorScroll.hidden = false;
     dom.title.value = doc.title || '';
 
-    const isConflict = Boolean(record.conflict);
+    const isConflict = !draft && Boolean(record.conflict);
     state = {
       open: true,
       noteId: isConflict ? record.id : doc.id,
       record,
       doc,
-      readOnly: Boolean(normalized.readOnly || isConflict),
+      draft: Boolean(draft),
+      draftId: draft ? doc.id : null,
+      readOnly: Boolean(!draft && (normalized.readOnly || isConflict)),
       conflict: isConflict,
       manager: null,
       refArchive: new Map(),
@@ -1217,6 +1218,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       initialRecord: record,
       initialDoc: doc,
       readOnly: false,
+      draft: Boolean(draft),
       onSaved: handleSaved,
       onStatus: (info) => paintStatus(info),
     });
@@ -1255,6 +1257,135 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     return true;
   }
 
+  async function open(noteId) {
+    if (!noteId) return false;
+    if (state) {
+      const closed = await close();
+      if (!closed) return false;
+    }
+    if (!layer) {
+      toast('笔记页面容器缺失', { kind: 'error' });
+      return false;
+    }
+    const mySeq = ++seq;
+    let record;
+    try {
+      record = await store.loadNote(noteId);
+    } catch (error) {
+      toast((error && error.message) || '无法读取笔记', { kind: 'error' });
+      return false;
+    }
+    if (!record || !record.doc) {
+      toast('笔记不存在或已删除', { kind: 'error' });
+      return false;
+    }
+    let normalized;
+    try {
+      normalized = normalize(record.doc);
+    } catch (error) {
+      toast((error && error.message) || '笔记数据损坏，无法打开', { kind: 'error' });
+      return false;
+    }
+    if (mySeq !== seq) return false;
+    let doc;
+    try {
+      doc = JSON.parse(normalized.json);
+    } catch {
+      toast('笔记数据损坏，无法打开', { kind: 'error' });
+      return false;
+    }
+    return mount(noteId, record, doc, normalized, { draft: false, mySeq });
+  }
+
+  async function openDraft(draftOrId) {
+    if (!draftOrId) return false;
+    if (state) {
+      const closed = await close();
+      if (!closed) return false;
+    }
+    if (!layer) {
+      toast('笔记页面容器缺失', { kind: 'error' });
+      return false;
+    }
+    const mySeq = ++seq;
+    let draft = draftOrId;
+    if (typeof draftOrId === 'string') {
+      try {
+        draft = await store.loadNoteDraft(draftOrId);
+      } catch (error) {
+        toast((error && error.message) || '无法读取草稿', { kind: 'error' });
+        return false;
+      }
+    }
+    if (!draft || (typeof draft.doc !== 'string' && typeof draft.json !== 'string')) {
+      toast('草稿不存在或已丢弃', { kind: 'error' });
+      return false;
+    }
+    const source = typeof draft.json === 'string' ? draft.json : draft.doc;
+    let normalized;
+    try {
+      normalized = normalize(source);
+    } catch (error) {
+      toast((error && error.message) || '草稿数据损坏，无法打开', { kind: 'error' });
+      return false;
+    }
+    if (normalized.readOnly) {
+      toast('草稿版本不受支持，无法打开', { kind: 'error' });
+      return false;
+    }
+    let doc;
+    try {
+      doc = JSON.parse(normalized.json);
+    } catch {
+      toast('草稿数据损坏，无法打开', { kind: 'error' });
+      return false;
+    }
+    if (mySeq !== seq) return false;
+    const record = {
+      id: draft.id || doc.id,
+      title: doc.title,
+      createdAt: Number(draft.createdAt ?? doc.createdAt) || Date.now(),
+      updatedAt: Number(draft.updatedAt ?? doc.updatedAt) || Date.now(),
+      doc: normalized.json,
+    };
+    return mount(record.id, record, doc, normalized, { draft: true, mySeq });
+  }
+
+  async function discardDraftStorage(noteId) {
+    if (!noteId) return;
+    try { await store.removeNoteDraft?.(noteId); } catch { /* best effort */ }
+    try { await store.removeNoteSnapshotsByNote?.(noteId); } catch { /* best effort */ }
+  }
+
+  async function finalizeDraft(current) {
+    let liveDoc = null;
+    try { liveDoc = current.adapter ? current.adapter.getDoc() : null; } catch { liveDoc = null; }
+    if (!liveDoc) liveDoc = current.doc;
+    if (current.noteStore) {
+      const meta = current.noteStore.getMeta();
+      liveDoc = { ...liveDoc, title: meta.title };
+    }
+    if (!hasEffectiveContent(liveDoc)) {
+      await discardDraftStorage(current.noteId);
+      return true;
+    }
+    let built;
+    try {
+      built = buildCommittedNoteRecord(liveDoc, normalize, Date.now());
+    } catch (error) {
+      toast((error && error.message) || '笔记校验失败', { kind: 'error' });
+      return false;
+    }
+    try {
+      await store.saveNote(built.record, 'absent');
+    } catch (error) {
+      toast(`保存失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return false;
+    }
+    try { await store.removeNoteDraft?.(current.noteId); } catch { /* best effort */ }
+    return true;
+  }
+
   function flush() {
     if (!state || !state.noteStore) return Promise.resolve(true);
     return state.noteStore.flush();
@@ -1263,6 +1394,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   async function finishClose({ skipFlush = false, revealList = false, toastMessage = '' } = {}) {
     const current = state;
     if (!current) return true;
+    let abandoned = false;
     if (!skipFlush && current.noteStore) {
       const ok = await current.noteStore.flush();
       if (!ok) {
@@ -1273,10 +1405,20 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
           danger: true,
         });
         if (!abandon) return false;
+        abandoned = true;
       }
     }
     // State may have changed while waiting for flush/confirm.
     if (state !== current) return false;
+    if (current.draft && !skipFlush) {
+      if (abandoned) {
+        await discardDraftStorage(current.noteId);
+      } else {
+        const done = await finalizeDraft(current);
+        if (!done) return false;
+      }
+      if (state !== current) return false;
+    }
     state = null;
     seq += 1;
     try { current.adapter?.destroy?.(); } catch { /* ignore */ }
@@ -1323,6 +1465,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
 
   return {
     open,
+    openDraft,
     close,
     flush,
     isOpen: () => Boolean(state && state.open),
@@ -1330,7 +1473,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     insertCanvasSnapshot: (kind = 'frame') => insertSnapshotKind(kind),
     refocus: () => { if (state && state.adapter) state.adapter.refocus(); },
     syncDirtyIds: () => {
-      if (!state || state.readOnly || state.conflict || !state.noteStore) return [];
+      if (!state || state.draft || state.readOnly || state.conflict || !state.noteStore) return [];
       const dirty = state.noteStore.isDirty() || state.noteStore.isSaving();
       return dirty ? [state.noteId] : [];
     },

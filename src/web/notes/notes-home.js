@@ -3,6 +3,7 @@
 // project view is parked (hidden) while the notes segment is active.
 
 import { el } from './notes-ui.js';
+import { deriveExcerpt, deriveFallbackTitle } from './note-store.js';
 
 const TAB_KEY = 'pixweft:notes:tab';
 const SORT_KEY = 'pixweft:notes:sort';
@@ -98,9 +99,10 @@ function displayTitle(rec) {
  * @param {object} deps.store
  * @param {object} deps.host
  * @param {(noteId: string) => void} deps.onOpenNote
+ * @param {(draftId: string) => void} deps.onOpenDraft
  * @param {() => void} deps.onNewNote
  */
-export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
+export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNote }) {
   const dialog = document.getElementById('projects-dialog');
   const homeLib = document.getElementById('home-lib');
   const notesView = document.getElementById('notes-home-view');
@@ -125,6 +127,7 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
   let notesSearch = '';
   let notesSort = readStoredSort();
   let records = [];
+  let drafts = [];
   let notesError = null;
   let viewFilterProjectId = null;
   let projectParked = null;
@@ -451,11 +454,17 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
     notesError = null;
     try {
       const list = await store.listNotes();
+      let draftList = [];
+      if (typeof store.listNoteDrafts === 'function') {
+        try { draftList = await store.listNoteDrafts(); } catch { draftList = []; }
+      }
       if (token !== refreshToken) return;
       records = Array.isArray(list) ? list : [];
+      drafts = Array.isArray(draftList) ? draftList : [];
     } catch (error) {
       if (token !== refreshToken) return;
       records = [];
+      drafts = [];
       notesError = (error && error.message) || '读取本地笔记失败';
     } finally {
       if (token === refreshToken) refreshing = false;
@@ -497,10 +506,71 @@ export function createNotesHome({ store, host, onOpenNote, onNewNote }) {
 
   let paintSeq = 0;
 
+  function draftDisplay(rec) {
+    let doc = null;
+    try { doc = JSON.parse(rec.doc); } catch { doc = null; }
+    const title = (doc && typeof doc.title === 'string' ? doc.title.trim() : '')
+      || deriveFallbackTitle(doc)
+      || '未命名草稿';
+    return { title, excerpt: deriveExcerpt(doc) };
+  }
+
+  function buildDraftsBanner() {
+    const wrap = el('div', 'notes-drafts');
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', '未完成的草稿');
+    wrap.appendChild(el('div', 'notes-drafts-head', '未完成的草稿'));
+    for (const rec of drafts) {
+      if (!rec || !rec.id) continue;
+      const info = draftDisplay(rec);
+      const row = el('div', 'notes-draft-row');
+      const main = el('div', 'notes-draft-main');
+      main.appendChild(el('div', 'notes-draft-title', info.title));
+      if (info.excerpt) main.appendChild(el('div', 'notes-draft-excerpt', info.excerpt));
+      const actions = el('div', 'notes-draft-actions');
+      const resume = el('button', 'notes-btn notes-draft-resume', '继续编辑');
+      resume.type = 'button';
+      resume.setAttribute('aria-label', `继续编辑草稿：${info.title}`);
+      resume.addEventListener('click', () => {
+        if (typeof onOpenDraft === 'function') onOpenDraft(rec.id);
+      });
+      const discard = el('button', 'notes-btn notes-draft-discard', '丢弃');
+      discard.type = 'button';
+      discard.setAttribute('aria-label', `丢弃草稿：${info.title}`);
+      discard.addEventListener('click', () => { void discardDraft(rec.id, info.title); });
+      actions.append(resume, discard);
+      row.append(main, actions);
+      wrap.appendChild(row);
+    }
+    return wrap;
+  }
+
+  async function discardDraft(draftId, title) {
+    let ok = true;
+    if (host && typeof host.confirm === 'function') {
+      ok = await host.confirm({
+        title: '丢弃草稿',
+        message: `丢弃未完成的草稿「${title}」？`,
+        confirmLabel: '丢弃',
+        danger: true,
+      });
+    }
+    if (!ok) return;
+    try {
+      await store.removeNoteDraft?.(draftId);
+      await store.removeNoteSnapshotsByNote?.(draftId);
+    } catch (error) {
+      toast(`丢弃草稿失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return;
+    }
+    void refresh();
+  }
+
   function paintNotesList() {
     if (!notesView || !active) return;
     const my = ++paintSeq;
     notesView.replaceChildren();
+    if (drafts.length) notesView.appendChild(buildDraftsBanner());
     const list = filteredSortedRecords();
     if (countEl) countEl.textContent = String(list.length);
     if (notesError) {

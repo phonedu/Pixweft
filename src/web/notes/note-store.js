@@ -21,6 +21,9 @@ function topLevelExtras(doc) {
 }
 
 const TEXT_BLOCK_TYPES = new Set(['text', 'heading', 'list', 'todo', 'quote', 'code']);
+// Effective-content rule: letters, numbers and symbols (including emoji) count;
+// whitespace, controls, zero-width/format chars and punctuation do not.
+const MEANINGFUL_CHAR_RE = /[\p{L}\p{N}\p{S}]/u;
 
 function blockPlainText(block) {
   if (!block || typeof block !== 'object') return '';
@@ -53,13 +56,33 @@ export function deriveFallbackTitle(doc) {
   return '';
 }
 
+/**
+ * Whether a NoteDoc has effective content for a new-note draft. The title is
+ * deliberately ignored. Text blocks need at least one letter/number/symbol;
+ * snapshot/image/unknown blocks count on their own; divider and empty text
+ * blocks do not.
+ */
+export function hasEffectiveContent(doc) {
+  const blocks = Array.isArray(doc?.blocks) ? doc.blocks : [];
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue;
+    if (TEXT_BLOCK_TYPES.has(block.type)) {
+      if (MEANINGFUL_CHAR_RE.test(blockPlainText(block))) return true;
+      continue;
+    }
+    if (block.type === 'divider') continue;
+    return true;
+  }
+  return false;
+}
+
 /** Fresh NoteDoc v2 before normalization. Caller passes the host normalize port. */
-export function createEmptyNoteDoc(now = Date.now()) {
+export function createEmptyNoteDoc(now = Date.now(), title = '') {
   return {
     format: 'pixweft-note',
     schemaVersion: 2,
     id: crypto.randomUUID(),
-    title: '',
+    title: typeof title === 'string' ? title : '',
     revision: 1,
     createdAt: now,
     updatedAt: now,
@@ -69,13 +92,51 @@ export function createEmptyNoteDoc(now = Date.now()) {
 }
 
 /**
+ * Build and normalize a brand-new draft document without touching IndexedDB.
+ * `title` is only pre-filled by project/editor entry points; other entries
+ * leave it empty. Returns `{ doc, json }`.
+ */
+export function buildNewNoteDraft(normalize, { title = '', now = Date.now() } = {}) {
+  const base = createEmptyNoteDoc(now, title);
+  const normalized = normalize(JSON.stringify(base));
+  const doc = JSON.parse(normalized.json);
+  return { doc, json: normalized.json };
+}
+
+/** Build a final notes row for a committed draft (revision 1, fresh stamps). */
+export function buildCommittedNoteRecord(doc, normalize, now = Date.now()) {
+  const base = {
+    ...doc,
+    format: 'pixweft-note',
+    schemaVersion: 2,
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const normalized = normalize(JSON.stringify(base));
+  const outDoc = JSON.parse(normalized.json);
+  return {
+    doc: outDoc,
+    record: {
+      id: outDoc.id,
+      title: outDoc.title,
+      excerpt: deriveExcerpt(outDoc),
+      fallbackTitle: deriveFallbackTitle(outDoc),
+      createdAt: outDoc.createdAt,
+      updatedAt: outDoc.updatedAt,
+      refs: outDoc.refs,
+      doc: normalized.json,
+    },
+  };
+}
+
+/**
  * Build and normalize a brand-new note record without touching IndexedDB.
  * Returns `{ record, doc }`.
  */
-export function buildNewNoteRecord(normalize, now = Date.now()) {
-  const base = createEmptyNoteDoc(now);
-  const normalized = normalize(JSON.stringify(base));
-  const doc = JSON.parse(normalized.json);
+export function buildNewNoteRecord(normalize, now = Date.now(), title = '') {
+  const built = buildNewNoteDraft(normalize, { title, now });
+  const doc = built.doc;
   return {
     doc,
     record: {
@@ -86,7 +147,7 @@ export function buildNewNoteRecord(normalize, now = Date.now()) {
       createdAt: doc.createdAt,
       updatedAt: doc.updatedAt,
       refs: doc.refs,
-      doc: normalized.json,
+      doc: built.json,
     },
   };
 }
@@ -113,6 +174,7 @@ export function createNoteStore({
   initialRecord,
   initialDoc,
   readOnly = false,
+  draft = false,
   onSaved = null,
   onStatus = null,
 }) {
@@ -158,13 +220,22 @@ export function createNoteStore({
   const performOne = async () => {
     setStatus('saving');
     const base = buildDoc();
-    const raw = {
-      ...meta.extra,
-      ...base,
-      title: meta.title,
-      revision: meta.revision + 1,
-      updatedAt: Math.max(Date.now(), meta.updatedAt + 1),
-    };
+    const raw = draft
+      ? {
+        ...meta.extra,
+        ...base,
+        title: meta.title,
+        revision: 1,
+        createdAt: meta.createdAt,
+        updatedAt: Math.max(Date.now(), meta.updatedAt + 1),
+      }
+      : {
+        ...meta.extra,
+        ...base,
+        title: meta.title,
+        revision: meta.revision + 1,
+        updatedAt: Math.max(Date.now(), meta.updatedAt + 1),
+      };
     let normalized;
     try {
       normalized = normalize(JSON.stringify(raw));
@@ -202,14 +273,25 @@ export function createNoteStore({
     meta.extra = topLevelExtras(doc);
 
     try {
-      const saved = await store.saveNote(record, meta.updatedAt);
-      if (typeof saved === 'number' && Number.isFinite(saved)) {
-        doc.updatedAt = saved;
-        meta.updatedAt = saved;
-      } else {
+      if (draft) {
+        await store.saveNoteDraft({
+          id: doc.id,
+          doc: normalized.json,
+          createdAt: meta.createdAt,
+          updatedAt: doc.updatedAt,
+          savedAt: Date.now(),
+        });
         meta.updatedAt = doc.updatedAt;
+      } else {
+        const saved = await store.saveNote(record, meta.updatedAt);
+        if (typeof saved === 'number' && Number.isFinite(saved)) {
+          doc.updatedAt = saved;
+          meta.updatedAt = saved;
+        } else {
+          meta.updatedAt = doc.updatedAt;
+        }
       }
-      meta.revision = doc.revision;
+      meta.revision = draft ? 1 : doc.revision;
       meta.title = doc.title;
       if (typeof onSaved === 'function') onSaved(doc);
       return true;
@@ -357,6 +439,7 @@ export function createNoteStore({
     setComposing,
     flush,
     dispose,
+    isDraft: () => Boolean(draft),
     isDirty: () => dirty,
     isSaving: () => Boolean(saving),
     getStatus: () => ({ status, error: lastError, meta: { ...meta } }),

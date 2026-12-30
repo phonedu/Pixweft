@@ -81,6 +81,68 @@
   align-content: start;
 }
 
+.notes-drafts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background: var(--surface-panel);
+}
+
+.notes-drafts-head {
+  color: var(--text-secondary);
+  font-size: var(--font-12);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-ui);
+}
+
+.notes-draft-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+}
+
+.notes-draft-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notes-draft-title {
+  color: var(--text-primary);
+  font-size: var(--font-14);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes-draft-excerpt {
+  color: var(--text-tertiary);
+  font-size: var(--font-12);
+  line-height: var(--leading-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes-draft-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-8);
+}
+
+.notes-draft-discard {
+  color: var(--status-danger-text);
+}
+
 .notes-card {
   display: flex;
   flex-direction: column;

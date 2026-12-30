@@ -4,7 +4,7 @@
 // Cloudflare Worker) can be dropped in by implementing the same four methods.
 
 const DB_NAME = 'pixeltool';
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 const STORE = 'projects';
 const META = 'projectMeta';
 const SNAPSHOTS = 'snapshots';
@@ -13,6 +13,9 @@ const THEME_ASSETS = 'themeAssets';
 const NOTES = 'notes';
 const NOTE_SNAPSHOTS = 'noteSnapshots';
 const NOTE_TOMBSTONES = 'noteTombstones';
+const NOTE_DRAFTS = 'noteDrafts';
+const NOTE_ASSETS = 'noteAssets';
+const NOTE_INDEX = 'noteIndex';
 const SNAPSHOT_SLOTS = 3;
 /// Snapshots are a fallback; do not triple the quota for very large projects.
 const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
@@ -52,6 +55,19 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains(NOTE_TOMBSTONES)) {
         db.createObjectStore(NOTE_TOMBSTONES, { keyPath: 'noteId' });
+      }
+      // v8: local-only draft slots for new notes (never listed/synced/backed up).
+      // `noteAssets` (content-addressed by sha256) and `noteIndex` (derived,
+      // keyed by noteId) are created in the same migration so M2 asset/index
+      // tasks share one DB version bump.
+      if (!db.objectStoreNames.contains(NOTE_DRAFTS)) {
+        db.createObjectStore(NOTE_DRAFTS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(NOTE_ASSETS)) {
+        db.createObjectStore(NOTE_ASSETS, { keyPath: 'sha256' });
+      }
+      if (!db.objectStoreNames.contains(NOTE_INDEX)) {
+        db.createObjectStore(NOTE_INDEX, { keyPath: 'noteId' });
       }
       if ((event.oldVersion || 0) < 3 && db.objectStoreNames.contains(STORE)) {
         const tx = req.transaction;
@@ -773,6 +789,32 @@ export async function saveNoteTombstone(tombstone) {
 export async function removeNoteTombstone(noteId) {
   if (!noteId) return;
   await run(NOTE_TOMBSTONES, 'readwrite', (store) => store.delete(noteId));
+}
+
+// ---------- local note drafts (v8) ----------
+// A newly created note stays here until the editor closes with effective
+// content. Draft rows are local-only: never listed, synced, backed up or
+// tombstoned.
+
+export async function listNoteDrafts() {
+  const all = (await run(NOTE_DRAFTS, 'readonly', (store) => store.getAll())) || [];
+  return all.slice().sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0));
+}
+
+export async function loadNoteDraft(id) {
+  if (!id) return null;
+  return (await run(NOTE_DRAFTS, 'readonly', (store) => store.get(id))) || null;
+}
+
+export async function saveNoteDraft(draft) {
+  if (!draft || !draft.id || typeof draft.doc !== 'string') throw new Error('草稿缺少 id 或文档');
+  await run(NOTE_DRAFTS, 'readwrite', (store) => store.put(draft));
+  return draft;
+}
+
+export async function removeNoteDraft(id) {
+  if (!id) return;
+  await run(NOTE_DRAFTS, 'readwrite', (store) => store.delete(id));
 }
 
 // ---------- derived note snapshot thumbnails ----------
