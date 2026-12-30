@@ -82,10 +82,10 @@ function dbAll(page) {
       const names = [...db.objectStoreNames];
       if (!names.includes("notes")) {
         db.close();
-        resolve({ version: db.version, notes: [], snaps: [], tombstones: [], drafts: [], projects: [] });
+        resolve({ version: db.version, notes: [], snaps: [], tombstones: [], drafts: [], assets: [], projects: [] });
         return;
       }
-      const wanted = ["notes", "noteSnapshots", "noteTombstones", "noteDrafts", "projects"].filter((name) => names.includes(name));
+      const wanted = ["notes", "noteSnapshots", "noteTombstones", "noteDrafts", "noteAssets", "projects"].filter((name) => names.includes(name));
       const tx = db.transaction(wanted, "readonly");
       const reqs = {};
       for (const name of wanted) reqs[name] = tx.objectStore(name).getAll();
@@ -94,11 +94,20 @@ function dbAll(page) {
         const snaps = reqs.noteSnapshots ? reqs.noteSnapshots.result : [];
         const tombstones = reqs.noteTombstones ? reqs.noteTombstones.result : [];
         const drafts = reqs.noteDrafts ? reqs.noteDrafts.result : [];
+        const assets = (reqs.noteAssets ? reqs.noteAssets.result : []).map((rec) => ({
+          sha256: rec.sha256,
+          mime: rec.mime,
+          bytes: rec.bytes,
+          width: rec.width,
+          height: rec.height,
+          name: rec.name,
+          dataLength: rec.data ? (rec.data.byteLength ?? rec.data.length ?? 0) : 0,
+        }));
         const projects = (reqs.projects ? reqs.projects.result : []).map((rec) => ({
           id: rec.id, name: rec.name, updatedAt: rec.updatedAt,
         }));
         db.close();
-        resolve({ version: db.version, notes, snaps, tombstones, drafts, projects, stores: names });
+        resolve({ version: db.version, notes, snaps, tombstones, drafts, assets, projects, stores: names });
       };
       tx.onerror = () => reject(tx.error);
     };
@@ -1033,7 +1042,7 @@ export async function run(ctx) {
           };
         });
         assert(touchMenuInfo.keys.join(",") === "text,h1,h2,h3,bullet,ordered,todo,quote,code,divider"
-          && touchMenuInfo.insertKinds.join(",") === "frame,layer" && touchMenuInfo.insertLabel === "在下方插入"
+          && touchMenuInfo.insertKinds.join(",") === "frame,layer,image" && touchMenuInfo.insertLabel === "在下方插入"
           && touchMenuInfo.hasDelete,
           `mobile block menu should carry block types, insert entries and delete: ${JSON.stringify(touchMenuInfo)}`);
         assert(touchMenuInfo.editorFocused, `opening the mobile block menu should keep editor focus and keyboard: ${JSON.stringify(touchMenuInfo)}`);
@@ -1144,7 +1153,7 @@ export async function run(ctx) {
           && docOf(item).blocks[0]?.type === "heading" && docOf(item).blocks[0]?.level === 2),
           "mobile block panel converts draft to heading 2");
 
-        // Insert panel only carries insertable objects (snapshots); no list/block duplicates.
+        // Insert panel only carries insertable objects (snapshots + image); no list/block duplicates.
         await mpage.locator('.notes-mobile-bar [data-mobilepanel="insert"]').tap();
         await mpage.waitForSelector(".notes-mobile-panel:not([hidden])");
         const insertInfo = await mpage.evaluate(() => {
@@ -1155,6 +1164,7 @@ export async function run(ctx) {
           return {
             hasFrame: Boolean(document.querySelector('[data-mobileinsert="snapshot-frame"]')),
             hasLayer: Boolean(document.querySelector('[data-mobileinsert="snapshot-layer"]')),
+            hasImage: Boolean(document.querySelector('[data-mobileinsert="image"]')),
             blockCount: panelEl.querySelectorAll("[data-mobile-block]").length,
             panelBottom: panel.bottom,
             barTop: bar.top,
@@ -1170,13 +1180,14 @@ export async function run(ctx) {
             }),
           };
         });
-        assert(insertInfo.hasFrame && insertInfo.hasLayer && insertInfo.blockCount === 0 && insertInfo.count === 2,
-          `mobile insert panel should only carry snapshots: ${JSON.stringify(insertInfo)}`);
+        assert(insertInfo.hasFrame && insertInfo.hasLayer && insertInfo.hasImage
+          && insertInfo.blockCount === 0 && insertInfo.count === 3,
+          `mobile insert panel should only carry snapshots and image: ${JSON.stringify(insertInfo)}`);
         assert(insertInfo.panelBottom <= insertInfo.barTop + 1
           && insertInfo.rects.every((rect) => rect.w >= 44 && rect.h >= 44) && insertInfo.scrollOverflow <= 1,
           `insert panel keys should be at least 44x44 above the bar without horizontal overflow: ${JSON.stringify(insertInfo)}`);
         assert(insertInfo.labels === 0 && insertInfo.texts.every((text) => text === "")
-          && insertInfo.aria.join(",") === "画布快照,图层快照" && insertInfo.icons.every((count) => count === 1),
+          && insertInfo.aria.join(",") === "画布快照,图层快照,图片" && insertInfo.icons.every((count) => count === 1),
           `insert panel should be icon-only with Chinese aria labels: ${JSON.stringify(insertInfo)}`);
         const headBox = await mpage.locator(".notes-head").boundingBox();
         await mpage.touchscreen.tap(headBox.x + headBox.width / 2, headBox.y + 12);
@@ -1855,6 +1866,186 @@ export async function run(ctx) {
     });
   } finally {
     await draftContext.close();
+  }
+
+  // --- Image assets: insert/paste/dedupe/oversize/missing/quota/GC ---
+  const imageContext = await makeContext(ctx);
+  const imgPage = await imageContext.newPage();
+  await attachPage(imgPage, ctx, "image");
+  try {
+    await runStep("notes: image assets insert, paste, dedupe, reject oversize/unsupported, placeholders, quota degrade and GC", async () => {
+      const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const TINY_PNG = Buffer.from(PNG_B64, "base64");
+      const TINY_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x06, 0x00, 0x08, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
+
+      await imgPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(imgPage);
+      await goHome(imgPage);
+      await showNotesHome(imgPage);
+      await imgPage.locator("#projects-new").click();
+      await imgPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      await imgPage.locator(".notes-title").fill("图片笔记");
+      await imgPage.locator(".note-editor-root").click();
+      await imgPage.keyboard.type("图");
+      // Wait for the block tools and open the insert menu, then pick a file.
+      await imgPage.waitForSelector(".notes-blocktools:not([hidden])");
+      await imgPage.locator(".notes-tool-add").click();
+      await imgPage.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="image"]');
+      const chooserPromise = imgPage.waitForEvent("filechooser");
+      await imgPage.locator('.notes-block-menu [data-blockact="insert"][data-kind="image"]').click();
+      const chooser = await chooserPromise;
+      await chooser.setFiles({ name: "pixel.png", mimeType: "image/png", buffer: TINY_PNG });
+      await imgPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      await imgPage.waitForFunction(() => {
+        const img = document.querySelector(".notes-image-img");
+        return Boolean(img && img.complete && img.naturalWidth === 1 && img.naturalHeight === 1);
+      });
+      let data = await waitDb(imgPage, (d) => d.drafts.length === 1
+        && docOf(d.drafts[0]).blocks.some((block) => block.type === "image"), "image block saved in draft");
+      const draftDoc = docOf(data.drafts[0]);
+      const firstImage = draftDoc.blocks.find((block) => block.type === "image");
+      const firstRef = draftDoc.refs.find((ref) => ref.id === firstImage.ref);
+      assert(firstRef && firstRef.kind === "asset", "image block should reference an asset ref");
+      assert(/^[0-9a-f]{64}$/.test(firstRef.sha256), `asset ref sha256 invalid: ${firstRef.sha256}`);
+      assert(firstRef.mime === "image/png" && firstRef.width === 1 && firstRef.height === 1
+        && firstRef.bytes === TINY_PNG.length && firstRef.name === "pixel.png",
+        `asset ref metadata mismatch: ${JSON.stringify(firstRef)}`);
+      assert(!("data" in firstRef) && !("data" in firstImage), "asset bytes must not enter NoteDoc");
+      const draftId = data.drafts[0].id;
+      assert(data.assets.length === 1 && data.assets[0].sha256 === firstRef.sha256
+        && data.assets[0].bytes === TINY_PNG.length && data.assets[0].dataLength === TINY_PNG.length,
+        `noteAssets row mismatch: ${JSON.stringify(data.assets)}`);
+
+      // Paste the same image bytes: a second block + ref appears, the asset row is deduped.
+      await imgPage.evaluate((b64) => {
+        const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+        const root = document.querySelector(".note-editor-root");
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([bytes], "paste.png", { type: "image/png" }));
+        root.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dataTransfer, bubbles: true, cancelable: true }));
+      }, PNG_B64);
+      await imgPage.waitForFunction(() => document.querySelectorAll(".notes-image-block").length === 2);
+      data = await waitDb(imgPage, (d) => d.drafts.length === 1
+        && docOf(d.drafts[0]).blocks.filter((block) => block.type === "image").length === 2, "pasted image block saved");
+      const pastedDoc = docOf(data.drafts[0]);
+      const imageBlocks = pastedDoc.blocks.filter((block) => block.type === "image");
+      const imageRefs = imageBlocks.map((block) => pastedDoc.refs.find((ref) => ref.id === block.ref));
+      assert(imageRefs[0].sha256 === imageRefs[1].sha256 && imageRefs[0].id !== imageRefs[1].id,
+        "pasted duplicate should share sha256 with a distinct ref id");
+      assert(data.assets.length === 1, "same bytes must keep a single noteAssets row");
+      assert(noteText(data.drafts[0]).trim() === "图",
+        `image blocks must not leak placeholder text into plain text: ${JSON.stringify(noteText(data.drafts[0]))}`);
+
+      // Oversize file is rejected before storing anything.
+      await imgPage.setInputFiles(".notes-image-input", {
+        name: "huge.png", mimeType: "image/png", buffer: Buffer.alloc(1024 * 1024 + 1),
+      });
+      await waitToast(imgPage, "图片超过 1 MiB，请缩小或压缩后重试");
+      await wait(250);
+      data = await dbAll(imgPage);
+      assert(docOf(data.drafts[0]).blocks.filter((block) => block.type === "image").length === 2,
+        "oversize image must not insert a block");
+      assert(data.assets.length === 1, "oversize image must not write an asset row");
+
+      // Unsupported bytes are rejected by content sniffing.
+      await imgPage.setInputFiles(".notes-image-input", {
+        name: "fake.png", mimeType: "image/png", buffer: Buffer.from("not an image"),
+      });
+      await waitToast(imgPage, "不支持的图片格式");
+      await wait(250);
+      data = await dbAll(imgPage);
+      assert(data.assets.length === 1, "unsupported image must not write an asset row");
+
+      // Quota failure degrades with a toast and never inserts a broken block.
+      await imgPage.evaluate(() => {
+        window.__origAssetPut = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (value, key) {
+          if (this.name === "noteAssets") throw new DOMException("quota", "QuotaExceededError");
+          return window.__origAssetPut.call(this, value, key);
+        };
+      });
+      await imgPage.setInputFiles(".notes-image-input", {
+        name: "quota.jpg", mimeType: "image/jpeg", buffer: TINY_JPEG,
+      });
+      await waitToast(imgPage, "存储空间不足，无法保存图片");
+      await wait(250);
+      await imgPage.evaluate(() => {
+        if (window.__origAssetPut) IDBObjectStore.prototype.put = window.__origAssetPut;
+        delete window.__origAssetPut;
+      });
+      data = await dbAll(imgPage);
+      assert(docOf(data.drafts[0]).blocks.filter((block) => block.type === "image").length === 2,
+        "quota failure must not insert an image block");
+      assert(data.assets.length === 1, "quota failure must not leave an asset row");
+
+      // Commit the draft, reload, and reopen: images rehydrate from noteAssets.
+      await closeNote(imgPage);
+      const committed = await waitNote(imgPage, draftId,
+        (rec) => rec.title === "图片笔记" && docOf(rec).blocks.filter((block) => block.type === "image").length === 2,
+        "image draft committed");
+      assert(docOf(committed).refs.filter((ref) => ref.kind === "asset").length === 2,
+        "committed note should keep both asset refs");
+      await imgPage.reload();
+      await waitSession(imgPage);
+      await goHome(imgPage);
+      await showNotesHome(imgPage);
+      await clickNoteByTitle(imgPage, "图片笔记");
+      await imgPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      await imgPage.waitForFunction(() => {
+        const imgs = [...document.querySelectorAll(".notes-image-img")];
+        return imgs.length === 2 && imgs.every((img) => img.complete && img.naturalWidth === 1);
+      });
+      assert((await imgPage.locator(".notes-image-block").count()) === 2, "both images should render after reopen");
+      await closeNote(imgPage);
+
+      // Deleting the note sweeps its now-unreferenced asset row (GC).
+      await imgPage.waitForSelector(".notes-card");
+      await clickNoteByTitle(imgPage, "图片笔记");
+      await imgPage.locator(".notes-more").click();
+      await imgPage.locator('.notes-more-item[data-action="delete"]').click();
+      await imgPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await imgPage.locator("#project-action-ok").click();
+      await waitDb(imgPage, (d) => d.notes.length === 0 && d.drafts.length === 0 && d.assets.length === 0 && d.tombstones.length === 1,
+        "delete note sweeps orphaned image asset");
+
+      // Seed a note whose image asset is missing: runtime placeholder, data intact.
+      await imgPage.waitForSelector(".notes-empty");
+      const missingId = "00000000-0000-4000-8000-000000000333";
+      const missingRef = {
+        id: "00000000-0000-4000-8000-000000000334", kind: "asset",
+        sha256: "a".repeat(64), mime: "image/png", bytes: 68, width: 1, height: 1, name: "missing.png",
+      };
+      const missingDoc = {
+        format: "pixweft-note", schemaVersion: 2, id: missingId, title: "缺图笔记", revision: 1,
+        createdAt: 100, updatedAt: 100,
+        blocks: [{ id: "00000000-0000-4000-8000-000000000335", type: "image", ref: missingRef.id, alt: "草图" }],
+        refs: [missingRef],
+      };
+      const now = Date.now();
+      await seedRecords(imgPage, {
+        notes: [{
+          id: missingId, title: "缺图笔记", excerpt: "", fallbackTitle: "", createdAt: now, updatedAt: now + 1,
+          refs: [missingRef], doc: JSON.stringify(missingDoc),
+        }],
+      });
+      await imgPage.reload();
+      await waitSession(imgPage);
+      await goHome(imgPage);
+      await showNotesHome(imgPage);
+      await clickNoteByTitle(imgPage, "缺图笔记");
+      await imgPage.waitForSelector('.notes-image-block[data-status="missing"] .notes-image-placeholder');
+      const placeholderText = await imgPage.locator('.notes-image-block[data-status="missing"]').innerText();
+      assert(placeholderText.includes("图片资源缺失") && placeholderText.includes("草图"),
+        `missing asset placeholder mismatch: ${placeholderText}`);
+      const afterPlaceholder = await dbAll(imgPage);
+      const kept = afterPlaceholder.notes.find((rec) => rec.id === missingId);
+      const keptBlock = docOf(kept).blocks.find((block) => block.id === "00000000-0000-4000-8000-000000000335");
+      assert(keptBlock && keptBlock.type === "image" && keptBlock.ref === missingRef.id,
+        "missing asset must not downgrade the image block in storage");
+      await closeNote(imgPage);
+    });
+  } finally {
+    await imageContext.close();
   }
 
   // --- Seeded context: capacity, future schema, unknown blocks, missing refs ---

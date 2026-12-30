@@ -15,6 +15,12 @@ import {
   copySnapshotCache,
 } from './snapshot.js';
 import {
+  NOTE_ASSET_MAX_BYTES,
+  gcNoteAssets,
+  insertImageAsset,
+  isQuotaError,
+} from './asset-store.js';
+import {
   createNoteFormatUI,
   appendBlockTypeItems,
   blockTypeKeyFor,
@@ -44,6 +50,8 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
   let seq = 0;
   let state = null;
   let closing = null;
+  let imageAnchorBlockId = null;
+  let gcTimer = null;
 
   // Shared page DOM, built lazily on first open.
   let dom = null;
@@ -170,14 +178,21 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     discardBtn.type = 'button';
     conflictBar.append(keepBtn, discardBtn);
 
-    page.append(head, statusBar, moreMenu, editorWrap, conflictBar, tools, blockMenu);
+    // Hidden file picker for inserting local images (PNG/JPEG/WebP/GIF).
+    const imageInput = el('input', 'notes-image-input');
+    imageInput.type = 'file';
+    imageInput.accept = 'image/png,image/jpeg,image/webp,image/gif';
+    imageInput.hidden = true;
+    imageInput.tabIndex = -1;
+
+    page.append(head, statusBar, moreMenu, editorWrap, conflictBar, tools, blockMenu, imageInput);
     layer.appendChild(page);
 
     dom = {
       page, back, title, more, status, readonlyTip, moreMenu, moreButtons,
       editorWrap, editorScroll, editorRoot, readonlyView,
       conflictBar, keepBtn, discardBtn,
-      tools, addBtn, moreBlockBtn, blockMenu,
+      tools, addBtn, moreBlockBtn, blockMenu, imageInput,
     };
     page.classList.toggle('is-touch', touchMode);
     wireStaticDom();
@@ -186,6 +201,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       getState: () => state,
       canInsertSnapshot: (kind) => Boolean(canCapture(kind)),
       onInsertSnapshot: (kind) => { void insertSnapshotKind(kind); },
+      onInsertImage: () => { pickImage(); },
       onLayoutChange: () => {
         syncViewportInset();
         if (state && state.adapter) state.adapter.reportActiveBlock();
@@ -261,7 +277,8 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       const kind = btn.dataset.kind || '';
       closeBlockMenu();
       if (action === 'insert') {
-        void insertSnapshotKind(kind);
+        if (kind === 'image') pickImage();
+        else void insertSnapshotKind(kind);
       } else if (action === 'delete') {
         deleteActiveBlock();
       } else if (action === 'refresh') {
@@ -276,6 +293,11 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     }, true);
     dom.keepBtn.addEventListener('click', () => { void keepConflict(); });
     dom.discardBtn.addEventListener('click', () => { void discardConflict(); });
+    dom.imageInput.addEventListener('change', () => {
+      const file = dom.imageInput.files && dom.imageInput.files[0];
+      dom.imageInput.value = '';
+      if (file) void insertImageFromFile(file, { afterBlockId: imageAnchorBlockId });
+    });
   }
 
   if (chip) {
@@ -437,9 +459,11 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     }
     const beforeIds = currentRefs.map((r) => refKey(r && r.id)).join('|');
     state.manager.setRefs(nextRefs);
+    syncAssetRefs(nextRefs);
     const afterIds = state.manager.getRefs().map((r) => refKey(r && r.id)).join('|');
     if (beforeIds !== afterIds && state.adapter) state.adapter.refreshRefs();
     if (typeof onLibraryChanged === 'function') onLibraryChanged();
+    scheduleGc();
   }
 
   // --- Active block & tools ---
@@ -556,6 +580,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     const items = [
       ['insert', 'frame', '当前画布快照', !frameTarget],
       ['insert', 'layer', '当前图层快照', !layerTarget],
+      ['insert', 'image', '插入图片…', false],
     ];
     for (const [action, kind, label, disabled] of items) {
       const btn = el('button', 'notes-menu-item', label);
@@ -606,6 +631,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       for (const [kind, label, disabled] of [
         ['frame', '画布快照', !frameTarget],
         ['layer', '图层快照', !layerTarget],
+        ['image', '图片…', false],
       ]) {
         const btn = el('button', 'notes-menu-item', label);
         btn.type = 'button';
@@ -729,6 +755,173 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     if (token !== seq || !state || !state.adapter) return false;
     const after = state.activeBlockId || state.adapter.getLastBlockId();
     state.adapter.insertSnapshotAfter(after, ref.id);
+    state.adapter.refreshRefs();
+    state.noteStore.markDirty();
+    return true;
+  }
+
+  // --- Image assets (content-addressed local store) ---
+  function assetKey(id) {
+    return refKey(id);
+  }
+
+  function findAssetRef(refId) {
+    if (!state || !state.manager) return null;
+    const want = assetKey(refId);
+    const ref = state.manager.getRefs().find((item) => assetKey(item.id) === want);
+    return ref && ref.kind === 'asset' ? ref : null;
+  }
+
+  function getAssetView(refId) {
+    if (!state) return null;
+    const key = assetKey(refId);
+    const view = state.assets.get(key);
+    if (view) return view;
+    const ref = findAssetRef(refId);
+    if (!ref) return { refId, status: 'missing', url: null, name: '' };
+    return { refId: ref.id, status: 'pending', url: null, name: typeof ref.name === 'string' ? ref.name : '' };
+  }
+
+  async function loadAssetView(ref, token) {
+    const key = assetKey(ref.id);
+    const name = typeof ref.name === 'string' ? ref.name : '';
+    if (!store || typeof store.getNoteAsset !== 'function' || typeof ref.sha256 !== 'string') {
+      return { refId: ref.id, status: 'missing', url: null, name };
+    }
+    let record = null;
+    try {
+      record = await store.getNoteAsset(ref.sha256);
+    } catch {
+      record = null;
+    }
+    if (token !== seq || !state) return null;
+    if (!record || !record.data) {
+      const missing = { refId: ref.id, status: 'missing', url: null, name };
+      state.assets.set(key, missing);
+      return missing;
+    }
+    let url = null;
+    try {
+      const blob = new Blob([record.data], { type: ref.mime || record.mime || 'image/png' });
+      url = URL.createObjectURL(blob);
+      state.assetUrls.push(url);
+    } catch {
+      url = null;
+    }
+    const view = url
+      ? { refId: ref.id, status: 'ok', url, name }
+      : { refId: ref.id, status: 'missing', url: null, name };
+    state.assets.set(key, view);
+    return view;
+  }
+
+  function loadAsset(refId) {
+    if (!state) return;
+    const key = assetKey(refId);
+    const ref = findAssetRef(refId);
+    if (!ref) return;
+    if (state.assetInflight.has(key)) return;
+    const current = state.assets.get(key);
+    if (current && current.status === 'ok') return;
+    state.assetInflight.add(key);
+    const token = seq;
+    void loadAssetView(ref, token).then((view) => {
+      if (token !== seq || !state) return;
+      state.assetInflight.delete(key);
+      if (view && state.adapter) state.adapter.refreshRefs();
+    }).catch(() => {
+      if (token === seq && state) state.assetInflight.delete(key);
+    });
+  }
+
+  function syncAssetRefs(refs) {
+    if (!state) return;
+    const keep = new Set();
+    for (const ref of refs) {
+      if (ref && ref.kind === 'asset' && typeof ref.id === 'string') keep.add(assetKey(ref.id));
+    }
+    for (const [key, view] of [...state.assets.entries()]) {
+      if (keep.has(key)) continue;
+      if (view && view.url) {
+        try { URL.revokeObjectURL(view.url); } catch { /* ignore */ }
+        state.assetUrls = state.assetUrls.filter((url) => url !== view.url);
+      }
+      state.assets.delete(key);
+      state.assetInflight.delete(key);
+    }
+  }
+
+  function discardAssetUrls() {
+    if (!state) return;
+    for (const url of state.assetUrls) {
+      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+    }
+    state.assetUrls = [];
+    state.assets.clear();
+    state.assetInflight.clear();
+  }
+
+  function scheduleGc(delay = 600) {
+    if (typeof store.listNoteAssetKeys !== 'function') return;
+    if (gcTimer) clearTimeout(gcTimer);
+    gcTimer = setTimeout(() => {
+      gcTimer = null;
+      void runGc();
+    }, delay);
+  }
+
+  async function runGc() {
+    const extraDocs = [];
+    if (state && state.adapter) {
+      try { extraDocs.push(state.adapter.getDoc()); } catch { /* live doc unavailable */ }
+    }
+    try {
+      await gcNoteAssets(store, { extraDocs });
+    } catch { /* best-effort cleanup */ }
+  }
+
+  function pickImage() {
+    if (!state || state.readOnly || !dom || !dom.imageInput) return;
+    imageAnchorBlockId = state.activeBlockId || (state.adapter ? state.adapter.getLastBlockId() : null);
+    closeMoreMenu();
+    closeBlockMenu();
+    dom.imageInput.click();
+  }
+
+  async function insertImageFromFile(file, { afterBlockId = null } = {}) {
+    if (!state || state.readOnly || !state.adapter || !state.noteStore) return false;
+    const token = seq;
+    const fileName = file && typeof file.name === 'string' ? file.name : '';
+    if (file && typeof file.size === 'number' && file.size > NOTE_ASSET_MAX_BYTES) {
+      toast('图片超过 1 MiB，请缩小或压缩后重试', { kind: 'error' });
+      return false;
+    }
+    let bytes;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      toast('无法读取图片文件', { kind: 'error' });
+      return false;
+    }
+    let inserted;
+    try {
+      inserted = await insertImageAsset(store, bytes, { name: fileName });
+    } catch (error) {
+      if (isQuotaError(error)) toast('存储空间不足，无法保存图片；已有笔记不受影响', { kind: 'error' });
+      else toast((error && error.message) || '无法插入图片', { kind: 'error' });
+      return false;
+    }
+    if (token !== seq || !state || !state.adapter || !state.noteStore) {
+      scheduleGc(0);
+      return false;
+    }
+    const ref = inserted.ref;
+    state.manager.addRef(ref);
+    const view = await loadAssetView(ref, token);
+    if (token !== seq || !state || !state.adapter || !state.noteStore) return false;
+    if (view) state.assets.set(assetKey(ref.id), view);
+    const anchor = afterBlockId || state.activeBlockId || state.adapter.getLastBlockId();
+    state.adapter.insertImageAfter(anchor, ref.id, ref.name || '');
     state.adapter.refreshRefs();
     state.noteStore.markDirty();
     return true;
@@ -1142,7 +1335,9 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.readonlyView.replaceChildren();
     dom.conflictBar.hidden = true;
     dom.editorScroll.hidden = false;
+    dom.imageInput.value = '';
     dom.title.value = doc.title || '';
+    imageAnchorBlockId = null;
 
     const isConflict = !draft && Boolean(record.conflict);
     state = {
@@ -1155,6 +1350,9 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       readOnly: Boolean(!draft && (normalized.readOnly || isConflict)),
       conflict: isConflict,
       manager: null,
+      assets: new Map(),
+      assetUrls: [],
+      assetInflight: new Set(),
       refArchive: new Map(),
       adoptQueued: false,
       noteStore: null,
@@ -1185,6 +1383,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     });
     state.manager = manager;
     manager.setRefs(doc.refs || []);
+    syncAssetRefs(doc.refs || []);
     await manager.resolveAll();
     if (mySeq !== seq || !state) return false;
 
@@ -1192,6 +1391,9 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       getRefs: () => manager.getRefs(),
       getRefView: (refId) => manager.getView(refId),
       loadThumbnail: (refId, cb) => manager.ensureThumbnail(refId, cb),
+      getAssetView: (refId) => getAssetView(refId),
+      loadAsset: (refId) => loadAsset(refId),
+      onPasteImage: (file) => { void insertImageFromFile(file); },
       onChange: () => {
         scheduleAdoptArchivedRefs();
         if (state && state.noteStore) state.noteStore.markDirty();
@@ -1419,6 +1621,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       }
       if (state !== current) return false;
     }
+    discardAssetUrls();
     state = null;
     seq += 1;
     try { current.adapter?.destroy?.(); } catch { /* ignore */ }
@@ -1445,6 +1648,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       dom.status.dataset.state = 'saved';
     }
     layer.hidden = true;
+    scheduleGc(0);
     if (toastMessage) toast(toastMessage, { kind: 'info' });
     if (typeof onLibraryChanged === 'function') onLibraryChanged();
     if (revealList && typeof onClosed === 'function') onClosed();

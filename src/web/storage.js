@@ -817,6 +817,63 @@ export async function removeNoteDraft(id) {
   await run(NOTE_DRAFTS, 'readwrite', (store) => store.delete(id));
 }
 
+// ---------- local note image assets (v8) ----------
+// Content-addressed by sha256: one row per unique image bytes. Notes keep an
+// `asset` ref pointing at `sha256`; binary bytes never enter NoteDoc. Rows are
+// local-only until sync/backup support ships.
+
+function assetSha(value) {
+  const sha = typeof value === 'string' ? value.toLowerCase() : '';
+  if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error('图片资产缺少有效 sha256');
+  return sha;
+}
+
+function assetDataBuffer(data) {
+  if (data instanceof ArrayBuffer) return data;
+  if (ArrayBuffer.isView(data)) return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+  throw new Error('图片资产缺少字节数据');
+}
+
+export async function getNoteAsset(sha256) {
+  if (!sha256) return null;
+  let key;
+  try { key = assetSha(sha256); } catch { return null; }
+  return (await run(NOTE_ASSETS, 'readonly', (store) => store.get(key))) || null;
+}
+
+export async function hasNoteAsset(sha256) {
+  return Boolean(await getNoteAsset(sha256));
+}
+
+export async function listNoteAssetKeys() {
+  return ((await run(NOTE_ASSETS, 'readonly', (store) => store.getAllKeys())) || []).map(String);
+}
+
+/** May reject with QuotaExceededError; callers degrade with a toast. */
+export async function saveNoteAsset(asset) {
+  if (!asset || typeof asset !== 'object') throw new Error('图片资产无效');
+  const sha256 = assetSha(asset.sha256);
+  const rec = {
+    sha256,
+    mime: typeof asset.mime === 'string' ? asset.mime : '',
+    bytes: Number(asset.bytes) || 0,
+    width: Number(asset.width) || 0,
+    height: Number(asset.height) || 0,
+    name: typeof asset.name === 'string' ? asset.name : '',
+    data: assetDataBuffer(asset.data),
+    createdAt: Number(asset.createdAt) || Date.now(),
+  };
+  await run(NOTE_ASSETS, 'readwrite', (store) => store.put(rec));
+  return rec;
+}
+
+export async function removeNoteAsset(sha256) {
+  if (!sha256) return;
+  let key;
+  try { key = assetSha(sha256); } catch { return; }
+  await run(NOTE_ASSETS, 'readwrite', (store) => store.delete(key));
+}
+
 // ---------- derived note snapshot thumbnails ----------
 // keyPath `refId` (globally unique UUID). Cache rows are discardable and never
 // enter NoteDoc, sync or backup.

@@ -622,6 +622,9 @@ export function createNoteFormatUI(page, opts = {}) {
         if (typeof opts.onInsertSnapshot === 'function' && canInsertSnapshot(kind === 'snapshot-frame' ? 'frame' : 'layer')) {
           opts.onInsertSnapshot(kind === 'snapshot-frame' ? 'frame' : 'layer');
         }
+      } else if (kind === 'image') {
+        closeMobilePanel();
+        if (typeof opts.onInsertImage === 'function') opts.onInsertImage();
       }
       return;
     }
@@ -727,7 +730,11 @@ export function createNoteFormatUI(page, opts = {}) {
         dataset: { mobileinsert: 'snapshot-layer' },
         disabled: !canInsertSnapshot('layer'),
       });
-      mobilePanelEl.append(frame, layer);
+      const image = buildPanelButton({
+        label: '图片', icon: 'image',
+        dataset: { mobileinsert: 'image' },
+      });
+      mobilePanelEl.append(frame, layer, image);
     }
     syncMarkButtons(mobileDock, formatState);
     syncBlockTriggers(formatState);

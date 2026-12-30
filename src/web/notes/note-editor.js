@@ -391,6 +391,137 @@ class SnapshotNode extends DecoratorNode {
   }
 }
 
+function buildImageBlock(refId, blockId = '', alt = '') {
+  const host = runtime;
+  const view = host && typeof host.getAssetView === 'function' ? host.getAssetView(refId) : null;
+  const status = view && view.status ? view.status : 'missing';
+  const name = view && typeof view.name === 'string' ? view.name : '';
+  const label = alt || name || '未命名图片';
+
+  const box = document.createElement('div');
+  box.className = 'notes-image-block';
+  box.setAttribute('contenteditable', 'false');
+  box.setAttribute('role', 'group');
+  box.tabIndex = 0;
+  box.dataset.refId = refId || '';
+  box.dataset.blockId = blockId || '';
+  box.dataset.status = status;
+  const statusLabel = status === 'ok' ? '可用' : status === 'pending' ? '加载中' : '资源缺失';
+  const aria = `图片：${label} · ${statusLabel}`;
+  box.setAttribute('aria-label', aria);
+  box.setAttribute('title', aria);
+
+  if (status === 'ok' && view && view.url) {
+    const img = document.createElement('img');
+    img.className = 'notes-image-img';
+    img.src = view.url;
+    img.alt = label;
+    img.decoding = 'async';
+    img.addEventListener('error', () => {
+      box.dataset.status = 'missing';
+      box.replaceChildren(buildImagePlaceholder('图片资源缺失', label));
+    });
+    box.appendChild(img);
+  } else if (status === 'pending') {
+    box.appendChild(buildImagePlaceholder('图片加载中…', label));
+    if (host && typeof host.loadAsset === 'function') host.loadAsset(refId);
+  } else {
+    box.appendChild(buildImagePlaceholder('图片资源缺失', label));
+  }
+  return box;
+}
+
+function buildImagePlaceholder(text, label) {
+  const ph = document.createElement('div');
+  ph.className = 'notes-image-placeholder';
+  const title = document.createElement('span');
+  title.className = 'notes-image-placeholder-title';
+  title.textContent = text;
+  ph.appendChild(title);
+  if (label) {
+    const sub = document.createElement('span');
+    sub.className = 'notes-image-placeholder-sub';
+    sub.textContent = label;
+    ph.appendChild(sub);
+  }
+  return ph;
+}
+
+class ImageNode extends DecoratorNode {
+  $config() {
+    return this.config('pixweft-image', {
+      extends: DecoratorNode,
+      inline: false,
+    });
+  }
+
+  static getType() {
+    return 'pixweft-image';
+  }
+
+  static clone(node) {
+    return new ImageNode(node.__refId, node.__alt, node.__key);
+  }
+
+  static importJSON(serialized) {
+    return new ImageNode(
+      typeof serialized.refId === 'string' ? serialized.refId : '',
+      typeof serialized.alt === 'string' ? serialized.alt : '',
+    );
+  }
+
+  constructor(refId, alt = '', key) {
+    super(key);
+    this.__refId = typeof refId === 'string' ? refId : '';
+    this.__alt = typeof alt === 'string' ? alt : '';
+  }
+
+  exportJSON() {
+    return {
+      type: 'pixweft-image',
+      version: 1,
+      refId: this.__refId,
+      alt: this.__alt,
+    };
+  }
+
+  createDOM() {
+    const dom = document.createElement('div');
+    dom.className = 'notes-image-host';
+    dom.setAttribute('contenteditable', 'false');
+    return dom;
+  }
+
+  updateDOM() {
+    return false;
+  }
+
+  isInline() {
+    return false;
+  }
+
+  isKeyboardSelectable() {
+    return true;
+  }
+
+  getTextContent() {
+    return '[图片]';
+  }
+
+  decorate() {
+    const node = this.getLatest ? this.getLatest() : this;
+    return buildImageBlock(this.__refId, $pid(node), this.__alt);
+  }
+
+  getRefId() {
+    return this.getLatest().__refId;
+  }
+
+  getAlt() {
+    return this.getLatest().__alt;
+  }
+}
+
 class UnsupportedNode extends DecoratorNode {
   $config() {
     return this.config('pixweft-unsupported', {
@@ -477,7 +608,7 @@ function collectText(node, out) {
   }
   if (typeof node.getTextContent === 'function') {
     const text = node.getTextContent();
-    if (typeof text === 'string' && text && text !== '[快照]' && text !== '[不支持的块]') out.push(text);
+    if (typeof text === 'string' && text && text !== '[快照]' && text !== '[图片]' && text !== '[不支持的块]') out.push(text);
   }
 }
 
@@ -566,6 +697,14 @@ function $hydrateDoc(root, doc, extras = null) {
       const node = new SnapshotNode(typeof block.ref === 'string' ? block.ref : '');
       $setPid(node, pid);
       root.append(node);
+    } else if (block.type === 'image') {
+      saveExtras(['id', 'type', 'ref', 'alt']);
+      const node = new ImageNode(
+        typeof block.ref === 'string' ? block.ref : '',
+        typeof block.alt === 'string' ? block.alt : '',
+      );
+      $setPid(node, pid);
+      root.append(node);
     } else {
       const node = new UnsupportedNode(block);
       $setPid(node, pid);
@@ -604,6 +743,7 @@ export async function createNoteEditor(container, doc, host) {
     namespace: 'pixweft-notes',
     nodes: [
       SnapshotNode,
+      ImageNode,
       UnsupportedNode,
       HeadingNode,
       QuoteNode,
@@ -637,6 +777,7 @@ export async function createNoteEditor(container, doc, host) {
     editor.registerNodeTransform(ListItemNode, ensurePidTransform),
     editor.registerNodeTransform(CodeNode, ensurePidTransform),
     editor.registerNodeTransform(SnapshotNode, ensurePidTransform),
+    editor.registerNodeTransform(ImageNode, ensurePidTransform),
     editor.registerNodeTransform(UnsupportedNode, ensurePidTransform),
   ];
 
@@ -743,8 +884,8 @@ export async function createNoteEditor(container, doc, host) {
     }, { tag: HISTORIC_TAG, discrete: true });
     if (focusDecoratorKey) {
       const wrapper = editor.getElementByKey(focusDecoratorKey);
-      const btn = wrapper && wrapper.querySelector('button');
-      if (btn) requestAnimationFrame(() => { if (btn.isConnected) btn.focus(); });
+      const target = wrapper && (wrapper.querySelector('button') || wrapper.querySelector('.notes-image-block'));
+      if (target) requestAnimationFrame(() => { if (target.isConnected) target.focus(); });
     }
     scheduleReportActive();
   }
@@ -938,6 +1079,15 @@ export async function createNoteEditor(container, doc, host) {
         const targetBlockId = card.dataset.blockId || '';
         if (targetBlockId) removeBlock(targetBlockId);
         else removeSnapshotByRefId(card.dataset.refId || '');
+        return;
+      }
+      const imageBlock = event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('.notes-image-block')
+        : null;
+      if (imageBlock && imageBlock.dataset.blockId) {
+        event.preventDefault();
+        event.stopPropagation();
+        removeBlock(imageBlock.dataset.blockId);
       }
     }
   };
@@ -977,6 +1127,28 @@ export async function createNoteEditor(container, doc, host) {
       let text = '';
       try {
         const data = event && event.clipboardData ? event.clipboardData : null;
+        // Image paste wins over the plain-text fallback: hand the first image
+        // file to the page layer, which validates and stores it as an asset.
+        let imageFile = null;
+        if (data) {
+          const items = data.items ? Array.from(data.items) : [];
+          for (const item of items) {
+            if (item && item.kind === 'file' && typeof item.type === 'string' && item.type.startsWith('image/')) {
+              imageFile = item.getAsFile ? item.getAsFile() : null;
+              if (imageFile) break;
+            }
+          }
+          if (!imageFile && data.files && data.files.length) {
+            for (const file of Array.from(data.files)) {
+              if (file && typeof file.type === 'string' && file.type.startsWith('image/')) { imageFile = file; break; }
+            }
+          }
+        }
+        if (imageFile) {
+          if (event && event.preventDefault) event.preventDefault();
+          if (runtime && typeof runtime.onPasteImage === 'function') runtime.onPasteImage(imageFile);
+          return true;
+        }
         const lexicalData = data ? data.getData('application/x-lexical-editor') : '';
         if (typeof lexicalData === 'string' && lexicalData.includes(SNAPSHOT_MARKER)) {
           if (runtime && typeof runtime.toast === 'function') {
@@ -1037,7 +1209,7 @@ export async function createNoteEditor(container, doc, host) {
       const sel = $getSelection();
       if (!$isNodeSelection(sel)) return;
       for (const node of sel.getNodes()) {
-        if (node instanceof SnapshotNode || node instanceof UnsupportedNode) keys.push(node.getKey());
+        if (node instanceof SnapshotNode || node instanceof ImageNode || node instanceof UnsupportedNode) keys.push(node.getKey());
       }
     });
     return keys;
@@ -1086,14 +1258,16 @@ export async function createNoteEditor(container, doc, host) {
     // Delete to remove, block menu to refresh): anchor the block tools to it
     // even though the Lexical selection still lives on the previous block.
     const activeEl = document.activeElement;
-    const focusedCard = activeEl && container.contains(activeEl) && typeof activeEl.closest === 'function'
-      ? activeEl.closest('.notes-ref-card') : null;
-    if (focusedCard && (focusedCard.dataset.blockId || focusedCard.dataset.refId)) {
+    const focusScope = activeEl && container.contains(activeEl) && typeof activeEl.closest === 'function'
+      ? activeEl.closest('.notes-ref-card, .notes-image-block') : null;
+    if (focusScope && (focusScope.dataset.blockId || focusScope.dataset.refId)) {
+      const focusedCard = focusScope;
       editor.getEditorState().read(() => {
         let node = focusedCard.dataset.blockId
           ? $findBlockByPid($getRoot(), focusedCard.dataset.blockId)
           : null;
-        if (!(node instanceof SnapshotNode)) {
+        if (node && !(node instanceof SnapshotNode) && !(node instanceof ImageNode)) node = null;
+        if (!node && focusedCard.dataset.refId) {
           const want = (focusedCard.dataset.refId || "").toLowerCase();
           node = $nodesOfType(SnapshotNode).find((item) => (item.getRefId() || "").toLowerCase() === want) || null;
         }
@@ -1236,6 +1410,8 @@ export async function createNoteEditor(container, doc, host) {
           blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'divider' });
         } else if (child instanceof SnapshotNode) {
           blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'snapshot', ref: child.getRefId() });
+        } else if (child instanceof ImageNode) {
+          blocks.push({ ...(blockExtras.get(pid) || {}), id: pid, type: 'image', ref: child.getRefId(), alt: child.getAlt() });
         } else if (child instanceof UnsupportedNode) {
           const raw = child.getRaw();
           if (raw && typeof raw === 'object') {
@@ -1290,6 +1466,43 @@ export async function createNoteEditor(container, doc, host) {
       : '';
     const onlySingleEmpty = doc.blocks.length === 1 && plain === '';
     focusBlock(lastText.id, onlySingleEmpty ? 'start' : 'end');
+  }
+
+  function insertDecoratorAfter(blockId, makeNode) {
+    let focusPid = null;
+    editor.update(() => {
+      const root = $getRoot();
+      const targetBlock = makeNode();
+      let target = blockId ? $findBlockByPid(root, blockId) : null;
+      if (!target) {
+        const children = root.getChildren();
+        target = children.length ? children[children.length - 1] : null;
+      }
+      if (!target) {
+        root.append(targetBlock);
+      } else {
+        target.insertAfter(targetBlock);
+      }
+      let next = targetBlock.getNextSibling();
+      if (!$isParagraphNode(next)) {
+        const p = $createParagraphNode();
+        $setPid(p, newId());
+        targetBlock.insertAfter(p);
+        next = p;
+      }
+      focusPid = $pid(next);
+    }, { discrete: true });
+    if (focusPid) focusBlock(focusPid, 'start');
+    scheduleReportActive();
+  }
+
+  function insertImageAfter(blockId, refId, alt = '') {
+    if (destroyed) return;
+    insertDecoratorAfter(blockId, () => {
+      const node = new ImageNode(refId, typeof alt === 'string' ? alt : '');
+      $setPid(node, newId());
+      return node;
+    });
   }
 
   function insertSnapshotAfter(blockId, refId) {
@@ -1375,6 +1588,7 @@ export async function createNoteEditor(container, doc, host) {
       const node = $findBlockByPid(root, blockId);
       if (!node) return;
       if (node instanceof SnapshotNode) info = { type: 'snapshot', refId: node.getRefId() };
+      else if (node instanceof ImageNode) info = { type: 'image', refId: node.getRefId() };
       else if (node instanceof UnsupportedNode) info = { type: 'unsupported' };
       else if ($isHeadingNode(node)) {
         const match = /^h([1-6])$/.exec(node.getTag());
@@ -1410,6 +1624,9 @@ export async function createNoteEditor(container, doc, host) {
     try {
       editor.update(() => {
         for (const node of $nodesOfType(SnapshotNode)) {
+          node.markDirty();
+        }
+        for (const node of $nodesOfType(ImageNode)) {
           node.markDirty();
         }
       }, { tag: HISTORIC_TAG, discrete: true });
@@ -1627,6 +1844,7 @@ export async function createNoteEditor(container, doc, host) {
         else if ($isCodeNode(top)) state.blockType = 'code';
         else if ($isHorizontalRuleNode(top)) state.blockType = 'divider';
         else if (top instanceof SnapshotNode) state.blockType = 'snapshot';
+        else if (top instanceof ImageNode) state.blockType = 'image';
         else if (top instanceof UnsupportedNode) state.blockType = 'unsupported';
       });
     } catch {
@@ -1710,6 +1928,7 @@ export async function createNoteEditor(container, doc, host) {
     setDoc,
     focusBlock,
     insertSnapshotAfter,
+    insertImageAfter,
     removeBlock,
     getBlockInfo,
     getLastBlockId,

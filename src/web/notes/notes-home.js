@@ -671,15 +671,29 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     return card;
   }
 
+  const assetThumbUrls = new Map();
+
+  function paintMiniThumb(grid, refId, src) {
+    const mini = grid.querySelector(`.notes-card-thumb[data-ref-id="${CSS.escape(refId)}"]`);
+    if (!mini) return;
+    const img = mini.querySelector('img');
+    if (!img) return;
+    img.src = src;
+    img.hidden = false;
+    mini.classList.add('has-thumb');
+  }
+
   async function fillCardThumbnails(token, grid, list) {
     const ids = [];
+    const assetRefs = [];
     for (const rec of list) {
       const refs = Array.isArray(rec.refs) ? rec.refs : [];
       for (const ref of refs.slice(0, 3)) {
-        if (ref && typeof ref.id === 'string') ids.push(ref.id);
+        if (!ref || typeof ref.id !== 'string') continue;
+        if (ref.kind === 'asset') assetRefs.push({ refId: ref.id, sha256: ref.sha256, mime: ref.mime });
+        else ids.push(ref.id);
       }
     }
-    if (!ids.length) return;
     const unique = [...new Set(ids)];
     for (let i = 0; i < unique.length; i += 50) {
       const chunk = unique.slice(i, i + 50);
@@ -693,15 +707,33 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       for (const refId of chunk) {
         const cached = map[refId];
         if (!cached || !cached.dataUrl) continue;
-        const mini = grid.querySelector(`.notes-card-thumb[data-ref-id="${CSS.escape(refId)}"]`);
-        if (!mini) continue;
-        const img = mini.querySelector('img');
-        if (img) {
-          img.src = cached.dataUrl;
-          img.hidden = false;
-          mini.classList.add('has-thumb');
+        paintMiniThumb(grid, refId, cached.dataUrl);
+      }
+    }
+    if (!assetRefs.length || typeof store.getNoteAsset !== 'function') return;
+    for (const { refId, sha256, mime } of assetRefs) {
+      if (token !== paintSeq) return;
+      const key = typeof sha256 === 'string' ? sha256.toLowerCase() : '';
+      if (!key) continue;
+      let url = assetThumbUrls.get(key);
+      if (!url) {
+        let rec = null;
+        try {
+          rec = await store.getNoteAsset(key);
+        } catch {
+          rec = null;
+        }
+        if (token !== paintSeq) return;
+        if (!rec || !rec.data) continue;
+        try {
+          const blob = new Blob([rec.data], { type: mime || rec.mime || 'image/png' });
+          url = URL.createObjectURL(blob);
+          assetThumbUrls.set(key, url);
+        } catch {
+          continue;
         }
       }
+      paintMiniThumb(grid, refId, url);
     }
   }
 
