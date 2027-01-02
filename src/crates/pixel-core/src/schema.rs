@@ -59,6 +59,7 @@ pub fn command_schema() -> Value {
     let mut output = Value::Object(output);
     rewrite_refs(&mut output);
     normalize_whole_numbers(&mut output);
+    rewrite_tuple_items(&mut output);
     output
 }
 
@@ -199,6 +200,37 @@ fn normalize_whole_numbers(value: &mut Value) {
         Value::Array(items) => {
             for item in items {
                 normalize_whole_numbers(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rewrite draft-07 tuple-form `items` arrays into the 2020-12 `prefixItems`
+/// form.
+///
+/// `schemars` emits Rust tuples like `(i32, i32)` as `items: [schema, …]`,
+/// which is valid draft-07 but rejected by the JSON Schema 2020-12
+/// meta-schema this module declares — upstream LLM gateways validate tool
+/// schemas against the declared dialect and fail the whole request with
+/// 400 [400001]. `prefixItems` is the dialect-native equivalent; `items` is
+/// dropped (not `false`) so draft-07 consumers ignore the constraint instead
+/// of rejecting every element.
+fn rewrite_tuple_items(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if map.get("items").is_some_and(Value::is_array) {
+                if let Some(tuple) = map.remove("items") {
+                    map.insert("prefixItems".to_string(), tuple);
+                }
+            }
+            for child in map.values_mut() {
+                rewrite_tuple_items(child);
+            }
+        }
+        Value::Array(entries) => {
+            for child in entries {
+                rewrite_tuple_items(child);
             }
         }
         _ => {}
@@ -372,6 +404,14 @@ mod tests {
                     return Err(format!("array shorter than {min_items}"));
                 }
             }
+            if let Some(prefix) = schema.get("prefixItems").and_then(Value::as_array) {
+                for (index, item_schema) in prefix.iter().enumerate() {
+                    if let Some(item) = array.get(index) {
+                        validate_node(item_schema, item, defs)
+                            .map_err(|error| format!("[{index}]: {error}"))?;
+                    }
+                }
+            }
             if let Some(items) = schema.get("items") {
                 for (index, item) in array.iter().enumerate() {
                     validate_node(items, item, defs)
@@ -536,5 +576,77 @@ mod tests {
         });
         assert!(wire::decode(&bad_params).is_err());
         assert!(validate_with(&schema, &bad_params).is_err());
+    }
+
+    /// Draft-2020-12 (the dialect this module declares) rejects the draft-07
+    /// tuple form where `items` is an array of positional schemas. Upstream
+    /// LLM gateways validate tool schemas against the declared dialect, so a
+    /// tuple-form `items` makes every request carrying these tools fail with
+    /// 400 [400001] (observed with a hosted chat-completions gateway).
+    #[test]
+    fn schema_has_no_tuple_form_items_arrays() {
+        fn collect_offenders(value: &Value, path: &str, offenders: &mut Vec<String>) {
+            match value {
+                Value::Object(map) => {
+                    if map.get("items").is_some_and(Value::is_array) {
+                        offenders.push(format!("{path}/items"));
+                    }
+                    for (key, child) in map {
+                        collect_offenders(child, &format!("{path}/{key}"), offenders);
+                    }
+                }
+                Value::Array(entries) => {
+                    for (index, child) in entries.iter().enumerate() {
+                        collect_offenders(child, &format!("{path}/{index}"), offenders);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut offenders = Vec::new();
+        collect_offenders(&command_schema(), "$", &mut offenders);
+        for id in ["cel.paint_pixels", "cel.paint_pixels_masked", "cel.stroke"] {
+            let schema =
+                command_schema_for(id).unwrap_or_else(|| panic!("missing schema for {id}"));
+            collect_offenders(&schema, id, &mut offenders);
+        }
+        assert!(
+            offenders.is_empty(),
+            "draft-07 tuple-form `items` arrays (rejected by the 2020-12 meta-schema): {offenders:?}"
+        );
+    }
+
+    /// After the tuple form is rewritten to `prefixItems`, the schema
+    /// validator must still check each tuple element's type positionally.
+    #[test]
+    fn schema_validates_tuple_element_types() {
+        let schema = command_schema();
+        let mut stroke = wire::encode(
+            &Edit::CelStroke {
+                layer: "L1".to_string(),
+                frame: "F0".to_string(),
+                points: vec![(1, 2), (3, 4)],
+                color: Color::rgba(255, 0, 0, 255),
+                brush: BrushSpec {
+                    size: 64,
+                    shape: BrushShape::Circle,
+                    opacity: 255,
+                    erase: false,
+                },
+                selection: None,
+            },
+            Some(7),
+        )
+        .unwrap();
+        validate_with(&schema, &stroke).unwrap();
+
+        stroke["params"]["points"][0][1] = json!("not-an-int");
+        assert!(
+            validate_with(&schema, &stroke).is_err(),
+            "tuple element type must be validated"
+        );
+        stroke["params"]["points"][0][1] = json!(2);
+        validate_with(&schema, &stroke).unwrap();
     }
 }
