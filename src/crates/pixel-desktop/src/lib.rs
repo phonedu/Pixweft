@@ -420,6 +420,7 @@ fn dialog_filter(kind: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "image" => ("Images", &["png", "jpg", "jpeg", "webp"]),
         "json" => ("JSON", &["json"]),
+        "markdown" => ("Markdown", &["md", "markdown", "zip"]),
         "gpl" => ("GIMP palette", &["gpl"]),
         _ => ("All files", &["*"]),
     }
@@ -433,7 +434,7 @@ fn dialog_filter_for_platform(
     kind: &str,
     android: bool,
 ) -> Option<(&'static str, &'static [&'static str])> {
-    if android && matches!(kind, "import" | "project") {
+    if android && matches!(kind, "import" | "project" | "markdown") {
         None
     } else {
         Some(dialog_filter(kind))
@@ -1193,6 +1194,8 @@ mod tests {
         }
         let (_, project) = dialog_filter("project");
         assert_eq!(project, &["pxproj", "zip"]);
+        let (_, markdown) = dialog_filter("markdown");
+        assert_eq!(markdown, &["md", "markdown", "zip"]);
     }
 
     #[test]

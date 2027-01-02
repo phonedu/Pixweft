@@ -24,6 +24,16 @@ import {
   findMatchRanges,
 } from './note-index.js';
 import { gcNoteAssets } from './asset-store.js';
+import {
+  MARKDOWN_IMPORT_MAX_BYTES,
+  MARKDOWN_PACKAGE_MAX_BYTES,
+  importMarkdown,
+  persistImportedAssets,
+  summarizeMarkdownLosses,
+  buildMarkdownPackage,
+  parseMarkdownPackage,
+  isMarkdownPackage,
+} from './markdown.js';
 
 const TAB_KEY = 'pixweft:notes:tab';
 const SORT_KEY = 'pixweft:notes:sort';
@@ -142,7 +152,7 @@ function appendHighlighted(parent, text, query) {
  * @param {(draftId: string) => void} deps.onOpenDraft
  * @param {() => void} deps.onNewNote
  */
-export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNote }) {
+export function createNotesHome({ store, normalize, host, onOpenNote, onOpenDraft, onNewNote }) {
   const dialog = document.getElementById('projects-dialog');
   const homeLib = document.getElementById('home-lib');
   const notesView = document.getElementById('notes-home-view');
@@ -178,6 +188,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
   let refreshing = false;
   let lastDialogHidden = dialog ? dialog.hidden : true;
   let menu = null;
+  let mdInput = null;
   let wasActiveWhenHidden = false;
 
   if (libTitle) libTitle.hidden = true;
@@ -410,6 +421,12 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       if (action === 'export-all') {
         closeMenu();
         void exportAllNotes();
+      } else if (action === 'import-markdown') {
+        closeMenu();
+        pickMarkdownImport();
+      } else if (action === 'export-all-markdown') {
+        closeMenu();
+        void exportAllMarkdown();
       } else if (action === 'toggle-trash') {
         closeMenu();
         viewMode = 'trash';
@@ -472,7 +489,9 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     if (viewMode === 'trash') {
       items.push(['back-notes', '返回笔记库']);
     } else {
+      items.push(['import-markdown', '导入 Markdown…']);
       items.push(['export-all', '导出全部笔记 JSON']);
+      items.push(['export-all-markdown', '导出全部 Markdown（ZIP）']);
       const { trashed } = splitNotesByTrash(records);
       items.push(['toggle-trash', `回收站（${trashed.length}）`]);
     }
@@ -1103,6 +1122,167 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       }
       paintMiniThumb(grid, refId, url);
     }
+  }
+
+  // --- Markdown import / export (Markdown adapter is app-service) ---
+  function ensureMarkdownInput() {
+    if (mdInput) return mdInput;
+    mdInput = document.createElement('input');
+    mdInput.type = 'file';
+    mdInput.hidden = true;
+    mdInput.tabIndex = -1;
+    mdInput.setAttribute('aria-hidden', 'true');
+    mdInput.setAttribute('data-notes-import-markdown', '1');
+    mdInput.accept = '.md,.markdown,.zip,text/markdown,application/zip';
+    mdInput.addEventListener('change', () => {
+      const file = mdInput.files && mdInput.files[0];
+      mdInput.value = '';
+      if (file) void importMarkdownFile(file);
+    });
+    document.body.appendChild(mdInput);
+    return mdInput;
+  }
+
+  function pickMarkdownImport() {
+    ensureMarkdownInput().click();
+  }
+
+  function lossNotice(losses) {
+    const summary = summarizeMarkdownLosses(losses);
+    if (!summary.total) return '';
+    const tail = summary.messages.length ? `（${summary.messages.slice(0, 2).join('；')}）` : '';
+    return `；${summary.total} 项内容已降级${tail}`;
+  }
+
+  async function saveImportedDoc(result, now) {
+    if (result.assets && result.assets.length) {
+      await persistImportedAssets(store, result.assets, { now });
+    }
+    const doc = result.doc;
+    const record = {
+      id: doc.id,
+      title: typeof doc.title === 'string' ? doc.title : '',
+      excerpt: deriveExcerpt(doc),
+      fallbackTitle: deriveFallbackTitle(doc),
+      createdAt: Number(doc.createdAt) || now,
+      updatedAt: Number(doc.updatedAt) || now,
+      refs: Array.isArray(doc.refs) ? doc.refs : [],
+      doc: result.json,
+    };
+    await store.saveNote(record, null);
+  }
+
+  async function importMarkdownFile(file) {
+    try {
+      if (!file || typeof file.arrayBuffer !== 'function') {
+        toast('无法读取文件', { kind: 'error' });
+        return;
+      }
+      if (file.size > MARKDOWN_PACKAGE_MAX_BYTES) {
+        toast('文件超过大小上限，无法导入', { kind: 'error' });
+        return;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const imported = [];
+      const allLosses = [];
+      let failed = 0;
+      if (isMarkdownPackage(bytes)) {
+        if (!host || typeof host.readZip !== 'function') {
+          toast('当前环境不支持读取 ZIP 压缩包', { kind: 'error' });
+          return;
+        }
+        const pkg = parseMarkdownPackage(bytes, { readStoredZip: host.readZip });
+        for (const entry of pkg.files) {
+          try {
+            const now = Date.now();
+            const result = await importMarkdown(entry.text, {
+              assets: pkg.assets,
+              normalize,
+              now,
+              title: '',
+            });
+            await saveImportedDoc(result, now);
+            imported.push(result);
+            allLosses.push(...result.losses);
+          } catch {
+            failed += 1;
+          }
+        }
+      } else {
+        if (bytes.byteLength > MARKDOWN_IMPORT_MAX_BYTES) {
+          toast('Markdown 文件超过 256 KiB，无法导入', { kind: 'error' });
+          return;
+        }
+        let text;
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch {
+          toast('Markdown 文件不是有效的 UTF-8 文本', { kind: 'error' });
+          return;
+        }
+        const now = Date.now();
+        const result = await importMarkdown(text, { assets: new Map(), normalize, now, title: '' });
+        await saveImportedDoc(result, now);
+        imported.push(result);
+        allLosses.push(...result.losses);
+      }
+      if (!imported.length) {
+        toast(failed ? `导入失败：${failed} 篇笔记无法解析` : '没有可导入的笔记', { kind: 'error' });
+        return;
+      }
+      await refresh();
+      const failedText = failed ? `，${failed} 篇失败` : '';
+      toast(`已导入 ${imported.length} 篇笔记${failedText}${lossNotice(allLosses)}`, { kind: 'info' });
+    } catch (error) {
+      try { await gcNoteAssets(store); } catch { /* best-effort orphan cleanup */ }
+      toast((error && error.message) || '导入 Markdown 失败', { kind: 'error' });
+    }
+  }
+
+  async function exportAllMarkdown() {
+    if (!active) return;
+    let meta = [];
+    try {
+      meta = await store.listNotes();
+    } catch {
+      toast('读取本地笔记失败', { kind: 'error' });
+      return;
+    }
+    meta = (Array.isArray(meta) ? meta : []).filter((rec) => rec && !rec.conflict && !isTrashedRecord(rec));
+    if (!meta.length) {
+      toast('还没有笔记可导出', { kind: 'info' });
+      return;
+    }
+    const docs = [];
+    for (const rec of meta) {
+      try {
+        const full = await store.loadNote(rec.id);
+        if (!full || !full.doc) continue;
+        docs.push(JSON.parse(full.doc));
+      } catch {
+        toast('有笔记数据无法解析，已取消导出', { kind: 'error' });
+        return;
+      }
+    }
+    if (!host || typeof host.zipStore !== 'function') {
+      toast('当前环境不支持导出 ZIP 压缩包', { kind: 'error' });
+      return;
+    }
+    let pkg;
+    try {
+      pkg = await buildMarkdownPackage(docs, { store, storeZip: host.zipStore });
+    } catch (error) {
+      toast((error && error.message) || '导出失败', { kind: 'error' });
+      return;
+    }
+    let ok = false;
+    try {
+      ok = await host.saveBytes(pkg.bytes, `pixweft-notes-${todayStamp()}.zip`, 'application/zip');
+    } catch {
+      ok = false;
+    }
+    if (ok) toast(`已导出 ${docs.length} 篇笔记 Markdown${lossNotice(pkg.losses)}`, { kind: 'info' });
+    else toast('导出失败或已取消', { kind: 'error' });
   }
 
   // --- Export all notes ---

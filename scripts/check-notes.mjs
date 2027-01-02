@@ -214,8 +214,8 @@ for (const file of noteFiles.filter((f) => f.endsWith(".js"))) {
         fail(`${file}: interaction layer must not dynamically import modules directly (${spec})`);
       }
     } else if (layer === "editor") {
-      if (targetLayer !== "editor" && !isVendor) {
-        fail(`${file}: editor layer must only import editor modules and vendor/lexical.mjs (${spec})`);
+      if (targetLayer !== "editor" && targetLayer !== "app" && !isVendor) {
+        fail(`${file}: editor layer may only import editor/app modules and vendor/lexical.mjs (${spec})`);
       }
     } else if (layer === "unknown") {
       fail(`${file}: imports ${target}`);
@@ -368,7 +368,7 @@ for (const file of allWebJs) {
   } else {
     const crate = read(crateAbs);
     for (const rule of CORE_RULES) {
-      if (!new RegExp(`\\b${rule}\\b`).test(crate)) {
+      if (!crate.includes(rule)) {
         fail(`pixel-notes: contract rule ${rule} is missing from the rule coverage manifest`);
       }
     }
@@ -377,6 +377,20 @@ for (const file of allWebJs) {
       const dir = path.join(fixtures, kind);
       const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
       if (!files.length) fail(`pixel-notes: golden fixtures missing for ${kind}`);
+    }
+    const markdownRules = ["MDX-12", "MDI-10", "MDI-11", "MDI-12"];
+    const markdownFixture = path.join(fixtures, "markdown", "full.json");
+    if (!existsSync(markdownFixture)) fail("pixel-notes: golden fixture missing for markdown");
+    const markdownSources = [
+      read(path.join(NOTES, "markdown.js")),
+      existsSync(path.join(ROOT, "scripts/notes-markdown.test.mjs"))
+        ? read(path.join(ROOT, "scripts/notes-markdown.test.mjs"))
+        : "",
+    ].join("\n");
+    for (const rule of markdownRules) {
+      if (!markdownSources.includes(rule)) {
+        fail(`pixel-notes: markdown contract rule ${rule} is not covered by tests`);
+      }
     }
   }
 }

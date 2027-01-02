@@ -7,6 +7,7 @@
 import init, { Session, note_normalize_meta_json } from './pkg/pixel_wasm.js';
 import { initModalFocus } from './modal.js';
 import { initDesktop, isDesktop, pickFolderFiles, saveBytes, openExternalUrl, appendDiagnosticLog, clearDiagnosticLogs, diagnosticLogInfo, readDiagnosticLogs } from './desktop.js';
+import { readStoredZip, storeZip } from './zip.js';
 import {
   initDiagnostics,
   diag,
@@ -5918,6 +5919,8 @@ function notesHostPort() {
     toast: (message) => toast(String(message)),
     confirm: (opts) => confirmAction(opts || {}),
     saveBytes: (bytes, filename, mime) => saveBytes(bytes, filename, mime),
+    zipStore: (entries) => storeZip(entries),
+    readZip: (bytes, limits) => readStoredZip(bytes, limits),
   };
 }
 

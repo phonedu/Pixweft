@@ -80,6 +80,7 @@ export async function saveBytes(bytes, filename, type = 'application/octet-strea
 
 function kindForAccept(accept) {
   const value = (accept || '').toLowerCase();
+  if (value.includes('.md') || value.includes('markdown')) return 'markdown';
   if (value.includes('gpl')) return 'gpl';
   if (value.includes('json')) return 'json';
   if (!value || value === '*/*') return 'import';

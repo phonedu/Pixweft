@@ -1,0 +1,182 @@
+{
+  "note": {
+    "format": "pixweft-note",
+    "schemaVersion": 2,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "title": "我的标题",
+    "revision": 3,
+    "createdAt": 100,
+    "updatedAt": 200,
+    "blocks": [
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "type": "heading",
+        "level": 1,
+        "runs": [
+          {
+            "text": "项目笔记"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "type": "text",
+        "runs": [
+          {
+            "text": "普通 "
+          },
+          {
+            "text": "粗体",
+            "marks": [
+              "bold"
+            ]
+          },
+          {
+            "text": " "
+          },
+          {
+            "text": "斜体",
+            "marks": [
+              "italic"
+            ]
+          },
+          {
+            "text": " "
+          },
+          {
+            "text": "高亮",
+            "marks": [
+              "bold",
+              "italic"
+            ]
+          },
+          {
+            "text": " "
+          },
+          {
+            "text": "删除",
+            "marks": [
+              "strike"
+            ]
+          },
+          {
+            "text": " "
+          },
+          {
+            "text": "代码",
+            "marks": [
+              "code"
+            ]
+          },
+          {
+            "text": " "
+          },
+          {
+            "text": "链接",
+            "marks": [
+              "link"
+            ],
+            "href": "https://example.com/a"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "type": "list",
+        "ordered": false,
+        "indent": 0,
+        "runs": [
+          {
+            "text": "列表一"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "type": "list",
+        "ordered": true,
+        "indent": 1,
+        "runs": [
+          {
+            "text": "子项一"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "type": "list",
+        "ordered": true,
+        "indent": 1,
+        "runs": [
+          {
+            "text": "子项二"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "type": "todo",
+        "checked": false,
+        "indent": 0,
+        "runs": [
+          {
+            "text": "待办"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "type": "todo",
+        "checked": true,
+        "indent": 1,
+        "runs": [
+          {
+            "text": "完成"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "type": "quote",
+        "runs": [
+          {
+            "text": "引用\n第二行"
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "type": "code",
+        "language": "js",
+        "text": "const a = 1;\nconsole.log(a);"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000011",
+        "type": "divider"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "type": "snapshot",
+        "ref": "00000000-0000-4000-8000-000000000090"
+      }
+    ],
+    "refs": [
+      {
+        "id": "00000000-0000-4000-8000-000000000090",
+        "kind": "snapshot",
+        "projectId": "00000000-0000-4000-8000-000000000091",
+        "frameId": "frame-1",
+        "layerId": null,
+        "frameIndex": 0,
+        "canvasW": 64,
+        "canvasH": 64,
+        "labelSnapshot": "星点工程"
+      }
+    ]
+  },
+  "markdown": "# 项目笔记\n\n普通 **粗体** *斜体* **_高亮_** ~~删除~~ `代码` [链接](https://example.com/a)\n\n- 列表一\n  1. 子项一\n  2. 子项二\n- [ ] 待办\n  - [x] 完成\n\n> 引用  \n> 第二行\n\n```js\nconst a = 1;\nconsole.log(a);\n```\n\n---\n\n[快照：星点工程 · 帧 1 · 64×64]\n",
+  "exportLosses": [
+    "title-dropped",
+    "snapshot-as-text"
+  ]
+}

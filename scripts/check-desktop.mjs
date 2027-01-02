@@ -127,8 +127,8 @@ if (!errors.length) {
   if (!/dialog_filter_for_platform\s*\(\s*&kind\s*,\s*cfg!\(\s*target_os\s*=\s*"android"\s*\)\s*\)/.test(lib)) {
     errors.push("desktop open command must route dialog filters through the platform-aware seam");
   }
-  if (!/dialog_filter_for_platform[\s\S]*matches!\(kind, "import" \| "project"\)/.test(lib)) {
-    errors.push("Android generic project/import pickers must skip extension filters (no MIME filtering)");
+  if (!/dialog_filter_for_platform[\s\S]*matches!\(kind, "import" \| "project" \| "markdown"\)/.test(lib)) {
+    errors.push("Android generic project/import/markdown pickers must skip extension filters (no MIME filtering)");
   }
 
   const bridge = read("src/web/desktop.js");

@@ -37,6 +37,7 @@ export function initNotes(nextDeps) {
 
   home = createNotesHome({
     store: deps.store,
+    normalize: deps.normalize,
     host: deps.host,
     onOpenNote: (noteId) => { void openNote(noteId); },
     onOpenDraft: (draftId) => { void openNoteDraft(draftId); },

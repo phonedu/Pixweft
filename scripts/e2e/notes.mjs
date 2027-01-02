@@ -2363,6 +2363,271 @@ export async function run(ctx) {
     await imageContext.close();
   }
 
+  // --- Markdown export/import ---
+  const mdContext = await makeContext(ctx);
+  const mdPage = await mdContext.newPage();
+  await attachPage(mdPage, ctx, "markdown");
+  try {
+    await runStep("notes: markdown export/import with loss summaries, filename rules and image zip round-trip", async () => {
+      const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const TINY_PNG = Buffer.from(PNG_B64, "base64");
+      await mdPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(mdPage);
+      await goHome(mdPage);
+      await showNotesHome(mdPage);
+
+      const externalBefore = ctx.externalRequests.length;
+      const mdText = [
+        "# 导入标题",
+        "",
+        "正文 **粗体** [链接](https://example.com/a) 脚注[^1] $x$",
+        "",
+        "- 列表项",
+        "  - 嵌套",
+        "",
+        "> 引用",
+        "",
+        "![远程](https://example.com/pic.png)",
+        "",
+        "| a | b |",
+        "| --- | --- |",
+        "| 1 | 2 |",
+      ].join("\n");
+      await mdPage.locator("#libMore").click();
+      await mdPage.waitForSelector("#notes-menu:not([hidden])");
+      const importChooser = mdPage.waitForEvent("filechooser");
+      await mdPage.locator('#notes-menu [data-notesact="import-markdown"]').click();
+      const chooser = await importChooser;
+      await chooser.setFiles({ name: "导入.md", mimeType: "text/markdown", buffer: Buffer.from(mdText, "utf8") });
+      await waitToast(mdPage, "已导入 1 篇笔记");
+      await waitToast(mdPage, "项内容已降级");
+      const afterImport = await waitDb(mdPage, (d) => d.notes.length === 1, "markdown imported");
+      assert(ctx.externalRequests.length === externalBefore, "markdown import must not fetch remote images");
+      const importedRec = afterImport.notes[0];
+      assert(importedRec.title === "", `MDI-12: imported title must stay empty: ${JSON.stringify(importedRec.title)}`);
+      const importedDoc = docOf(importedRec);
+      assert(importedDoc.blocks[0].type === "heading" && importedDoc.blocks[0].level === 1
+        && importedDoc.blocks[0].runs.map((run) => run.text).join("") === "导入标题",
+        "imported H1 must stay a heading block (not become the title)");
+      assert(!importedDoc.blocks.some((block) => block.type === "image"),
+        "remote image must degrade to text");
+      assert(!importedDoc.refs.some((ref) => ref.kind === "asset"),
+        "remote image must not create an asset ref");
+      assert(!importedDoc.refs.some((ref) => ref.kind === "snapshot"), "no snapshot refs from markdown");
+      const allPlain = importedDoc.blocks.map((block) => (block.type === "code"
+        ? block.text
+        : (block.runs || []).map((run) => run.text).join(""))).join("|");
+      assert(allPlain.includes("脚注[^1]") && allPlain.includes("$x$") && allPlain.includes("| a | b |"),
+        `unsupported constructs must stay as text: ${allPlain}`);
+      const listBlocks = importedDoc.blocks.filter((block) => block.type === "list");
+      assert(listBlocks.length === 2 && listBlocks[0].indent === 0 && listBlocks[1].indent === 1,
+        `nested list indent mismatch: ${JSON.stringify(listBlocks.map((b) => b.indent))}`);
+      await mdPage.waitForSelector(".notes-card");
+      assert((await mdPage.locator(".notes-card-title").innerText()).trim() === "导入标题",
+        "untitled imported note card should fall back to first heading text");
+
+      // Oversized Markdown input is rejected in the UI before any parse.
+      await mdPage.locator("#libMore").click();
+      await mdPage.waitForSelector("#notes-menu:not([hidden])");
+      const hugeChooser = mdPage.waitForEvent("filechooser");
+      await mdPage.locator('#notes-menu [data-notesact="import-markdown"]').click();
+      const huge = await hugeChooser;
+      await huge.setFiles({
+        name: "huge.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.alloc(256 * 1024 + 1, 0x61),
+      });
+      await waitToast(mdPage, "Markdown 文件超过 256 KiB，无法导入");
+      await wait(150);
+      assert((await dbAll(mdPage)).notes.length === 1, "oversized markdown must not create a note");
+
+      // Export Markdown from the imported note: filename uses the first H1 (title empty).
+      await clickNoteByTitle(mdPage, "导入标题");
+      await mdPage.waitForSelector(".note-editor-root");
+      await mdPage.locator(".notes-more").click();
+      const mdMenuLabels = await mdPage.locator(".notes-more-menu .notes-more-item").allInnerTexts();
+      assert(mdMenuLabels.includes("导出 Markdown") && mdMenuLabels.includes("导出 Markdown（含图片）"),
+        `markdown export menu missing: ${mdMenuLabels.join(",")}`);
+      const [mdDownload] = await Promise.all([
+        mdPage.waitForEvent("download", { timeout: 10000 }),
+        mdPage.locator('.notes-more-item[data-action="export-md"]').click(),
+      ]);
+      assert(mdDownload.suggestedFilename() === "导入标题.md",
+        `markdown export filename mismatch: ${mdDownload.suggestedFilename()}`);
+      const exportedText = readFileSync(await mdDownload.path(), "utf8");
+      assert(exportedText.endsWith("\n") && !exportedText.endsWith("\n\n"),
+        "markdown export must end with exactly one newline");
+      assert(exportedText.startsWith("# 导入标题\n\n"),
+        `H1 must stay in body without a prepended title: ${exportedText.slice(0, 24)}`);
+      assert(!exportedText.includes(importedRec.id), "markdown export must not leak note ids");
+      assert(exportedText.includes("脚注") && exportedText.includes("1"), `footnote text should be preserved in export: ${exportedText}`);
+      await closeNote(mdPage);
+
+      // Plain export with a non-empty title drops the title from the body and reports the loss.
+      await showNotesHome(mdPage);
+      await mdPage.locator("#projects-new").click();
+      await mdPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      await mdPage.locator(".notes-title").fill("标题笔记");
+      await mdPage.locator(".note-editor-root").click();
+      await mdPage.keyboard.type("正文内容");
+      await waitDb(mdPage, (d) => d.drafts.length === 1 && noteText(d.drafts[0]) === "正文内容",
+        "title note draft");
+      await mdPage.locator(".notes-more").click();
+      const [titleDownload] = await Promise.all([
+        mdPage.waitForEvent("download", { timeout: 10000 }),
+        mdPage.locator('.notes-more-item[data-action="export-md"]').click(),
+      ]);
+      assert(titleDownload.suggestedFilename() === "标题笔记.md",
+        `title-based markdown filename mismatch: ${titleDownload.suggestedFilename()}`);
+      const titleText = readFileSync(await titleDownload.path(), "utf8");
+      assert(titleText === "正文内容\n", `export must not prepend title: ${JSON.stringify(titleText)}`);
+      await waitToast(mdPage, "项内容已降级");
+      const exportToast = await mdPage.locator("#toast").innerText();
+      assert(exportToast.includes("标题"), `title loss toast mismatch: ${exportToast}`);
+      await closeNote(mdPage);
+
+      // Image note: export Markdown zip with assets/, then import it into a clean library.
+      await mdPage.waitForSelector(".notes-card");
+      await mdPage.locator("#projects-new").click();
+      await mdPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      await mdPage.locator(".notes-title").fill("图片笔记");
+      await mdPage.locator(".note-editor-root").click();
+      await mdPage.keyboard.type("带图");
+      await mdPage.waitForSelector(".notes-blocktools:not([hidden])");
+      await mdPage.locator(".notes-tool-add").click();
+      await mdPage.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="image"]');
+      const imgChooserPromise = mdPage.waitForEvent("filechooser");
+      await mdPage.locator('.notes-block-menu [data-blockact="insert"][data-kind="image"]').click();
+      const imgChooser = await imgChooserPromise;
+      await imgChooser.setFiles({ name: "pixel.png", mimeType: "image/png", buffer: TINY_PNG });
+      await mdPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      await waitDb(mdPage, (d) => d.drafts.length === 1
+        && docOf(d.drafts[0]).blocks.some((block) => block.type === "image"), "image draft for markdown");
+      await mdPage.locator(".notes-more").click();
+      const [zipDownload] = await Promise.all([
+        mdPage.waitForEvent("download", { timeout: 10000 }),
+        mdPage.locator('.notes-more-item[data-action="export-md-zip"]').click(),
+      ]);
+      assert(zipDownload.suggestedFilename() === "图片笔记.zip",
+        `markdown zip filename mismatch: ${zipDownload.suggestedFilename()}`);
+      const zipEntries = readStoredZip(readFileSync(await zipDownload.path()));
+      const zipNames = zipEntries.map((entry) => entry.name);
+      assert(zipNames.includes("图片笔记.md") && zipNames.some((name) => name.startsWith("assets/")),
+        `markdown package entries mismatch: ${zipNames.join(",")}`);
+      const assetEntry = zipNames.find((name) => name.startsWith("assets/"));
+      const mdEntry = zipEntries.find((entry) => entry.name === "图片笔记.md");
+      const mdContent = Buffer.from(mdEntry.data).toString("utf8");
+      assert(mdContent.includes(`](assets/${assetEntry.slice("assets/".length)})`),
+        `markdown image link should point at the packaged asset: ${mdContent}`);
+      await closeNote(mdPage);
+    });
+  } finally {
+    await mdContext.close();
+  }
+
+  const mdZipContext = await makeContext(ctx);
+  const mdZipPage = await mdZipContext.newPage();
+  await attachPage(mdZipPage, ctx, "markdown-zip");
+  try {
+    await runStep("notes: markdown image zip imports assets, binds image refs and exports all notes", async () => {
+      const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const TINY_PNG = Buffer.from(PNG_B64, "base64");
+      await mdZipPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(mdZipPage);
+      await goHome(mdZipPage);
+      await showNotesHome(mdZipPage);
+      await mdZipPage.locator("#projects-new").click();
+      await mdZipPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      await mdZipPage.locator(".notes-title").fill("图片笔记");
+      await mdZipPage.locator(".note-editor-root").click();
+      await mdZipPage.keyboard.type("带图");
+      await mdZipPage.waitForSelector(".notes-blocktools:not([hidden])");
+      await mdZipPage.locator(".notes-tool-add").click();
+      await mdZipPage.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="image"]');
+      const chooserPromise = mdZipPage.waitForEvent("filechooser");
+      await mdZipPage.locator('.notes-block-menu [data-blockact="insert"][data-kind="image"]').click();
+      const chooser = await chooserPromise;
+      await chooser.setFiles({ name: "pixel.png", mimeType: "image/png", buffer: TINY_PNG });
+      await mdZipPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      await waitDb(mdZipPage, (d) => d.drafts.length === 1
+        && docOf(d.drafts[0]).blocks.some((block) => block.type === "image"), "image draft for zip import");
+      await mdZipPage.locator(".notes-more").click();
+      const [zipDownload] = await Promise.all([
+        mdZipPage.waitForEvent("download", { timeout: 10000 }),
+        mdZipPage.locator('.notes-more-item[data-action="export-md-zip"]').click(),
+      ]);
+      const zipBytes = Buffer.from(readFileSync(await zipDownload.path()));
+      await closeNote(mdZipPage);
+      await waitDb(mdZipPage, (d) => d.notes.length === 1, "image note committed");
+      await mdZipPage.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open("pixeltool");
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(["notes", "noteAssets", "noteIndex"], "readwrite");
+          tx.objectStore("notes").clear();
+          tx.objectStore("noteAssets").clear();
+          tx.objectStore("noteIndex").clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      });
+      await mdZipPage.reload();
+      await waitSession(mdZipPage);
+      await goHome(mdZipPage);
+      await showNotesHome(mdZipPage);
+      await mdZipPage.waitForSelector(".notes-empty");
+
+      await mdZipPage.locator("#libMore").click();
+      await mdZipPage.waitForSelector("#notes-menu:not([hidden])");
+      const zipChooser = mdZipPage.waitForEvent("filechooser");
+      await mdZipPage.locator('#notes-menu [data-notesact="import-markdown"]').click();
+      const chooser2 = await zipChooser;
+      await chooser2.setFiles({ name: "图片笔记.zip", mimeType: "application/zip", buffer: zipBytes });
+      await waitToast(mdZipPage, "已导入 1 篇笔记");
+      const afterZip = await waitDb(mdZipPage, (d) => d.notes.length === 1 && d.assets.length === 1,
+        "markdown zip imported note and asset");
+      const rec = afterZip.notes[0];
+      const doc = docOf(rec);
+      assert(rec.title === "", `zip import keeps empty title per MDI-12; got: ${rec.title}`);
+      const imageBlock = doc.blocks.find((block) => block.type === "image");
+      assert(imageBlock, "zip import should bind the packaged image as an image block");
+      const imageRef = doc.refs.find((ref) => ref.id === imageBlock.ref && ref.kind === "asset");
+      assert(imageRef && imageRef.mime === "image/png" && imageRef.bytes === TINY_PNG.length,
+        `zipped asset ref mismatch: ${JSON.stringify(imageRef)}`);
+      assert(afterZip.assets[0].sha256 === imageRef.sha256 && afterZip.assets[0].dataLength === TINY_PNG.length,
+        "zipped asset bytes should be stored in noteAssets");
+      assert((await mdZipPage.locator(".notes-card-title").innerText()).trim() === "带图",
+        "imported untitled note should fall back to its first text line");
+      await clickNoteByTitle(mdZipPage, "带图");
+      await mdZipPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      await mdZipPage.waitForFunction(() => {
+        const img = document.querySelector(".notes-image-img");
+        return Boolean(img && img.complete && img.naturalWidth === 1);
+      });
+      await closeNote(mdZipPage);
+
+      await mdZipPage.waitForSelector(".notes-card");
+      await mdZipPage.locator("#libMore").click();
+      await mdZipPage.waitForSelector("#notes-menu:not([hidden])");
+      const [allMdDownload] = await Promise.all([
+        mdZipPage.waitForEvent("download", { timeout: 10000 }),
+        mdZipPage.locator('#notes-menu [data-notesact="export-all-markdown"]').click(),
+      ]);
+      assert(/^pixweft-notes-\d{4}-\d{2}-\d{2}\.zip$/.test(allMdDownload.suggestedFilename()),
+        `export-all markdown filename mismatch: ${allMdDownload.suggestedFilename()}`);
+      const allZipNames = readStoredZip(readFileSync(await allMdDownload.path()))
+        .map((entry) => entry.name);
+      assert(allZipNames.includes("带图.md") && allZipNames.some((name) => name.startsWith("assets/")),
+        `export-all markdown entries mismatch: ${allZipNames.join(",")}`);
+    });
+  } finally {
+    await mdZipContext.close();
+  }
+
   // --- Seeded context: capacity, future schema, unknown blocks, missing refs ---
   const seedContext = await makeContext(ctx);
   const seedPage = await seedContext.newPage();

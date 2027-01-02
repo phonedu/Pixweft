@@ -16,7 +16,7 @@
     "test:themes": "node --experimental-default-type=module --test scripts/themes.test.mjs",
     "test:diagnostics": "node --experimental-default-type=module --test scripts/diagnostics.test.mjs",
     "test:theme-repo": "node --experimental-default-type=module --test scripts/theme-repo.test.mjs",
-    "test:persistence": "node --experimental-default-type=module --test scripts/persistence.test.mjs scripts/save-coordinator.test.mjs scripts/export-policy.test.mjs scripts/delivery.test.mjs scripts/publish.test.mjs scripts/backup.test.mjs scripts/folder-import.test.mjs scripts/project-copies.test.mjs scripts/notes-write-paths.test.mjs scripts/notes-draft.test.mjs scripts/notes-asset.test.mjs scripts/notes-index.test.mjs",
+    "test:persistence": "node --experimental-default-type=module --test scripts/persistence.test.mjs scripts/save-coordinator.test.mjs scripts/export-policy.test.mjs scripts/delivery.test.mjs scripts/publish.test.mjs scripts/backup.test.mjs scripts/folder-import.test.mjs scripts/project-copies.test.mjs scripts/notes-write-paths.test.mjs scripts/notes-draft.test.mjs scripts/notes-asset.test.mjs scripts/notes-index.test.mjs scripts/notes-markdown.test.mjs",
     "test:release": "node --experimental-default-type=module --test scripts/release-artifacts.test.mjs",
     "test:ai": "cd src && cargo build -p pixel-ai && cd .. && node scripts/pixel-ai-eval.mjs",
     "test:mcp-install": "node --experimental-default-type=module --test scripts/mcp-install.test.mjs",

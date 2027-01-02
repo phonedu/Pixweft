@@ -2,6 +2,7 @@
 // It owns the DOM editor, block ids (NodeState `pid`) and plain-text export.
 // Host capabilities arrive via the injected runtime (no host shell imports).
 
+import { matchMarkdownInputRule } from './markdown.js';
 import {
   createEditor,
   registerRichText,
@@ -966,17 +967,6 @@ export async function createNoteEditor(container, doc, host) {
     }, 0);
   };
 
-  function matchInputRule(text) {
-    let match;
-    if ((match = /^(#{1,6})$/.exec(text))) return { type: 'heading', attrs: { level: match[1].length } };
-    if (/^[-*+]$/.test(text)) return { type: 'list', attrs: { ordered: false } };
-    if (/^\d+\.$/.test(text)) return { type: 'list', attrs: { ordered: true } };
-    if (/^\[\s?\]$/.test(text)) return { type: 'todo', attrs: { checked: false } };
-    if (text === '>') return { type: 'quote', attrs: {} };
-    if ((match = /^```([a-zA-Z0-9_+-]*)$/.exec(text))) return { type: 'code', attrs: { language: match[1] } };
-    return null;
-  }
-
   function tryMarkdownInputRule() {
     if (destroyed || composing) return false;
     let matched = null;
@@ -992,7 +982,7 @@ export async function createNoteEditor(container, doc, host) {
       if (top.getChildrenSize() !== 1 || top.getFirstChild() !== anchor) return;
       const text = anchor.getTextContent();
       if (sel.anchor.offset !== text.length) return;
-      matched = matchInputRule(text);
+      matched = matchMarkdownInputRule(text);
       if (!matched) return;
       targetPid = $pid(top);
     });

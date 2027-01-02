@@ -480,7 +480,7 @@ export async function run(ctx) {
         && !files.get("diagnostics-recent.json").includes('token=abc'),
         "bundle recent json leaked raw error text");
       const manifest = JSON.parse(files.get("manifest.json"));
-      assert(manifest.app === "Pixweft" && /^2026\d{4}\.\d{2}$/.test(manifest.build)
+      assert(manifest.app === "Pixweft" && /^\d{8}\.\d{2}$/.test(manifest.build)
         && files.get("report.md").includes(`版本构建：${manifest.build}`)
         && manifest.includeEntries === true && manifest.includeShellLogs === false
         && manifest.files.map((file) => file.name).join(",") === "report.md,diagnostics-recent.json",

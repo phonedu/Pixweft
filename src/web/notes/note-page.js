@@ -28,6 +28,13 @@ import {
   blockTypeKeyFor,
 } from './note-format-bar.js';
 import { el, svgIcon } from './notes-ui.js';
+import {
+  exportNoteMarkdown,
+  markdownBaseName,
+  markdownFileName,
+  buildMarkdownPackage,
+  summarizeMarkdownLosses,
+} from './markdown.js';
 
 function toastHost(host) {
   return (message, options) => {
@@ -126,6 +133,8 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       ['pin', '置顶'],
       ['duplicate', '复制笔记'],
       ['export', '导出 JSON'],
+      ['export-md', '导出 Markdown'],
+      ['export-md-zip', '导出 Markdown（含图片）'],
       ['delete', '移入回收站'],
     ];
     const moreButtons = {};
@@ -263,6 +272,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
         void duplicateCurrentNote();
       } else if (action === 'export') {
         void exportCurrentNote();
+      } else if (action === 'export-md') {
+        void exportMarkdownCurrent(false);
+      } else if (action === 'export-md-zip') {
+        void exportMarkdownCurrent(true);
       } else if (action === 'delete') {
         void deleteCurrentNote();
       }
@@ -1262,6 +1275,73 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       ok = false;
     }
     if (ok) toast('已导出本笔记 JSON', { kind: 'info' });
+    else toast('导出失败或已取消', { kind: 'error' });
+  }
+
+  function lossNotice(losses) {
+    const summary = summarizeMarkdownLosses(losses);
+    if (!summary.total) return '';
+    const tail = summary.messages.length ? `（${summary.messages.slice(0, 2).join('；')}）` : '';
+    return `；${summary.total} 项内容已降级${tail}`;
+  }
+
+  async function exportMarkdownCurrent(includeImages) {
+    if (!state || !state.noteStore) return;
+    const saved = await state.noteStore.flush();
+    if (!saved) return;
+    let doc;
+    if (state.draft) {
+      const draft = await store.loadNoteDraft(state.noteId);
+      let source = draft && typeof draft.doc === 'string' ? draft.doc : null;
+      if (!source && state.adapter) source = JSON.stringify(state.adapter.getDoc());
+      if (!source) return;
+      try {
+        doc = JSON.parse(normalize(source).json);
+      } catch {
+        toast('草稿数据无法解析，导出失败', { kind: 'error' });
+        return;
+      }
+    } else {
+      const rec = await store.loadNote(state.noteId);
+      if (!rec) return;
+      try {
+        doc = JSON.parse(rec.doc);
+      } catch {
+        toast('笔记数据无法解析，导出失败', { kind: 'error' });
+        return;
+      }
+    }
+    if (!includeImages) {
+      const { markdown, losses } = exportNoteMarkdown(doc);
+      const bytes = new TextEncoder().encode(markdown);
+      let ok = false;
+      try {
+        ok = await host.saveBytes(bytes, markdownFileName(doc), 'text/markdown');
+      } catch {
+        ok = false;
+      }
+      if (ok) toast(`已导出 Markdown${lossNotice(losses)}`, { kind: 'info' });
+      else toast('导出失败或已取消', { kind: 'error' });
+      return;
+    }
+    if (!host || typeof host.zipStore !== 'function') {
+      toast('当前环境不支持导出 ZIP 压缩包', { kind: 'error' });
+      return;
+    }
+    let pkg;
+    try {
+      pkg = await buildMarkdownPackage([doc], { store, storeZip: host.zipStore });
+    } catch (error) {
+      toast((error && error.message) || '导出失败', { kind: 'error' });
+      return;
+    }
+    let ok = false;
+    try {
+      ok = await host.saveBytes(pkg.bytes, `${markdownBaseName(doc)}.zip`, 'application/zip');
+    } catch {
+      ok = false;
+    }
+    if (ok) toast(`已导出 Markdown 压缩包${lossNotice(pkg.losses)}`, { kind: 'info' });
     else toast('导出失败或已取消', { kind: 'error' });
   }
 
