@@ -4,6 +4,91 @@
 export const NOTE_SAVE_DEBOUNCE_MS = 200;
 export const NOTE_EXCERPT_LIMIT = 200;
 export const NOTE_FALLBACK_TITLE_LIMIT = 30;
+export const NOTE_TRASH_RETENTION_DAYS = 30;
+export const NOTE_TRASH_RETENTION_MS = NOTE_TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+/** Pinned / trashed flags are local record metadata (never in NoteDoc). */
+export function isPinnedRecord(rec) {
+  return Boolean(rec && Number(rec.pinnedAt) > 0);
+}
+
+export function isTrashedRecord(rec) {
+  return Boolean(rec && Number(rec.trashedAt) > 0);
+}
+
+export function trashWindow(now = Date.now()) {
+  const trashedAt = Number(now) || Date.now();
+  return { trashedAt, trashExpiresAt: trashedAt + NOTE_TRASH_RETENTION_MS };
+}
+
+/** Whole days left until automatic purge (0 once expired). */
+export function trashRemainingDays(rec, now = Date.now()) {
+  const expires = Number(rec && rec.trashExpiresAt) || 0;
+  if (!expires) return 0;
+  const day = 24 * 60 * 60 * 1000;
+  return Math.max(0, Math.ceil((expires - (Number(now) || Date.now())) / day));
+}
+
+export function splitNotesByTrash(records) {
+  const active = [];
+  const trashed = [];
+  for (const rec of Array.isArray(records) ? records : []) {
+    if (!rec) continue;
+    if (isTrashedRecord(rec)) trashed.push(rec);
+    else active.push(rec);
+  }
+  return { active, trashed };
+}
+
+export async function setNotePinned(store, noteId, pinned, now = Date.now()) {
+  if (!store || typeof store.updateNoteMeta !== 'function') throw new Error('存储不支持更新笔记元数据');
+  return store.updateNoteMeta(noteId, { pinnedAt: pinned ? (Number(now) || Date.now()) : null });
+}
+
+export async function moveNoteToTrash(store, noteId, now = Date.now()) {
+  if (!store || typeof store.updateNoteMeta !== 'function') throw new Error('存储不支持更新笔记元数据');
+  return store.updateNoteMeta(noteId, trashWindow(now));
+}
+
+export async function restoreNoteFromTrash(store, noteId) {
+  if (!store || typeof store.updateNoteMeta !== 'function') throw new Error('存储不支持更新笔记元数据');
+  return store.updateNoteMeta(noteId, { trashedAt: null, trashExpiresAt: null });
+}
+
+/** Permanently remove trashed notes whose retention window has passed. */
+export async function purgeExpiredTrash(store, now = Date.now()) {
+  if (!store || typeof store.listNotes !== 'function' || typeof store.removeNote !== 'function') return [];
+  let list = [];
+  try { list = await store.listNotes(); } catch { return []; }
+  const cutoff = Number(now) || Date.now();
+  const removed = [];
+  for (const rec of Array.isArray(list) ? list : []) {
+    if (!rec || !rec.id || !isTrashedRecord(rec)) continue;
+    const expires = Number(rec.trashExpiresAt) || 0;
+    if (!expires || expires > cutoff) continue;
+    try {
+      await store.removeNote(rec.id);
+      removed.push(rec.id);
+    } catch { /* retry on the next lazy sweep */ }
+  }
+  return removed;
+}
+
+/** Permanently empty the trash (caller confirms with the user first). */
+export async function emptyTrash(store) {
+  if (!store || typeof store.listNotes !== 'function' || typeof store.removeNote !== 'function') return [];
+  let list = [];
+  try { list = await store.listNotes(); } catch { return []; }
+  const removed = [];
+  for (const rec of Array.isArray(list) ? list : []) {
+    if (!rec || !rec.id || !isTrashedRecord(rec)) continue;
+    try {
+      await store.removeNote(rec.id);
+      removed.push(rec.id);
+    } catch { /* keep the row; caller can retry */ }
+  }
+  return removed;
+}
 
 const MESSAGE_TOO_LARGE = '笔记过大，请拆分或删除部分内容';
 const NOTE_TOP_KEYS = new Set([

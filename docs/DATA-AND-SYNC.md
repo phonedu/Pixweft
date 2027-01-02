@@ -11,13 +11,15 @@
 | 自动保存 / 保存按钮 | 当前浏览器或桌面/Android 壳的本地 IndexedDB | 否 | 是 | 手势后约 1s 自动写；页面隐藏/关闭写草稿；壳之间数据目录独立 |
 | 新建笔记草稿 | 本机 IndexedDB `noteDrafts` 草稿槽 | 否 | 是（首页草稿区可恢复） | 不进笔记列表/同步/备份/墓碑；离开编辑页且当前文档有有效正文或原子块时才提交为 `notes` 记录，空/仅标点/仅标题/撤销回空丢弃 |
 | 插入笔记图片 | 本机 IndexedDB `noteAssets`（内容寻址 `sha256`） | 否（同步/备份资产尚未支持） | 是 | 单张 ≤1 MiB、同字节去重；笔记只存 `asset` 引用与 `image` 块，字节不进 `NoteDoc`；缺图显示占位；删除笔记/丢弃草稿后清理未被任何笔记/草稿引用的孤立资产 |
+| 笔记置顶 / 回收站 | 本机 `notes` 记录元数据（`pinnedAt` / `trashedAt` / `trashExpiresAt`） | 否 | 是（回收站 30 天内可恢复，到期懒清理） | 不写入 `NoteDoc`、不同步、不进导出与备份；回收站中的笔记排除在活跃列表、搜索、同步采集、全部导出与备份之外；彻底删除/清空/过期清理才写墓碑并删除记录、缩略图缓存与索引行 |
+| 笔记全文索引 | 本机 IndexedDB `noteIndex`（keyPath `noteId`） | 否 | 是（可从 `notes` 重建） | 派生索引，不含新真相；只在本机，不进 `NoteDoc`/同步/备份；清除笔记时同事务删除 |
 | 恢复快照 | 本机 IndexedDB（3 槽） | 否 | 是（仅恢复用） | 主记录读失败时提示；>8 MiB 不存 |
 | 导出工程 | `.pxproj` 文件（桌面/Android 经原生保存对话框） | 是（手动传输或同步） | 文件在就在 | 完整结构，可再导入继续编辑，可跨壳/跨设备 |
 | 导出图片 | PNG/GIF/APNG/精灵表 | 是 | 文件在就在 | 只含合成结果，不能还原结构 |
 
 **三个独立的本机存储**：官网测试入口/本地开发 Web 壳（站点 origin）、桌面壳（Windows WebView2 / Linux WebKitGTK / macOS WKWebView 应用数据目录）、Android 壳（Android WebView 应用私有数据）。三者不共享工程库、主题/偏好或同步凭据；不能用“自动出现”迁移，必须导出/导入 `.pxproj` 或重新配置同步。
 
-每个壳/浏览器各自拥有 IndexedDB 数据库 `pixeltool`（v8）：`projects`、`projectMeta`、`snapshots`、`themes`、`themeAssets`，以及项目笔记的 `notes`、`noteSnapshots`、`noteTombstones`、`noteDrafts`、`noteAssets`（笔记图片资产，内容寻址 `sha256`；当前仅本机，未进入同步/备份）与预留的 `noteIndex`（派生索引）。`pixeltool` 是历史内部标识，为兼容本机旧数据保留，不影响产品显示名称。
+每个壳/浏览器各自拥有 IndexedDB 数据库 `pixeltool`（v8）：`projects`、`projectMeta`、`snapshots`、`themes`、`themeAssets`，以及项目笔记的 `notes`、`noteSnapshots`、`noteTombstones`、`noteDrafts`、`noteAssets`（笔记图片资产，内容寻址 `sha256`；当前仅本机，未进入同步/备份）与 `noteIndex`（派生全文索引，keyPath `noteId`，可重建、只在本机）。`pixeltool` 是历史内部标识，为兼容本机旧数据保留，不影响产品显示名称。
 
 自动保存协议集中在无 DOM 的 `src/web/save-coordinator.js`：串行写入队列、约 1s 节流、写入中继续编辑不误清未保存状态、10s 快照节流与冲突副本；IndexedDB 读写与界面反馈由 `persistence.js` 注入。
 

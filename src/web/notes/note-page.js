@@ -8,6 +8,8 @@ import {
   deriveFallbackTitle,
   hasEffectiveContent,
   buildCommittedNoteRecord,
+  setNotePinned,
+  moveNoteToTrash,
 } from './note-store.js';
 import {
   createSnapshotManager,
@@ -121,9 +123,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     moreMenu.hidden = true;
     const moreItems = [
       ['rename', '重命名'],
+      ['pin', '置顶'],
       ['duplicate', '复制笔记'],
       ['export', '导出 JSON'],
-      ['delete', '删除笔记'],
+      ['delete', '移入回收站'],
     ];
     const moreButtons = {};
     for (const [action, label] of moreItems) {
@@ -238,6 +241,10 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       const duplicate = dom.moreButtons.duplicate;
       duplicate.disabled = Boolean(state.draft);
       duplicate.title = state.draft ? '返回保存后可复制' : '';
+      const pinBtn = dom.moreButtons.pin;
+      const pinned = Boolean(Number(state.pinnedAt) > 0);
+      pinBtn.textContent = pinned ? '取消置顶' : '置顶';
+      pinBtn.disabled = Boolean(state.draft || state.conflict);
       dom.moreMenu.hidden = !open;
       dom.more.setAttribute('aria-expanded', String(open));
       if (open) dom.moreButtons.rename.focus();
@@ -250,6 +257,8 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       if (action === 'rename') {
         dom.title.focus();
         dom.title.select();
+      } else if (action === 'pin') {
+        void togglePin();
       } else if (action === 'duplicate') {
         void duplicateCurrentNote();
       } else if (action === 'export') {
@@ -1122,7 +1131,25 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     if (changed && token === seq && state && state.adapter) state.adapter.refreshRefs();
   }
 
-  // --- Duplicate / export / delete ---
+  // --- Pin / duplicate / export / trash ---
+
+  async function togglePin() {
+    if (!state || state.readOnly || state.conflict || state.draft) return;
+    const noteId = state.noteId;
+    const next = !(Number(state.pinnedAt) > 0);
+    let updated = null;
+    try {
+      updated = await setNotePinned(store, noteId, next);
+    } catch (error) {
+      toast(`置顶失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return;
+    }
+    if (state && state.noteId === noteId) {
+      state.pinnedAt = Number(updated && updated.pinnedAt) || 0;
+    }
+    toast(next ? '已置顶' : '已取消置顶', { kind: 'info' });
+    if (typeof onLibraryChanged === 'function') onLibraryChanged();
+  }
   async function duplicateCurrentNote() {
     if (!state || state.readOnly || !state.noteStore) return;
     if (state.draft) {
@@ -1255,20 +1282,30 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     }
     const titleText = (state.noteStore.getMeta().title || '').trim() || '未命名笔记';
     const ok = await host.confirm({
-      title: '删除笔记',
-      message: `删除「${titleText}」？本机的笔记记录与快照缓存会一起移除。`,
-      confirmLabel: '删除',
+      title: '移入回收站',
+      message: `将「${titleText}」移入回收站？保留 30 天，可随时恢复。`,
+      confirmLabel: '移入回收站',
       danger: true,
     });
     if (!ok || !state) return;
+    // Flush the latest content first so the trashed copy is never stale, then
+    // stop the save queue before flipping the local record metadata.
+    if (state.noteStore) {
+      const saved = await state.noteStore.flush();
+      if (!saved) {
+        toast('笔记尚未保存，未移入回收站', { kind: 'error' });
+        return;
+      }
+    }
+    if (!state) return;
     const noteId = state.noteId;
     try {
-      await store.removeNote(noteId);
+      await moveNoteToTrash(store, noteId);
     } catch (error) {
-      toast(`删除失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      toast(`移入回收站失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
       return;
     }
-    await finishClose({ skipFlush: true, revealList: true, toastMessage: '已删除笔记' });
+    await finishClose({ skipFlush: true, revealList: true, toastMessage: '已移入回收站' });
   }
 
   // --- Read-only fallback ---
@@ -1349,6 +1386,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
       draftId: draft ? doc.id : null,
       readOnly: Boolean(!draft && (normalized.readOnly || isConflict)),
       conflict: isConflict,
+      pinnedAt: Number(!draft && record.pinnedAt) || 0,
       manager: null,
       assets: new Map(),
       assetUrls: [],

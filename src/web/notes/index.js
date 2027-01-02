@@ -8,6 +8,7 @@ import {
   buildNewNoteDraft,
   deriveExcerpt,
   deriveFallbackTitle,
+  purgeExpiredTrash,
 } from './note-store.js';
 
 let deps = null;
@@ -162,6 +163,20 @@ function recordFromDoc(doc, docJson) {
   };
 }
 
+// ---------- notes segment visibility preference (local-only) ----------
+
+/** Whether the home library hides the notes segment (local-only preference). */
+export function notesSegmentHidden() {
+  if (home && typeof home.getSegmentHidden === 'function') return home.getSegmentHidden();
+  return false;
+}
+
+export function setNotesSegmentHidden(hidden) {
+  const value = Boolean(hidden);
+  if (home && typeof home.setSegmentHidden === 'function') home.setSegmentHidden(value);
+  return value;
+}
+
 /** Notes that are currently open with unsaved/unlanded edits. */
 export function notesSyncDirtyIds() {
   if (!initialized || !page || typeof page.syncDirtyIds !== 'function') return [];
@@ -172,10 +187,12 @@ export function notesSyncDirtyIds() {
 export async function notesCollectForSync({ dirtyIds = [] } = {}) {
   if (!initialized) return { notes: [], tombstones: [] };
   const dirty = new Set(Array.isArray(dirtyIds) ? dirtyIds : []);
+  await purgeExpiredTrash(deps.store);
   const metas = await deps.store.listNotes();
   const notes = [];
   for (const meta of metas) {
-    if (!meta || meta.conflict || !meta.id) continue;
+    // Trashed notes are local-only until purged; they never enter sync.
+    if (!meta || meta.conflict || !meta.id || meta.trashedAt) continue;
     const rec = await deps.store.loadNote(meta.id);
     if (!rec || typeof rec.doc !== 'string') continue;
     const bytes = encoder().encode(rec.doc);
@@ -299,10 +316,12 @@ export async function notesExportForBackup() {
   if (!initialized) return [];
   // Read failures throw so a backup can never look complete while notes are
   // silently missing from it.
+  await purgeExpiredTrash(deps.store);
   const metas = await deps.store.listNotes();
   const out = [];
   for (const meta of metas) {
-    if (!meta || meta.conflict || !meta.id) continue;
+    // Trashed notes stay out of backups; permanent deletes still carry a tombstone.
+    if (!meta || meta.conflict || !meta.id || meta.trashedAt) continue;
     const rec = await deps.store.loadNote(meta.id);
     if (!rec || typeof rec.doc !== 'string') {
       throw new Error(`笔记 ${meta.id} 读取失败，已取消备份`);
@@ -434,8 +453,8 @@ export async function notesDiscardConflictCopy(conflictId) {
 export async function notesLocalCounts() {
   if (!initialized) return { notes: 0, conflicts: 0 };
   try {
-    const list = await deps.store.listNotes();
-    const conflicts = list.filter((rec) => rec && rec.conflict).length;
+    const list = (await deps.store.listNotes()).filter((rec) => rec && !rec.trashedAt);
+    const conflicts = list.filter((rec) => rec.conflict).length;
     return { notes: list.length - conflicts, conflicts };
   } catch {
     return { notes: 0, conflicts: 0 };

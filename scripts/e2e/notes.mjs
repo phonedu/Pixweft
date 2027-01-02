@@ -82,10 +82,10 @@ function dbAll(page) {
       const names = [...db.objectStoreNames];
       if (!names.includes("notes")) {
         db.close();
-        resolve({ version: db.version, notes: [], snaps: [], tombstones: [], drafts: [], assets: [], projects: [] });
+        resolve({ version: db.version, notes: [], snaps: [], tombstones: [], drafts: [], assets: [], projects: [], index: [] });
         return;
       }
-      const wanted = ["notes", "noteSnapshots", "noteTombstones", "noteDrafts", "noteAssets", "projects"].filter((name) => names.includes(name));
+      const wanted = ["notes", "noteSnapshots", "noteTombstones", "noteDrafts", "noteAssets", "noteIndex", "projects"].filter((name) => names.includes(name));
       const tx = db.transaction(wanted, "readonly");
       const reqs = {};
       for (const name of wanted) reqs[name] = tx.objectStore(name).getAll();
@@ -106,8 +106,9 @@ function dbAll(page) {
         const projects = (reqs.projects ? reqs.projects.result : []).map((rec) => ({
           id: rec.id, name: rec.name, updatedAt: rec.updatedAt,
         }));
+        const index = reqs.noteIndex ? reqs.noteIndex.result : [];
         db.close();
-        resolve({ version: db.version, notes, snaps, tombstones, drafts, assets, projects, stores: names });
+        resolve({ version: db.version, notes, snaps, tombstones, drafts, assets, projects, index, stores: names });
       };
       tx.onerror = () => reject(tx.error);
     };
@@ -1696,45 +1697,347 @@ export async function run(ctx) {
         "discard must not save the conflicting draft");
       await page2.close();
 
-      // Delete original from editor -> tombstone + snapshot cache cleanup.
+      // Delete original from editor -> soft delete to trash (30 days, no tombstone yet).
       await page.locator(".notes-back").click();
       await page.waitForSelector(".notes-card");
       await clickNoteByTitle(page, "星点设定·改");
       await page.locator(".notes-more").click();
+      const menuLabels = await page.locator(".notes-more-menu .notes-more-item").allInnerTexts();
+      assert(menuLabels.includes("置顶") && menuLabels.includes("移入回收站")
+        && !menuLabels.includes("删除笔记"), `note menu labels mismatch: ${menuLabels.join(",")}`);
       await page.locator('.notes-more-item[data-action="delete"]').click();
       await page.waitForSelector("#project-action-dialog:not([hidden])");
       const delDialog = (await page.locator("#project-action-dialog").innerText()).replace(/\s+/g, " ");
-      assert(delDialog.includes("删除笔记") && delDialog.includes("星点设定·改"), "delete confirm should name the note");
+      assert(delDialog.includes("移入回收站") && delDialog.includes("星点设定·改") && delDialog.includes("30 天"),
+        `trash confirm mismatch: ${delDialog}`);
       await page.locator("#project-action-ok").click();
-      await waitToast(page, "已删除笔记");
+      await waitToast(page, "已移入回收站");
       await page.waitForFunction(() => document.querySelector("#notesLayer").hidden);
-      let db = await waitDb(page, (data) => !data.notes.some((item) => item.id === seeded.noteId)
-        && data.tombstones.some((item) => item.noteId === seeded.noteId), "deleted note tombstone");
-      const tomb = db.tombstones.find((item) => item.noteId === seeded.noteId);
-      assert(typeof tomb.deletedAt === "number" && tomb.deletedAt > 0, "tombstone should carry deletedAt");
-      assert(db.notes.length === 1 && db.notes[0].id === seeded.copyId, "only the copied note remains");
-      assert(db.snaps.filter((snap) => snap.noteId === seeded.noteId).length === 0, "deleting note clears its snapshot cache");
+      let db = await waitDb(page, (data) => {
+        const rec = data.notes.find((item) => item.id === seeded.noteId);
+        return Boolean(rec && rec.trashedAt > 0);
+      }, "original note moved to trash");
+      let trashedRec = db.notes.find((item) => item.id === seeded.noteId);
+      assert(trashedRec.trashExpiresAt - trashedRec.trashedAt === 30 * 24 * 60 * 60 * 1000,
+        "trash retention should be 30 days");
+      assert(!db.tombstones.some((item) => item.noteId === seeded.noteId), "trash must not write a tombstone");
+      await page.waitForSelector(".notes-card");
 
-      // Delete copied note; empty state, tombstones for both, export-all reports empty.
+      // Trash the copied note too; active list is empty, export-all reports empty.
       await clickNoteByTitle(page, seeded.copyTitle);
       await page.locator(".notes-more").click();
       await page.locator('.notes-more-item[data-action="delete"]').click();
       await page.waitForSelector("#project-action-dialog:not([hidden])");
       await page.locator("#project-action-ok").click();
-      await waitToast(page, "已删除笔记");
+      await waitToast(page, "已移入回收站");
       await page.waitForFunction(() => document.querySelector("#notesLayer").hidden);
-      db = await waitDb(page, (data) => data.notes.length === 0 && data.tombstones.length === 2, "both tombstones");
-      const tombIds = new Set(db.tombstones.map((item) => item.noteId));
-      assert(tombIds.has(seeded.noteId) && tombIds.has(seeded.copyId), "tombstones should cover both note ids");
-      assert(db.snaps.length === 0, "noteSnapshots should be empty after all notes are deleted");
+      db = await waitDb(page, (data) => data.notes.every((item) => item.trashedAt > 0) && data.notes.length === 2,
+        "both notes in trash");
       await showNotesHome(page);
-      assert((await page.locator(".notes-empty").innerText()).includes("还没有笔记"), "deleting all notes returns empty state");
+      assert((await page.locator(".notes-empty").innerText()).includes("还没有笔记"),
+        "trashing all notes returns the empty active library state");
       await page.locator("#libMore").click();
+      const moreText = await page.locator("#notes-menu").innerText();
+      assert(moreText.includes("回收站（2）"), `more menu should count trashed notes: ${moreText}`);
       await page.locator('#notes-menu [data-notesact="export-all"]').click();
       await waitToast(page, "还没有笔记可导出");
+
+      // Trash view: lists trashed notes with remaining days; restore keeps the id.
+      await page.locator("#libMore").click();
+      await page.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await page.waitForSelector(".notes-trash-head");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-card.is-trash").length === 2);
+      const trashHead = (await page.locator(".notes-trash-head").innerText()).replace(/\s+/g, " ");
+      assert(trashHead.includes("回收站") && trashHead.includes("30 天"), `trash header mismatch: ${trashHead}`);
+      const trashMeta = await page.locator(".notes-card.is-trash .notes-card-meta").first().innerText();
+      assert(trashMeta.includes("剩余 30 天"), `trash card meta mismatch: ${trashMeta}`);
+      const originalTrashCard = page.locator(".notes-card.is-trash").filter({
+        has: page.locator(".notes-card-title", { hasText: /^星点设定·改$/ }),
+      }).first();
+      await originalTrashCard.locator(".notes-trash-restore").click();
+      await waitToast(page, "已恢复");
+      db = await waitDb(page, (data) => {
+        const rec = data.notes.find((item) => item.id === seeded.noteId);
+        return Boolean(rec && !rec.trashedAt);
+      }, "restored note returns to active library");
+      await page.waitForFunction(() => document.querySelectorAll(".notes-card.is-trash").length === 1);
+      await page.locator(".notes-trash-back").click();
+      await page.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 1
+        && document.querySelectorAll(".notes-card.is-trash").length === 0);
+      assert((await page.locator(".notes-card-title").innerText()).trim() === "星点设定·改",
+        "restored note should reappear in the active grid");
+
+      // Trash view: permanent delete writes a tombstone and clears the derived index row.
+      await page.locator("#libMore").click();
+      await page.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await page.waitForSelector(".notes-card.is-trash");
+      await page.locator(".notes-card.is-trash .notes-trash-purge").click();
+      await page.waitForSelector("#project-action-dialog:not([hidden])");
+      const purgeDialog = (await page.locator("#project-action-dialog").innerText()).replace(/\s+/g, " ");
+      assert(purgeDialog.includes("彻底删除") && purgeDialog.includes(seeded.copyTitle),
+        `purge confirm mismatch: ${purgeDialog}`);
+      await page.locator("#project-action-ok").click();
+      await waitToast(page, "已彻底删除笔记");
+      db = await waitDb(page, (data) => !data.notes.some((item) => item.id === seeded.copyId)
+        && data.tombstones.some((item) => item.noteId === seeded.copyId)
+        && !data.index.some((entry) => entry.noteId === seeded.copyId), "purged note tombstone + index cleanup");
+      const purgeTomb = db.tombstones.find((item) => item.noteId === seeded.copyId);
+      assert(typeof purgeTomb.deletedAt === "number" && purgeTomb.deletedAt > 0, "tombstone should carry deletedAt");
+      assert(db.notes.length === 1 && db.notes[0].id === seeded.noteId, "restored note remains active after purge");
+      await page.waitForSelector(".notes-empty");
+
+      // Empty trash removes the remaining trashed note with a tombstone.
+      await page.locator(".notes-trash-back").click();
+      await page.waitForSelector(".notes-card");
+      await clickNoteByTitle(page, "星点设定·改");
+      await page.locator(".notes-more").click();
+      await page.locator('.notes-more-item[data-action="delete"]').click();
+      await page.waitForSelector("#project-action-dialog:not([hidden])");
+      await page.locator("#project-action-ok").click();
+      await waitToast(page, "已移入回收站");
+      await page.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      await showNotesHome(page);
+      await page.locator("#libMore").click();
+      await page.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await page.waitForSelector(".notes-card.is-trash");
+      await page.locator(".notes-trash-clear").click();
+      await page.waitForSelector("#project-action-dialog:not([hidden])");
+      await page.locator("#project-action-ok").click();
+      await waitToast(page, "回收站已清空");
+      db = await waitDb(page, (data) => data.notes.length === 0 && data.tombstones.length === 2 && data.snaps.length === 0,
+        "emptied trash tombstones + snapshot cleanup");
+      const tombIds = new Set(db.tombstones.map((item) => item.noteId));
+      assert(tombIds.has(seeded.noteId) && tombIds.has(seeded.copyId), "tombstones should cover both note ids");
+      assert((await page.locator(".notes-empty").innerText()).includes("回收站是空的"), "empty trash shows its empty state");
     });
   } finally {
     await coreContext.close();
+  }
+
+  // --- Organization & search: full-text index, filter, pin, hidden segment, lazy trash purge ---
+  const searchContext = await makeContext(ctx);
+  const searchPage = await searchContext.newPage();
+  await attachPage(searchPage, ctx, "search");
+  try {
+    await runStep("notes: full-text index/search highlight, project filter, pin, hidden segment and lazy trash purge", async () => {
+      const deepId = "00000000-0000-4000-8000-000000000401";
+      const rocketId = "00000000-0000-4000-8000-000000000402";
+      const gammaId = "00000000-0000-4000-8000-000000000403";
+      const expiredId = "00000000-0000-4000-8000-000000000404";
+      const projectA = "00000000-0000-4000-8000-0000000004a1";
+      const projectB = "00000000-0000-4000-8000-0000000004b1";
+      const refA1 = {
+        id: "00000000-0000-4000-8000-000000000411", kind: "snapshot", projectId: projectA,
+        frameId: "f1", layerId: null, frameIndex: 0, canvasW: 32, canvasH: 32, labelSnapshot: "工程甲",
+      };
+      const refA2 = { ...refA1, id: "00000000-0000-4000-8000-000000000412" };
+      const refB = {
+        id: "00000000-0000-4000-8000-000000000413", kind: "snapshot", projectId: projectB,
+        frameId: "f1", layerId: null, frameIndex: 0, canvasW: 16, canvasH: 16, labelSnapshot: "工程乙",
+      };
+      const now = Date.now();
+      const makeSeedDoc = (id, title, blocks, refs, updatedAt) => ({
+        format: "pixweft-note", schemaVersion: 2, id, title, revision: 1,
+        createdAt: updatedAt, updatedAt, blocks, refs,
+      });
+      const seededA = makeSeedDoc(deepId, "Alpha 深度", [
+        { id: "00000000-0000-4000-8000-000000000421", type: "text", runs: [{ text: "A".repeat(240) }] },
+        { id: "00000000-0000-4000-8000-000000000422", type: "text", runs: [{ text: "深层关键词出现" }] },
+        { id: "00000000-0000-4000-8000-000000000423", type: "code", text: "needlecode()" },
+      ], [refA1], now - 3000);
+      const seededB = makeSeedDoc(rocketId, "Pixel Rocket", [
+        { id: "00000000-0000-4000-8000-000000000424", type: "text", runs: [{ text: "英文大小写匹配" }] },
+      ], [refA2], now - 2000);
+      const seededC = makeSeedDoc(gammaId, "Gamma 笔记", [
+        { id: "00000000-0000-4000-8000-000000000425", type: "text", runs: [{ text: "普通内容" }] },
+      ], [refB], now - 1000);
+      const seededExpired = makeSeedDoc(expiredId, "过期回收站笔记", [
+        { id: "00000000-0000-4000-8000-000000000426", type: "text", runs: [{ text: "早就过期" }] },
+      ], [], now - 5000);
+      await searchPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(searchPage);
+      // Open storage once so the v8 upgrade creates notes/noteIndex before seeding.
+      await searchPage.evaluate(() => import("/storage.js").then((mod) => mod.listNotes()));
+      await seedRecords(searchPage, {
+        notes: [
+          {
+            id: deepId, title: "Alpha 深度", excerpt: "A".repeat(200), fallbackTitle: "A".repeat(30),
+            createdAt: now - 3000, updatedAt: now - 3000, refs: [refA1], doc: JSON.stringify(seededA),
+          },
+          {
+            id: rocketId, title: "Pixel Rocket", excerpt: "英文大小写匹配", fallbackTitle: "英文大小写匹配",
+            createdAt: now - 2000, updatedAt: now - 2000, refs: [refA2], doc: JSON.stringify(seededB),
+          },
+          {
+            id: gammaId, title: "Gamma 笔记", excerpt: "普通内容", fallbackTitle: "普通内容",
+            createdAt: now - 1000, updatedAt: now - 1000, refs: [refB], doc: JSON.stringify(seededC),
+          },
+          {
+            id: expiredId, title: "过期回收站笔记", excerpt: "早就过期", fallbackTitle: "早就过期",
+            createdAt: now - 5000, updatedAt: now - 5000, refs: [], doc: JSON.stringify(seededExpired),
+            trashedAt: now - 40 * 24 * 60 * 60 * 1000, trashExpiresAt: now - 10 * 24 * 60 * 60 * 1000,
+          },
+        ],
+      });
+      await goHome(searchPage);
+      await showNotesHome(searchPage);
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3,
+        undefined, { timeout: 10000 });
+
+      // Expired trash row is lazily purged on library open (tombstone written).
+      const purged = await waitDb(searchPage, (data) => !data.notes.some((item) => item.id === expiredId)
+        && data.tombstones.some((item) => item.noteId === expiredId), "lazy purge of expired trash note");
+      assert(purged.notes.length === 3, `expired trash note should be the only one purged: ${purged.notes.length}`);
+
+      // Derived noteIndex rows are (re)built after first paint and carry full text.
+      const indexed = await waitDb(searchPage, (data) => [deepId, rocketId, gammaId].every((id) =>
+        data.index.some((entry) => entry.noteId === id))
+        && data.index.some((entry) => entry.noteId === deepId
+          && (entry.text || "").includes("深层关键词出现") && (entry.text || "").includes("needlecode()")),
+        "noteIndex rows built", 12000);
+      assert(!indexed.index.some((entry) => entry.noteId === expiredId), "purged note index row must be removed");
+
+      // Project filter chips: all / each referenced project with counts.
+      const chips = searchPage.locator(".notes-filter-chip");
+      assert((await chips.count()) === 3, `project filter chip count mismatch: ${await chips.count()}`);
+      await searchPage.locator(".notes-filter-chip", { hasText: "工程甲" }).click();
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 2);
+      const filteredTitles = (await searchPage.locator(".notes-card-title").allInnerTexts()).map((text) => text.trim());
+      assert(filteredTitles.includes("Alpha 深度") && filteredTitles.includes("Pixel Rocket")
+        && !filteredTitles.includes("Gamma 笔记"), `project filter mismatch: ${filteredTitles.join(",")}`);
+      await searchPage.locator(".notes-filter-chip", { hasText: "全部工程" }).click();
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3);
+
+      // Full-text search beyond the 200-char excerpt shows a highlighted snippet.
+      await searchPage.locator("#home-search").fill("深层关键词");
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 1);
+      const deepExcerpt = searchPage.locator(".notes-card-excerpt");
+      assert((await deepExcerpt.locator(".notes-hit").innerText()).trim() === "深层关键词",
+        "deep body match should be highlighted in the excerpt snippet");
+      assert((await deepExcerpt.innerText()).includes("深层关键词") && (await deepExcerpt.innerText()).startsWith("…"),
+        `deep snippet should be centered on the match: ${await deepExcerpt.innerText()}`);
+      await searchPage.locator("#home-search-clear").click();
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3);
+
+      // Case-insensitive title match highlights the matched slice; code block text is searchable.
+      await searchPage.locator("#home-search").fill("rocket");
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 1);
+      assert((await searchPage.locator(".notes-card-title .notes-hit").innerText()).trim() === "Rocket",
+        "title highlight should keep original case");
+      await searchPage.locator("#home-search-clear").click();
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3);
+      await searchPage.locator("#home-search").fill("needlecode");
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 1);
+      assert((await searchPage.locator(".notes-card-excerpt .notes-hit").innerText()).trim() === "needlecode",
+        "code block text should be indexed and highlighted");
+      await searchPage.locator("#home-search-clear").click();
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3);
+      await searchPage.locator("#home-search").fill("zzz-nope");
+      await searchPage.waitForSelector(".notes-empty");
+      assert((await searchPage.locator(".notes-empty").innerText()).includes("没有匹配的笔记"),
+        "no-match state should be shown for full-text search");
+      await searchPage.locator(".notes-empty .notes-btn").click();
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3);
+
+      // Pin from the card, unpin from the note page menu, pin again and survive reload.
+      const firstTitle = async () => (await searchPage.locator(".notes-card-title").first().innerText()).trim();
+      assert((await firstTitle()) === "Gamma 笔记", `default order should be updated desc: ${await firstTitle()}`);
+      const alphaCard = () => searchPage.locator(".notes-card", { hasText: "Alpha 深度" }).first();
+      await alphaCard().locator(".notes-card-pin").click();
+      await waitToast(searchPage, "已置顶");
+      await searchPage.waitForFunction(() => (document.querySelector(".notes-card-title")?.innerText || "").trim() === "Alpha 深度");
+      await waitDb(searchPage, (data) => data.notes.some((item) => item.id === deepId && item.pinnedAt > 0), "pinnedAt stored");
+      assert((await alphaCard().locator(".notes-card-pin").getAttribute("aria-pressed")) === "true",
+        "pinned card should expose aria-pressed");
+      await alphaCard().click();
+      await searchPage.waitForSelector("#notesLayer:not([hidden])");
+      await searchPage.locator(".notes-more").click();
+      const pinLabel = (await searchPage.locator('.notes-more-item[data-action="pin"]').innerText()).trim();
+      assert(pinLabel === "取消置顶", `pinned note menu should offer unpin: ${pinLabel}`);
+      await searchPage.locator('.notes-more-item[data-action="pin"]').click();
+      await waitToast(searchPage, "已取消置顶");
+      await searchPage.locator(".notes-more").click();
+      assert((await searchPage.locator('.notes-more-item[data-action="pin"]').innerText()).trim() === "置顶",
+        "unpinned note menu should offer pin");
+      await closeNote(searchPage);
+      await searchPage.waitForFunction(() => (document.querySelector(".notes-card-title")?.innerText || "").trim() === "Gamma 笔记");
+      await alphaCard().locator(".notes-card-pin").click();
+      await waitToast(searchPage, "已置顶");
+      await searchPage.waitForFunction(() => (document.querySelector(".notes-card-title")?.innerText || "").trim() === "Alpha 深度");
+      await searchPage.reload();
+      await waitSession(searchPage);
+      await goHome(searchPage);
+      await showNotesHome(searchPage);
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3);
+      assert((await firstTitle()) === "Alpha 深度", "pinned note should stay first after reload");
+      const pinnedAfterReload = await dbAll(searchPage);
+      const pinnedRec = pinnedAfterReload.notes.find((item) => item.id === deepId);
+      assert(Boolean(pinnedRec && pinnedRec.pinnedAt > 0), "pinnedAt should persist locally");
+
+      // Settings: hide the notes segment; command palette still opens the notes library.
+      await searchPage.evaluate(() => window.__openSettings("editor"));
+      await searchPage.waitForSelector("#settings-dialog:not([hidden])");
+      await searchPage.waitForSelector('.settings-panel.on[data-settings-panel="editor"]');
+      const editorPanel = (await searchPage.locator('.settings-panel.on[data-settings-panel="editor"]').innerText()).replace(/\s+/g, " ");
+      assert(editorPanel.includes("隐藏首页笔记分段") && editorPanel.includes("笔记与工程共用同步后端"),
+        `settings notes copy mismatch: ${editorPanel}`);
+      const notesHidden = searchPage.locator("#settings-notes-hidden");
+      assert(!(await notesHidden.isChecked()), "notes segment should start visible");
+      await notesHidden.click();
+      await waitToast(searchPage, "已隐藏首页笔记分段");
+      await searchPage.locator("#settings-close").click();
+      await searchPage.waitForFunction(() => document.querySelector("#settings-dialog").hidden);
+      await searchPage.waitForFunction(() => {
+        const seg = document.querySelector("#libSeg");
+        const list = document.querySelector("#projects-list");
+        const notes = document.querySelector("#notes-home-view");
+        return Boolean(seg && seg.hidden && list && !list.hidden && notes && notes.hidden);
+      }, undefined, { timeout: 10000 });
+      assert((await searchPage.evaluate(() => localStorage.getItem("pixweft:notes:seg-hidden"))) === "1",
+        "hidden segment preference should be stored locally");
+      await searchPage.reload();
+      await waitSession(searchPage);
+      await goHome(searchPage);
+      await searchPage.waitForFunction(() => {
+        const seg = document.querySelector("#libSeg");
+        const list = document.querySelector("#projects-list");
+        return Boolean(seg && seg.hidden && list && !list.hidden);
+      }, undefined, { timeout: 10000 });
+
+      // Command palette (on the editor canvas) opens the notes library even with the segment hidden.
+      await searchPage.keyboard.press("Escape");
+      await searchPage.waitForFunction(() => document.querySelector("#projects-dialog").hidden);
+      await searchPage.keyboard.press("Control+Shift+P");
+      await searchPage.waitForSelector("#command-palette:not([hidden])");
+      await searchPage.locator("#command-input").fill("笔记库");
+      await wait(120);
+      await searchPage.keyboard.press("Enter");
+      await searchPage.waitForSelector("#notes-home-view:not([hidden])", { timeout: 10000 });
+      await searchPage.waitForFunction(() => document.querySelectorAll(".notes-grid .notes-card").length === 3);
+      assert(await searchPage.locator(".notes-seg-back-btn").isVisible(), "hidden segment should show a back-to-projects control");
+      await searchPage.locator(".notes-seg-back-btn").click();
+      await searchPage.waitForFunction(() => {
+        const list = document.querySelector("#projects-list");
+        const notes = document.querySelector("#notes-home-view");
+        return Boolean(list && !list.hidden && notes && notes.hidden);
+      }, undefined, { timeout: 10000 });
+
+      // Toggle the setting back off restores the segment.
+      await searchPage.evaluate(() => window.__openSettings("editor"));
+      await searchPage.waitForSelector("#settings-dialog:not([hidden])");
+      await searchPage.waitForSelector('.settings-panel.on[data-settings-panel="editor"]');
+      assert(await searchPage.locator("#settings-notes-hidden").isChecked(), "hidden checkbox should reflect stored preference");
+      await searchPage.locator("#settings-notes-hidden").click();
+      await waitToast(searchPage, "已显示首页笔记分段");
+      await searchPage.locator("#settings-close").click();
+      await searchPage.waitForFunction(() => document.querySelector("#settings-dialog").hidden);
+      await searchPage.waitForFunction(() => {
+        const seg = document.querySelector("#libSeg");
+        return Boolean(seg && !seg.hidden);
+      }, undefined, { timeout: 10000 });
+    });
+  } finally {
+    await searchContext.close();
   }
 
   // --- Draft rules: local-only draft slot, effective-content judgment, default title ---
@@ -1998,15 +2301,27 @@ export async function run(ctx) {
       assert((await imgPage.locator(".notes-image-block").count()) === 2, "both images should render after reopen");
       await closeNote(imgPage);
 
-      // Deleting the note sweeps its now-unreferenced asset row (GC).
+      // Trashing keeps the image asset (trashed row still references it); purging the
+      // trash entry sweeps the now-unreferenced asset row (GC).
       await imgPage.waitForSelector(".notes-card");
       await clickNoteByTitle(imgPage, "图片笔记");
       await imgPage.locator(".notes-more").click();
       await imgPage.locator('.notes-more-item[data-action="delete"]').click();
       await imgPage.waitForSelector("#project-action-dialog:not([hidden])");
       await imgPage.locator("#project-action-ok").click();
-      await waitDb(imgPage, (d) => d.notes.length === 0 && d.drafts.length === 0 && d.assets.length === 0 && d.tombstones.length === 1,
-        "delete note sweeps orphaned image asset");
+      await waitToast(imgPage, "已移入回收站");
+      await waitDb(imgPage, (d) => d.notes.length === 1 && d.notes[0].trashedAt > 0 && d.assets.length > 0
+        && d.tombstones.length === 0, "trashing note keeps its image asset");
+      await imgPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      await imgPage.locator("#libMore").click();
+      await imgPage.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await imgPage.waitForSelector(".notes-card.is-trash");
+      await imgPage.locator(".notes-card.is-trash .notes-trash-purge").click();
+      await imgPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await imgPage.locator("#project-action-ok").click();
+      await waitToast(imgPage, "已彻底删除笔记");
+      await waitDb(imgPage, (d) => d.notes.length === 0 && d.drafts.length === 0 && d.assets.length === 0 && d.tombstones.length === 1
+        && d.index.length === 0, "purging trashed note sweeps orphaned image asset");
 
       // Seed a note whose image asset is missing: runtime placeholder, data intact.
       await imgPage.waitForSelector(".notes-empty");
@@ -2672,18 +2987,26 @@ export async function run(ctx) {
         "backup note JSON should carry the canonical NoteDoc");
       await closeSettings(backupPage);
 
-      // 4) Delete the main note, add a different note, then import the backup:
-      //    missing note is restored (tombstone cleared), existing note is kept.
+      // 4) Permanently delete the main note (via trash), add a different note, then
+      //    import the backup: missing note is restored (tombstone cleared), existing note is kept.
       await showNotesHome(backupPage);
       await clickNoteByTitle(backupPage, "冲突中的另一版");
       await backupPage.locator(".notes-more").click();
       await backupPage.locator('.notes-more-item[data-action="delete"]').click();
       await backupPage.waitForSelector("#project-action-dialog:not([hidden])");
       await backupPage.locator("#project-action-ok").click();
-      await waitToast(backupPage, "已删除笔记");
+      await waitToast(backupPage, "已移入回收站");
       await backupPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      await backupPage.locator("#libMore").click();
+      await backupPage.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await backupPage.waitForSelector(".notes-card.is-trash");
+      await backupPage.locator(".notes-card.is-trash .notes-trash-purge").click();
+      await backupPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await backupPage.locator("#project-action-ok").click();
+      await waitToast(backupPage, "已彻底删除笔记");
       await waitDb(backupPage, (data) => !data.notes.some((item) => item.id === mainId)
-        && data.tombstones.some((item) => item.noteId === mainId), "main note deleted before restore");
+        && data.tombstones.some((item) => item.noteId === mainId), "main note purged before restore");
+      await backupPage.locator(".notes-trash-back").click();
 
       await showNotesHome(backupPage);
       await backupPage.locator("#projects-new").click();
@@ -2861,10 +3184,17 @@ export async function run(ctx) {
       await syncBPage.locator('.notes-more-item[data-action="delete"]').click();
       await syncBPage.waitForSelector("#project-action-dialog:not([hidden])");
       await syncBPage.locator("#project-action-ok").click();
-      await waitToast(syncBPage, "已删除笔记");
+      await waitToast(syncBPage, "已移入回收站");
       await syncBPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      await syncBPage.locator("#libMore").click();
+      await syncBPage.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await syncBPage.waitForSelector(".notes-card.is-trash");
+      await syncBPage.locator(".notes-card.is-trash .notes-trash-purge").click();
+      await syncBPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await syncBPage.locator("#project-action-ok").click();
+      await waitToast(syncBPage, "已彻底删除笔记");
       await waitDb(syncBPage, (data) => !data.notes.some((item) => item.id === tombId)
-        && data.tombstones.some((item) => item.noteId === tombId), "tombstone written on B");
+        && data.tombstones.some((item) => item.noteId === tombId), "tombstone written on B after purging trash");
       await syncBPage.evaluate(() => window.__openSettings("sync"));
       await syncBPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
       const deletesBefore = syncBackend.requests.filter((item) => item.method === "DELETE").length;

@@ -2,11 +2,32 @@
 // home header/list DOM without importing host shell modules; persistence's
 // project view is parked (hidden) while the notes segment is active.
 
-import { el } from './notes-ui.js';
-import { deriveExcerpt, deriveFallbackTitle } from './note-store.js';
+import { el, svgIcon } from './notes-ui.js';
+import {
+  deriveExcerpt,
+  deriveFallbackTitle,
+  isPinnedRecord,
+  isTrashedRecord,
+  splitNotesByTrash,
+  restoreNoteFromTrash,
+  setNotePinned,
+  purgeExpiredTrash,
+  emptyTrash,
+  trashRemainingDays,
+} from './note-store.js';
+import {
+  buildNoteIndexEntry,
+  ensureNoteIndex,
+  noteMatchesQuery,
+  highlightParts,
+  buildSnippet,
+  findMatchRanges,
+} from './note-index.js';
+import { gcNoteAssets } from './asset-store.js';
 
 const TAB_KEY = 'pixweft:notes:tab';
 const SORT_KEY = 'pixweft:notes:sort';
+const SEG_HIDDEN_KEY = 'pixweft:notes:seg-hidden';
 const PROJECT_SEARCH_PLACEHOLDER = '搜索工程名、尺寸或分类标签…';
 const NOTES_SEARCH_PLACEHOLDER = '搜索笔记标题或内容…';
 
@@ -38,6 +59,10 @@ function readStoredTab() {
 
 function writeStoredTab(tab) {
   try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode */ }
+}
+
+function readSegHidden() {
+  try { return localStorage.getItem(SEG_HIDDEN_KEY) === '1'; } catch { return false; }
 }
 
 function readStoredSort() {
@@ -94,6 +119,21 @@ function displayTitle(rec) {
   return { text: '未命名笔记', untitled: true };
 }
 
+function appendHighlighted(parent, text, query) {
+  const parts = highlightParts(text, query);
+  for (const part of parts) {
+    if (!part.text) continue;
+    if (part.hit) {
+      const mark = document.createElement('mark');
+      mark.className = 'notes-hit';
+      mark.textContent = part.text;
+      parent.appendChild(mark);
+    } else {
+      parent.appendChild(document.createTextNode(part.text));
+    }
+  }
+}
+
 /**
  * @param {object} deps
  * @param {object} deps.store
@@ -128,8 +168,11 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
   let notesSort = readStoredSort();
   let records = [];
   let drafts = [];
+  let entries = {};
   let notesError = null;
+  let viewMode = 'active';
   let viewFilterProjectId = null;
+  let segHidden = readSegHidden();
   let projectParked = null;
   let refreshToken = 0;
   let refreshing = false;
@@ -138,6 +181,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
   let wasActiveWhenHidden = false;
 
   if (libTitle) libTitle.hidden = true;
+  if (seg && seg.hidden !== segHidden) seg.hidden = segHidden;
 
   function toast(message, options) {
     if (host && typeof host.toast === 'function') host.toast(message, options);
@@ -198,6 +242,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     if (selAll && !selAll.hidden) selAll.hidden = true;
     if (notesView && notesView.hidden) notesView.hidden = false;
     if (libTitle && !libTitle.hidden) libTitle.hidden = true;
+    if (seg && seg.hidden !== segHidden) seg.hidden = segHidden;
     if (search) {
       const wantPlaceholder = NOTES_SEARCH_PLACEHOLDER;
       if (search.getAttribute('placeholder') !== wantPlaceholder) search.setAttribute('placeholder', wantPlaceholder);
@@ -240,7 +285,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     }
     if (newBtn) newBtn.style.display = parked.newDisplay;
     if (countEl) countEl.style.display = parked.countDisplay;
-    if (seg) seg.hidden = false;
+    if (seg && seg.hidden !== segHidden) seg.hidden = segHidden;
     if (libTitle) libTitle.hidden = true;
     paintSeg('projects');
   }
@@ -257,7 +302,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     }
     parkProjects();
     active = true;
-    if (persist) writeStoredTab('notes');
+    if (persist) writeStoredTab(segHidden ? 'projects' : 'notes');
     applyNotesChrome();
     void refresh();
   }
@@ -287,6 +332,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
 
   function setTab(tab, options = {}) {
     if (tab === 'notes') {
+      if (segHidden) return;
       if (!active) enterNotes(options);
       else applyNotesChrome();
     } else if (tab === 'projects') {
@@ -336,7 +382,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
   });
   intercept(selAll, 'click', () => {});
 
-  // --- Notes menu (sort / export all) ---
+  // --- Notes menu (sort / export all / trash) ---
   function ensureMenu() {
     if (menu) return menu;
     menu = el('div', 'notes-menu');
@@ -359,9 +405,19 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
         return;
       }
       const act = event.target.closest('[data-notesact]');
-      if (act && act.dataset.notesact === 'export-all') {
+      if (!act) return;
+      const action = act.dataset.notesact;
+      if (action === 'export-all') {
         closeMenu();
         void exportAllNotes();
+      } else if (action === 'toggle-trash') {
+        closeMenu();
+        viewMode = 'trash';
+        void refresh();
+      } else if (action === 'back-notes') {
+        closeMenu();
+        viewMode = 'active';
+        paintNotesList();
       }
     });
     return menu;
@@ -412,17 +468,28 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     closeMenu();
     menu.dataset.kind = 'more';
     menu.replaceChildren();
-    const btn = el('button', 'notes-menu-item');
-    btn.type = 'button';
-    btn.setAttribute('role', 'menuitem');
-    btn.dataset.notesact = 'export-all';
-    btn.append(el('span', 'notes-menu-tx', '导出全部笔记 JSON'));
-    menu.appendChild(btn);
-    const note = el('div', 'notes-menu-note', '包含全部笔记与元数据');
+    const items = [];
+    if (viewMode === 'trash') {
+      items.push(['back-notes', '返回笔记库']);
+    } else {
+      items.push(['export-all', '导出全部笔记 JSON']);
+      const { trashed } = splitNotesByTrash(records);
+      items.push(['toggle-trash', `回收站（${trashed.length}）`]);
+    }
+    for (const [action, label] of items) {
+      const btn = el('button', 'notes-menu-item');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.notesact = action;
+      btn.append(el('span', 'notes-menu-tx', label));
+      menu.appendChild(btn);
+    }
+    const note = el('div', 'notes-menu-note',
+      viewMode === 'trash' ? '回收站只保留在本机 30 天' : '导出不含回收站；置顶与回收站不随同步');
     menu.appendChild(note);
     menu.hidden = false;
     positionMenu(libMore);
-    btn.focus();
+    menu.querySelector('.notes-menu-item')?.focus();
   }
 
   function closeMenu() {
@@ -453,6 +520,8 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     refreshing = true;
     notesError = null;
     try {
+      // Lazy expiry sweep: trashed notes past 30 days are purged on library open.
+      try { await purgeExpiredTrash(store); } catch { /* retry next refresh */ }
       const list = await store.listNotes();
       let draftList = [];
       if (typeof store.listNoteDrafts === 'function') {
@@ -472,26 +541,76 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     if (!active || token !== refreshToken) return;
     applyNotesChrome();
     paintNotesList();
+    // Derived index rebuild runs after first paint so large libraries stay fast.
+    void refreshIndex(token);
+  }
+
+  async function refreshIndex(token) {
+    let next;
+    try {
+      next = await ensureNoteIndex(store, records);
+    } catch {
+      return;
+    }
+    if (!active || token !== refreshToken) return;
+    entries = next && typeof next === 'object' ? next : {};
+    if (notesSearch.trim()) paintNotesList();
+  }
+
+  function entryFor(rec) {
+    const hit = rec && rec.id ? entries[rec.id] : null;
+    if (hit && typeof hit.text === 'string') return hit;
+    return buildNoteIndexEntry(rec, null, 0);
+  }
+
+  function activeRecords() {
+    return splitNotesByTrash(records).active;
+  }
+
+  function projectFilterOptions() {
+    const activeList = activeRecords();
+    const map = new Map();
+    for (const rec of activeList) {
+      if (!rec || !Array.isArray(rec.refs)) continue;
+      for (const ref of rec.refs) {
+        if (!ref || typeof ref.projectId !== 'string' || !ref.projectId) continue;
+        const label = typeof ref.labelSnapshot === 'string' ? ref.labelSnapshot.trim() : '';
+        const info = map.get(ref.projectId) || { projectId: ref.projectId, label: '', count: 0 };
+        if (!info.label && label) info.label = label;
+        map.set(ref.projectId, info);
+      }
+    }
+    const out = [];
+    for (const info of map.values()) {
+      const count = activeList.filter((rec) => rec && Array.isArray(rec.refs)
+        && rec.refs.some((ref) => ref && ref.projectId === info.projectId)).length;
+      out.push({ ...info, count, label: info.label || `工程 ${info.projectId.slice(0, 8)}` });
+    }
+    out.sort((a, b) => a.label.localeCompare(b.label, 'zh-Hans-CN'));
+    return out;
   }
 
   function filteredSortedRecords() {
-    const q = notesSearch.trim().toLowerCase();
-    const qCompact = q.replace(/\s+/g, '');
-    let list = records.slice();
+    const query = notesSearch.trim();
+    const split = splitNotesByTrash(records);
+    let list = (viewMode === 'trash' ? split.trashed : split.active).slice();
     if (viewFilterProjectId) {
       list = list.filter((rec) => Array.isArray(rec.refs) && rec.refs.some((ref) => ref && ref.projectId === viewFilterProjectId));
     }
-    if (q) {
-      list = list.filter((rec) => {
-        const { text } = displayTitle(rec);
-        const haystack = `${text} ${rec.title || ''} ${rec.fallbackTitle || ''} ${rec.excerpt || ''}`.toLowerCase();
-        if (haystack.includes(q)) return true;
-        return qCompact ? haystack.replace(/\s+/g, '').includes(qCompact) : false;
-      });
+    if (query) {
+      list = list.filter((rec) => noteMatchesQuery(entryFor(rec), rec, query));
     }
     const { key, dir } = notesSort;
     const mul = dir === 'asc' ? 1 : -1;
-    list.sort((a, b) => {
+    const bySort = (a, b) => {
+      if (viewMode === 'trash') {
+        const ta = Number(a.trashedAt) || 0;
+        const tb = Number(b.trashedAt) || 0;
+        if (ta !== tb) return tb - ta;
+      }
+      const pa = isPinnedRecord(a) ? 1 : 0;
+      const pb = isPinnedRecord(b) ? 1 : 0;
+      if (pa !== pb) return pb - pa;
       if (key === 'title') {
         const cmp = displayTitle(a).text.localeCompare(displayTitle(b).text, 'zh-Hans-CN');
         if (cmp !== 0) return cmp * mul;
@@ -500,7 +619,8 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       const cmp = (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0);
       if (cmp !== 0) return cmp * mul;
       return displayTitle(a).text.localeCompare(displayTitle(b).text, 'zh-Hans-CN');
-    });
+    };
+    list.sort(bySort);
     return list;
   }
 
@@ -566,29 +686,122 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     void refresh();
   }
 
+  function buildSegBackBar() {
+    const bar = el('div', 'notes-seg-back');
+    const btn = el('button', 'notes-btn notes-seg-back-btn');
+    btn.type = 'button';
+    btn.setAttribute('aria-label', '返回工程库');
+    btn.title = '返回工程库';
+    btn.appendChild(svgIcon('chevronLeft', 16));
+    btn.append(document.createTextNode('工程库'));
+    btn.addEventListener('click', () => { setTab('projects'); });
+    bar.appendChild(btn);
+    return bar;
+  }
+
+  function buildProjectFilter() {
+    const options = projectFilterOptions();
+    if (!options.length && !viewFilterProjectId) return null;
+    const wrap = el('div', 'notes-filter');
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', '按工程筛选');
+    const addChip = (projectId, label, on) => {
+      const btn = el('button', `notes-filter-chip${on ? ' is-on' : ''}`, label);
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(on));
+      btn.dataset.projectId = projectId || '';
+      btn.addEventListener('click', () => {
+        viewFilterProjectId = projectId || null;
+        paintNotesList();
+      });
+      wrap.appendChild(btn);
+    };
+    addChip(null, '全部工程', !viewFilterProjectId);
+    let found = false;
+    for (const opt of options) {
+      if (opt.projectId === viewFilterProjectId) found = true;
+      addChip(opt.projectId, `${opt.label} · ${opt.count}`, viewFilterProjectId === opt.projectId);
+    }
+    if (viewFilterProjectId && !found) {
+      addChip(viewFilterProjectId, `工程 ${viewFilterProjectId.slice(0, 8)} · 0`, true);
+    }
+    return wrap;
+  }
+
+  function buildTrashHeader() {
+    const { trashed } = splitNotesByTrash(records);
+    const head = el('div', 'notes-trash-head');
+    const copy = el('div', 'notes-trash-copy');
+    copy.appendChild(el('h3', 'notes-trash-title', '回收站'));
+    copy.appendChild(el('p', 'notes-trash-note', '本机保留 30 天，到期自动清理；不随同步与备份。'));
+    const actions = el('div', 'notes-trash-heading-actions');
+    const back = el('button', 'notes-btn notes-trash-back', '返回笔记库');
+    back.type = 'button';
+    back.addEventListener('click', () => {
+      viewMode = 'active';
+      paintNotesList();
+    });
+    actions.appendChild(back);
+    if (trashed.length) {
+      const clear = el('button', 'notes-btn notes-trash-clear is-danger', '清空回收站');
+      clear.type = 'button';
+      clear.addEventListener('click', () => { void clearTrash(); });
+      actions.appendChild(clear);
+    }
+    head.append(copy, actions);
+    return head;
+  }
+
   function paintNotesList() {
     if (!notesView || !active) return;
     const my = ++paintSeq;
     notesView.replaceChildren();
+    const query = notesSearch.trim();
+    if (viewMode === 'trash') {
+      notesView.appendChild(buildTrashHeader());
+      const list = filteredSortedRecords();
+      if (countEl) countEl.textContent = String(list.length);
+      if (notesError) {
+        notesView.appendChild(buildErrorState());
+        return;
+      }
+      if (!list.length) {
+        const empty = el('div', 'notes-empty');
+        empty.append(el('h3', '', '回收站是空的'));
+        empty.append(el('p', '', '删除的笔记会在这里保留 30 天，可随时恢复。'));
+        notesView.appendChild(empty);
+        return;
+      }
+      const grid = el('ul', 'notes-grid notes-grid-trash');
+      for (const rec of list) grid.appendChild(buildTrashCard(rec));
+      notesView.appendChild(grid);
+      return;
+    }
+    if (segHidden) notesView.appendChild(buildSegBackBar());
     if (drafts.length) notesView.appendChild(buildDraftsBanner());
+    const filterBar = buildProjectFilter();
+    if (filterBar) notesView.appendChild(filterBar);
     const list = filteredSortedRecords();
     if (countEl) countEl.textContent = String(list.length);
     if (notesError) {
-      const empty = el('div', 'notes-empty');
-      empty.append(el('h3', '', '读取本地笔记失败'));
-      empty.append(el('p', '', notesError));
-      const retry = el('button', 'notes-btn', '重试');
-      retry.type = 'button';
-      retry.addEventListener('click', () => { void refresh(); });
-      empty.appendChild(retry);
-      notesView.appendChild(empty);
+      notesView.appendChild(buildErrorState());
       return;
     }
     if (!list.length) {
       const empty = el('div', 'notes-empty');
-      if (records.length === 0) {
+      if (!activeRecords().length) {
         empty.append(el('h3', '', '还没有笔记'));
         empty.append(el('p', '', '点击右上角「+ 新建」新建第一篇笔记。'));
+      } else if (viewFilterProjectId) {
+        empty.append(el('h3', '', '这个工程还没有关联笔记'));
+        empty.append(el('p', '', '换个筛选，或清空工程筛选。'));
+        const clear = el('button', 'notes-btn', '显示全部笔记');
+        clear.type = 'button';
+        clear.addEventListener('click', () => {
+          viewFilterProjectId = null;
+          paintNotesList();
+        });
+        empty.appendChild(clear);
       } else {
         empty.append(el('h3', '', '没有匹配的笔记'));
         empty.append(el('p', '', '换个关键词，或清空搜索。'));
@@ -610,36 +823,76 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     }
 
     const grid = el('ul', 'notes-grid');
-    for (const rec of list) grid.appendChild(buildCard(rec));
+    for (const rec of list) grid.appendChild(buildCard(rec, query));
     notesView.appendChild(grid);
     void fillCardThumbnails(my, grid, list);
   }
 
-  function buildCard(rec) {
+  function buildErrorState() {
+    const empty = el('div', 'notes-empty');
+    empty.append(el('h3', '', '读取本地笔记失败'));
+    empty.append(el('p', '', notesError));
+    const retry = el('button', 'notes-btn', '重试');
+    retry.type = 'button';
+    retry.addEventListener('click', () => { void refresh(); });
+    empty.appendChild(retry);
+    return empty;
+  }
+
+  function excerptTextFor(rec, query) {
+    const own = typeof rec.excerpt === 'string' ? rec.excerpt : '';
+    if (!query) return { text: own, query: '' };
+    if (own && findMatchRanges(own, query).length) return { text: own, query };
+    const entry = entryFor(rec);
+    if (entry && entry.text && findMatchRanges(entry.text, query).length) {
+      return { text: buildSnippet(entry.text, query), query };
+    }
+    return { text: own, query: '' };
+  }
+
+  function buildCard(rec, query = '') {
     const card = el('li', 'notes-card');
+    card.dataset.noteId = rec.id || '';
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
     const titleInfo = displayTitle(rec);
-    card.setAttribute('aria-label', `${titleInfo.text}，引用 ${Array.isArray(rec.refs) ? rec.refs.length : 0}，更新于 ${agoText(rec.updatedAt)}`);
+    const pinned = isPinnedRecord(rec);
+    if (pinned) card.classList.add('is-pinned');
+    card.setAttribute('aria-label', `${titleInfo.text}，引用 ${Array.isArray(rec.refs) ? rec.refs.length : 0}，更新于 ${agoText(rec.updatedAt)}${pinned ? '，已置顶' : ''}`);
 
     const head = el('div', 'notes-card-head');
-    const title = el('div', 'notes-card-title', titleInfo.text);
+    const title = el('div', 'notes-card-title');
+    appendHighlighted(title, titleInfo.text, query);
     head.appendChild(title);
     if (rec.conflict) {
       card.classList.add('is-conflict');
       head.appendChild(el('span', 'notes-card-badge', '冲突副本'));
     }
     if (titleInfo.untitled) head.appendChild(el('span', 'notes-card-untitled', '未命名'));
+    const pin = el('button', `notes-card-pin${pinned ? ' is-on' : ''}`);
+    pin.type = 'button';
+    pin.setAttribute('aria-pressed', String(pinned));
+    pin.setAttribute('aria-label', pinned ? `取消置顶：${titleInfo.text}` : `置顶：${titleInfo.text}`);
+    pin.title = pinned ? '取消置顶' : '置顶';
+    pin.appendChild(svgIcon('pin', 16));
+    pin.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void togglePin(rec, titleInfo.text);
+    });
+    pin.addEventListener('keydown', (event) => { event.stopPropagation(); });
+    head.appendChild(pin);
     card.appendChild(head);
 
-    const excerpt = el('div', 'notes-card-excerpt', rec.excerpt || '');
-    if (!rec.excerpt) excerpt.classList.add('is-empty');
+    const excerptInfo = excerptTextFor(rec, query);
+    const excerpt = el('div', 'notes-card-excerpt');
+    if (excerptInfo.text) appendHighlighted(excerpt, excerptInfo.text, excerptInfo.query);
+    else excerpt.classList.add('is-empty');
     card.appendChild(excerpt);
 
     const refs = Array.isArray(rec.refs) ? rec.refs : [];
     if (refs.length) {
       const strip = el('div', 'notes-card-refs');
-      const miniIds = [];
       for (const ref of refs.slice(0, 3)) {
         if (!ref || typeof ref.id !== 'string') continue;
         const mini = el('span', 'notes-card-thumb');
@@ -649,7 +902,6 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
         img.hidden = true;
         mini.appendChild(img);
         strip.appendChild(mini);
-        miniIds.push(ref.id);
       }
       if (refs.length > 3) strip.appendChild(el('span', 'notes-card-refmore', `+${refs.length - 3}`));
       const meta = el('div', 'notes-card-meta', `引用 ${refs.length} · ${agoText(rec.updatedAt)}`);
@@ -669,6 +921,122 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       }
     });
     return card;
+  }
+
+  function buildTrashCard(rec) {
+    const query = notesSearch.trim();
+    const card = el('li', 'notes-card is-trash');
+    card.dataset.noteId = rec.id || '';
+    const titleInfo = displayTitle(rec);
+    const head = el('div', 'notes-card-head');
+    const title = el('div', 'notes-card-title');
+    appendHighlighted(title, titleInfo.text, query);
+    head.appendChild(title);
+    if (rec.conflict) head.appendChild(el('span', 'notes-card-badge', '冲突副本'));
+    if (titleInfo.untitled) head.appendChild(el('span', 'notes-card-untitled', '未命名'));
+    card.appendChild(head);
+
+    const excerptInfo = excerptTextFor(rec, query);
+    const excerpt = el('div', 'notes-card-excerpt');
+    if (excerptInfo.text) appendHighlighted(excerpt, excerptInfo.text, excerptInfo.query);
+    else excerpt.classList.add('is-empty');
+    card.appendChild(excerpt);
+
+    const days = trashRemainingDays(rec);
+    const expires = days > 0 ? `剩余 ${days} 天` : '即将清理';
+    card.appendChild(el('div', 'notes-card-meta', `移入回收站 ${agoText(rec.trashedAt)} · ${expires}`));
+
+    const actions = el('div', 'notes-trash-actions');
+    const restore = el('button', 'notes-btn notes-trash-restore', '恢复');
+    restore.type = 'button';
+    restore.setAttribute('aria-label', `恢复笔记：${titleInfo.text}`);
+    restore.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void restoreTrashed(rec, titleInfo.text);
+    });
+    const purge = el('button', 'notes-btn notes-trash-purge is-danger', '彻底删除');
+    purge.type = 'button';
+    purge.setAttribute('aria-label', `彻底删除：${titleInfo.text}`);
+    purge.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void purgeTrashed(rec, titleInfo.text);
+    });
+    actions.append(restore, purge);
+    card.appendChild(actions);
+    return card;
+  }
+
+  async function togglePin(rec, title) {
+    const next = !isPinnedRecord(rec);
+    try {
+      await setNotePinned(store, rec.id, next);
+    } catch (error) {
+      toast(`置顶失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return;
+    }
+    toast(next ? `已置顶「${title}」` : `已取消置顶「${title}」`, { kind: 'info' });
+    void refresh();
+  }
+
+  async function restoreTrashed(rec, title) {
+    try {
+      await restoreNoteFromTrash(store, rec.id);
+    } catch (error) {
+      toast(`恢复失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return;
+    }
+    toast(`已恢复「${title}」`, { kind: 'info' });
+    void refresh();
+  }
+
+  async function sweepAssets() {
+    try { await gcNoteAssets(store); } catch { /* best-effort cleanup */ }
+  }
+
+  async function purgeTrashed(rec, title) {
+    let ok = true;
+    if (host && typeof host.confirm === 'function') {
+      ok = await host.confirm({
+        title: '彻底删除笔记',
+        message: `彻底删除「${title}」？此操作不可恢复，本机记录、缩略图缓存与索引会一并移除。`,
+        confirmLabel: '彻底删除',
+        danger: true,
+      });
+    }
+    if (!ok) return;
+    try {
+      await store.removeNote(rec.id);
+    } catch (error) {
+      toast(`删除失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return;
+    }
+    void sweepAssets();
+    toast('已彻底删除笔记', { kind: 'info' });
+    void refresh();
+  }
+
+  async function clearTrash() {
+    const { trashed } = splitNotesByTrash(records);
+    if (!trashed.length) return;
+    let ok = true;
+    if (host && typeof host.confirm === 'function') {
+      ok = await host.confirm({
+        title: '清空回收站',
+        message: `清空回收站中的 ${trashed.length} 篇笔记？此操作不可恢复。`,
+        confirmLabel: '清空回收站',
+        danger: true,
+      });
+    }
+    if (!ok) return;
+    try {
+      await emptyTrash(store);
+    } catch (error) {
+      toast(`清空失败：${(error && error.message) || '无法写入本机存储'}`, { kind: 'error' });
+      return;
+    }
+    void sweepAssets();
+    toast('回收站已清空', { kind: 'info' });
+    void refresh();
   }
 
   const assetThumbUrls = new Map();
@@ -747,7 +1115,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       toast('读取本地笔记失败', { kind: 'error' });
       return;
     }
-    meta = (Array.isArray(meta) ? meta : []).filter((rec) => rec && !rec.conflict);
+    meta = (Array.isArray(meta) ? meta : []).filter((rec) => rec && !rec.conflict && !isTrashedRecord(rec));
     if (!meta.length) {
       toast('还没有笔记可导出', { kind: 'info' });
       return;
@@ -785,6 +1153,8 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     if (!dialog) return;
     const hidden = Boolean(dialog.hidden);
     if (hidden) {
+      // With the notes segment hidden, closing home returns to projects next time.
+      if (segHidden && active) leaveNotes({ persist: false });
       wasActiveWhenHidden = active;
       lastDialogHidden = true;
       closeMenu();
@@ -799,7 +1169,7 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       wasActiveWhenHidden = false;
       return;
     }
-    if (stored === 'notes') {
+    if (!segHidden && stored === 'notes') {
       if (becameVisible || !projectParked) enterNotes({ persist: false });
     } else {
       paintSeg('projects');
@@ -816,6 +1186,15 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
       onMutation();
     });
   };
+
+  // Host toolbar updates can re-show the segment while rendering the project
+  // library; keep the local "hidden" preference authoritative.
+  if (seg) {
+    const segObserver = new MutationObserver(() => {
+      if (segHidden && !seg.hidden) seg.hidden = true;
+    });
+    segObserver.observe(seg, { attributes: true, attributeFilter: ['hidden'] });
+  }
 
   if (dialog) {
     const observer = new MutationObserver(scheduleMutationCheck);
@@ -836,12 +1215,14 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
   }
 
   function init() {
+    segHidden = readSegHidden();
+    if (seg && seg.hidden !== segHidden) seg.hidden = segHidden;
     paintSeg(active ? 'notes' : 'projects');
     if (!dialog) return;
     // Handle the already-visible home shell on startup (dialog may not toggle hidden).
     if (!dialog.hidden) {
       lastDialogHidden = false;
-      if (readStoredTab() === 'notes') {
+      if (!segHidden && readStoredTab() === 'notes') {
         enterNotes({ persist: false });
       } else {
         paintSeg('projects');
@@ -856,11 +1237,12 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
   /** Open the notes segment from outside the home library (command palette). */
   async function openNotesSection({ projectId = null } = {}) {
     viewFilterProjectId = projectId || null;
+    viewMode = 'active';
     if (dialog) {
       dialog.hidden = false;
       dialog.classList.add('home');
     }
-    if (!active) enterNotes({ persist: true });
+    if (!active) enterNotes({ persist: !segHidden });
     else {
       applyNotesChrome();
       await refresh();
@@ -871,11 +1253,32 @@ export function createNotesHome({ store, host, onOpenNote, onOpenDraft, onNewNot
     }
   }
 
+  function setSegmentHidden(hidden) {
+    const next = Boolean(hidden);
+    segHidden = next;
+    try { localStorage.setItem(SEG_HIDDEN_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+    if (seg && seg.hidden !== segHidden) seg.hidden = segHidden;
+    if (segHidden && active) {
+      leaveNotes({ persist: false });
+      return;
+    }
+    if (active) {
+      applyNotesChrome();
+      paintNotesList();
+    }
+  }
+
+  function getSegmentHidden() {
+    return segHidden;
+  }
+
   return {
     init,
     setTab,
     openNotesSection,
     refresh,
+    setSegmentHidden,
+    getSegmentHidden,
     isNotesActive: () => active,
   };
 }

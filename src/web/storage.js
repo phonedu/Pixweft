@@ -641,6 +641,9 @@ export async function listNotes() {
       refs: Array.isArray(rec.refs) ? rec.refs : [],
       conflict: Boolean(rec.conflict),
       conflictOf: rec.conflictOf || null,
+      pinnedAt: Number(rec.pinnedAt) || 0,
+      trashedAt: Number(rec.trashedAt) || 0,
+      trashExpiresAt: Number(rec.trashExpiresAt) || 0,
     }))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
@@ -713,6 +716,43 @@ export async function saveNote(record, expectedUpdatedAt = null) {
   });
 }
 
+// Local-only record metadata (pinned / trash): never in NoteDoc, never synced,
+// never backed up. `null` removes the field from the row.
+const NOTE_META_KEYS = new Set(['pinnedAt', 'trashedAt', 'trashExpiresAt']);
+
+/** Patch local record metadata on an existing note row; returns the row or null. */
+export async function updateNoteMeta(id, patch) {
+  if (!id || !patch || typeof patch !== 'object') return null;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = txStores(db, [NOTES], 'readwrite');
+    const store = tx.objectStore(NOTES);
+    let out = null;
+    const read = store.get(id);
+    read.onsuccess = () => {
+      const existing = read.result;
+      if (!existing) return;
+      let changed = false;
+      const next = { ...existing };
+      for (const key of NOTE_META_KEYS) {
+        if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+        const value = patch[key];
+        if (value === null || value === undefined) {
+          if (key in next) { delete next[key]; changed = true; }
+        } else {
+          next[key] = Number(value) || 0;
+          changed = true;
+        }
+      }
+      if (changed) store.put(next);
+      out = next;
+    };
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 /** Save a read-only conflict copy row. Never collides with a normal note id. */
 export async function saveConflictCopy(record) {
   if (!record || !record.id || !record.conflictOf) throw new Error('冲突副本缺少 id');
@@ -751,8 +791,9 @@ export async function removeNote(id) {
   if (!id) return;
   const db = await openDb();
   await new Promise((resolve, reject) => {
-    const tx = txStores(db, [NOTES, NOTE_SNAPSHOTS, NOTE_TOMBSTONES], 'readwrite');
+    const tx = txStores(db, [NOTES, NOTE_SNAPSHOTS, NOTE_TOMBSTONES, NOTE_INDEX], 'readwrite');
     tx.objectStore(NOTES).delete(id);
+    tx.objectStore(NOTE_INDEX).delete(id);
     const tombstones = tx.objectStore(NOTE_TOMBSTONES);
     const readTomb = tombstones.get(id);
     readTomb.onsuccess = () => {
@@ -872,6 +913,38 @@ export async function removeNoteAsset(sha256) {
   let key;
   try { key = assetSha(sha256); } catch { return; }
   await run(NOTE_ASSETS, 'readwrite', (store) => store.delete(key));
+}
+
+// ---------- derived full-text note index (v8) ----------
+// keyPath `noteId`. Rebuildable from `notes` rows, local-only: never in
+// NoteDoc, sync or backup.
+
+export async function listNoteIndex() {
+  return (await run(NOTE_INDEX, 'readonly', (store) => store.getAll())) || [];
+}
+
+export async function getNoteIndexEntry(noteId) {
+  if (!noteId) return null;
+  return (await run(NOTE_INDEX, 'readonly', (store) => store.get(noteId))) || null;
+}
+
+/** Bulk upsert derived index rows in one transaction. */
+export async function saveNoteIndexEntries(entries) {
+  const list = Array.isArray(entries) ? entries.filter((entry) => entry && entry.noteId) : [];
+  if (!list.length) return 0;
+  await run(NOTE_INDEX, 'readwrite', (store) => {
+    for (const entry of list) store.put(entry);
+  });
+  return list.length;
+}
+
+export async function removeNoteIndexEntries(noteIds) {
+  const ids = Array.isArray(noteIds) ? noteIds.filter(Boolean) : [];
+  if (!ids.length) return 0;
+  await run(NOTE_INDEX, 'readwrite', (store) => {
+    for (const id of ids) store.delete(id);
+  });
+  return ids.length;
 }
 
 // ---------- derived note snapshot thumbnails ----------

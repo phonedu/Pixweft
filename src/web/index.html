@@ -1492,6 +1492,7 @@
               <button id="sync-preview-confirm" class="primary" type="button">确认并同步</button>
             </div>
           </div>
+          <p class="settings-note">笔记跟随同步仓库：与工程共用同一后端、各自独立清单；草稿与回收站只留在本机。</p>
         </section>
 
         <section class="settings-panel" data-settings-panel="storage">
@@ -1556,6 +1557,17 @@
             </div>
           </div>
           <p class="settings-note">网格立即应用到当前画布；时间轴开关只影响之后打开的工程，当前工程可在编辑器里切换。</p>
+          <div class="settings-section-row">
+            <svg class="settings-section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <p class="settings-section">笔记</p>
+          </div>
+          <div class="settings-group">
+            <div class="settings-row">
+              <div class="settings-row-copy"><span>隐藏首页笔记分段</span><small>只显示工程库；笔记仍可从命令面板「笔记库」打开</small></div>
+              <label class="settings-switch"><input id="settings-notes-hidden" type="checkbox"> 隐藏</label>
+            </div>
+          </div>
+          <p class="settings-note">开关只影响首页的「工程 / 笔记」分段，仅在本机记住；笔记与工程共用同步后端，草稿、置顶与回收站只留在本机。</p>
         </section>
 
         <section class="settings-panel" data-settings-panel="author">

@@ -211,6 +211,8 @@ import {
   notesKeepConflictCopy,
   notesDiscardConflictCopy,
   notesRefreshHome,
+  notesSegmentHidden,
+  setNotesSegmentHidden,
 } from './notes/index.js';
 import { activeDoc, mirrorDoc } from './docs.js';
 import {
@@ -2948,6 +2950,8 @@ function syncEditorPrefs() {
   if (grid) grid.checked = ui.grid;
   const timeline = $('#settings-timeline');
   if (timeline) timeline.checked = getJSON(PREF_KEYS.timelineDefault, false) === true;
+  const notesHidden = $('#settings-notes-hidden');
+  if (notesHidden) notesHidden.checked = notesSegmentHidden();
   const background = getJSON(PREF_KEYS.newBackground, 'transparent') === 'white' ? 'white' : 'transparent';
   document.querySelectorAll('[data-new-bg]').forEach((button) => {
     const on = button.dataset.newBg === background;
@@ -5485,6 +5489,10 @@ function wire() {
   });
   $('#settings-timeline').addEventListener('change', () => {
     setJSON(PREF_KEYS.timelineDefault, $('#settings-timeline').checked);
+  });
+  $('#settings-notes-hidden').addEventListener('change', () => {
+    const hidden = setNotesSegmentHidden($('#settings-notes-hidden').checked);
+    toast(hidden ? '已隐藏首页笔记分段；可用命令面板「笔记库」打开' : '已显示首页笔记分段');
   });
   document.querySelectorAll('[data-new-bg]').forEach((button) => {
     button.addEventListener('click', () => {
