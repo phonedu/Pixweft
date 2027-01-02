@@ -17,7 +17,7 @@ import {
 import { SYNC_ERROR, SyncError } from './provider.js';
 
 // Matches the core/manifest project-id rule.
-const ID_RE = /^[A-Za-z0-9_-]{1,96}$/;
+const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** Abort a request that hangs; Safari without `AbortSignal.timeout` falls back. */
@@ -92,7 +92,7 @@ export function createGithubProvider({
   if (typeof fetchImpl !== 'function') {
     throw new SyncError(SYNC_ERROR.NETWORK, '当前环境没有 fetch');
   }
-  if (!/^\.[A-Za-z0-9]{1,16}$/.test(ext)) {
+  if (ext !== '' && !/^\.[A-Za-z0-9]{1,16}$/.test(ext)) {
     throw new SyncError(SYNC_ERROR.INVALID, '同步文件扩展名非法');
   }
 
@@ -150,10 +150,10 @@ export function createGithubProvider({
     if (!Array.isArray(body)) return [];
     return body
       .filter((item) => item && item.type === 'file'
-        && String(item.name).endsWith(ext)
+        && (ext === '' ? !String(item.name).startsWith('.') : String(item.name).endsWith(ext))
         && String(item.name) !== SYNC_LIBRARY_META_FILE)
       .map((item) => {
-        const key = String(item.name).slice(0, -ext.length);
+        const key = ext === '' ? String(item.name) : String(item.name).slice(0, -ext.length);
         return { id: key, key, name: item.name, sha: item.sha, size: item.size };
       });
   }

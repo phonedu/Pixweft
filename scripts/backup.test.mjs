@@ -7,6 +7,10 @@ import {
   BACKUP_VERSION,
   MAX_BACKUP_BYTES,
   MAX_BACKUP_ENTRIES,
+  MAX_BACKUP_ASSETS,
+  MAX_BACKUP_ASSET_BYTES,
+  backupAssetFileName,
+  backupNoteFileName,
   MAX_BACKUP_MANIFEST_BYTES,
   MAX_BACKUP_PROJECTS,
   assertBackupExportBounds,
@@ -321,4 +325,75 @@ test('backup export names stay importable and export bounds match the importer',
     );
     assert.doesNotThrow(() => parseBackupArchive(zip), `importer rejected export name for ${JSON.stringify(bad)}`);
   }
+});
+
+
+test('backup v2 parses referenced assets and enforces shared naming/limit rules', () => {
+  const sha = 'a'.repeat(64);
+  const data = new Uint8Array([1, 2, 3, 4]);
+  const file = backupAssetFileName(sha, 'image/png');
+  assert.equal(file, `assets/${sha}.png`);
+  assert.equal(backupNoteFileName(NOTE_UUID), `notes/${NOTE_UUID}.json`);
+  assert.equal(backupNoteFileName('bad'), null);
+
+  const manifest = {
+    format: BACKUP_FORMAT,
+    kind: BACKUP_KIND,
+    version: BACKUP_VERSION,
+    exportedAt: 5,
+    projects: [],
+    notes: [{ id: NOTE_UUID, title: '图', file: `notes/${NOTE_UUID}.json`, updatedAt: 1 }],
+    assets: [{ sha256: sha, mime: 'image/png', bytes: data.length, width: 1, height: 1, name: 'pixel.png', file }],
+  };
+  const zip = backupZip(manifest, [
+    [`notes/${NOTE_UUID}.json`, enc('{}')],
+    [file, data],
+  ]);
+  const parsed = parseBackupArchive(zip);
+  assert.equal(parsed.version, 2);
+  assert.equal(parsed.assets.length, 1);
+  assert.equal(parsed.assets[0].sha256, sha);
+  assert.deepEqual(Array.from(parsed.assets[0].data), [1, 2, 3, 4]);
+
+  // Missing manifest assets key stays backward compatible (empty list).
+  const legacyV2 = backupZip(
+    { ...manifest, assets: undefined },
+    [[`notes/${NOTE_UUID}.json`, enc('{}')]]
+  );
+  assert.deepEqual(parseBackupArchive(legacyV2).assets, []);
+
+  const badCases = [
+    [{ ...manifest.assets[0], file: `assets/${sha}.jpg` }, `assets/${sha}.png`, /资产文件名无效/],
+    [{ ...manifest.assets[0], mime: 'image/svg+xml' }, file, /资产标识无效/],
+    [{ ...manifest.assets[0], sha256: 'short' }, `assets/${sha}.png`, /资产标识无效/],
+    [{ ...manifest.assets[0], name: 'a/b.png' }, file, /资产名称无效/],
+    [{ ...manifest.assets[0], width: 0 }, file, /资产尺寸无效/],
+    [{ ...manifest.assets[0], bytes: MAX_BACKUP_ASSET_BYTES + 1 }, file, /资产大小无效/],
+    [{ ...manifest.assets[0], bytes: data.length + 1 }, file, /资产大小与清单不一致/],
+  ];
+  for (const [item, entryFile, pattern] of badCases) {
+    const bad = backupZip({ ...manifest, assets: [item] }, [
+      [`notes/${NOTE_UUID}.json`, enc('{}')],
+      [entryFile, data],
+    ]);
+    assert.throws(() => parseBackupArchive(bad), pattern);
+  }
+  // Missing asset entry and unlisted asset member are both rejected.
+  assert.throws(
+    () => parseBackupArchive(backupZip(manifest, [[`notes/${NOTE_UUID}.json`, enc('{}')]])),
+    /缺少资产文件/
+  );
+  assert.throws(
+    () => parseBackupArchive(backupZip(manifest, [
+      [`notes/${NOTE_UUID}.json`, enc('{}')],
+      [file, data],
+      [`assets/${'b'.repeat(64)}.png`, data],
+    ])),
+    /未列出的文件/
+  );
+  assert.throws(() => assertBackupExportBounds({ assetCount: MAX_BACKUP_ASSETS + 1 }), /资产数量超过上限/);
+  assert.equal(parseBackupArchive(backupZip(
+    { format: BACKUP_FORMAT, version: 1, projects: [] },
+    []
+  )).assets.length, 0);
 });

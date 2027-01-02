@@ -308,14 +308,16 @@ function createFakeGiteeStore() {
       body: JSON.stringify(body),
     });
     if (method === "GET") {
-      if (!rel.includes("/")) {
-        const prefix = `${rel}/`;
-        const items = [...files.entries()]
-          .filter(([key]) => key.startsWith(prefix) && !key.slice(prefix.length).includes("/"))
+      const dirPrefix = `${rel}/`;
+      const dirItems = rel
+        ? [...files.entries()]
+          .filter(([key]) => key.startsWith(dirPrefix) && !key.slice(dirPrefix.length).includes("/"))
           .map(([key, value]) => ({
-            type: "file", name: key.slice(prefix.length), sha: value.sha, size: value.bytes.length,
-          }));
-        await json(200, items);
+            type: "file", name: key.slice(dirPrefix.length), sha: value.sha, size: value.bytes.length,
+          }))
+        : [];
+      if (!rel.includes("/") || dirItems.length) {
+        await json(200, dirItems);
         return;
       }
       const file = files.get(rel);
@@ -3180,6 +3182,15 @@ export async function run(ctx) {
         "conflict copy should explain read-only state");
       assert((await backupPage.locator(".notes-readonly-view").innerText()).includes("冲突正文"),
         "conflict copy should render its blocks read-only");
+      await backupPage.waitForFunction(() => {
+        const el = document.querySelector(".notes-conflict-diff");
+        return Boolean(el && el.dataset.state === "diff");
+      }, undefined, { timeout: 8000 });
+      const diffText = await backupPage.locator(".notes-conflict-diff").innerText();
+      assert(diffText.includes("标题不同") && /修改|新增|删除/.test(diffText),
+        `conflict bar should summarize differences: ${diffText}`);
+      assert((await backupPage.locator(".notes-conflict-keep").innerText()).includes("替换"),
+        "conflict keep button should explain replace semantics");
       await backupPage.locator(".notes-conflict-keep").click();
       await waitToast(backupPage, "已保留此版");
       await backupPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
@@ -3307,6 +3318,98 @@ export async function run(ctx) {
       const cardsText = (await backupPage.locator("#notes-home-view").innerText()).replace(/\s+/g, " ");
       assert(cardsText.includes("冲突中的另一版") && cardsText.includes("保留新笔记"),
         "restored note and existing note should both show on notes home");
+
+      // 5) Image note: full backup includes assets/, and restoring after purge
+      //    brings both the note and its image bytes back.
+      const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const TINY_PNG = Buffer.from(PNG_B64, "base64");
+      await backupPage.locator("#projects-new").click();
+      await backupPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      await backupPage.locator(".notes-title").fill("图中笔记");
+      await backupPage.locator(".note-editor-root").click();
+      await backupPage.keyboard.type("图");
+      await backupPage.waitForSelector(".notes-blocktools:not([hidden])");
+      await backupPage.locator(".notes-tool-add").click();
+      await backupPage.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="image"]');
+      const chooserPromise = backupPage.waitForEvent("filechooser");
+      await backupPage.locator('.notes-block-menu [data-blockact="insert"][data-kind="image"]').click();
+      const chooser = await chooserPromise;
+      await chooser.setFiles({ name: "rig.png", mimeType: "image/png", buffer: TINY_PNG });
+      await backupPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      const dbImg = await waitDb(backupPage, (data) => data.drafts.length === 1
+        && docOf(data.drafts[0]).title === "图中笔记"
+        && docOf(data.drafts[0]).refs.some((ref) => ref.kind === "asset"),
+      "image note draft saved");
+      const imgDraftDoc = docOf(dbImg.drafts[0]);
+      const imgRef = imgDraftDoc.refs.find((ref) => ref.kind === "asset");
+      const imgNoteId = dbImg.drafts[0].id;
+      await closeNote(backupPage);
+      await waitDb(backupPage, (data) => data.notes.some((item) => item.id === imgNoteId)
+        && data.assets.some((asset) => asset.sha256 === imgRef.sha256), "image note committed with asset");
+
+      await backupPage.evaluate(() => window.__openSettings("storage"));
+      await backupPage.waitForSelector("#settings-dialog:not([hidden])");
+      const [imgDownload] = await Promise.all([
+        backupPage.waitForEvent("download"),
+        backupPage.locator("#settings-backup").click(),
+      ]);
+      const imgZipBytes = readFileSync(await imgDownload.path());
+      const imgEntries = readStoredZip(imgZipBytes);
+      const imgManifest = JSON.parse(Buffer.from(imgEntries.find((entry) => entry.name === "backup.json").data).toString("utf8"));
+      const assetEntryName = `assets/${imgRef.sha256}.png`;
+      assert(Array.isArray(imgManifest.assets) && imgManifest.assets.some((asset) =>
+        asset.sha256 === imgRef.sha256 && asset.mime === "image/png" && asset.file === assetEntryName
+        && asset.bytes === TINY_PNG.length && asset.width === 1 && asset.height === 1),
+      `backup asset manifest mismatch: ${JSON.stringify(imgManifest.assets)}`);
+      assert(imgEntries.some((entry) => entry.name === assetEntryName), "backup asset entry missing");
+      await closeSettings(backupPage);
+
+      // Permanently delete the image note: tombstone written, orphan asset GC'd.
+      await showNotesHome(backupPage);
+      await clickNoteByTitle(backupPage, "图中笔记");
+      await backupPage.locator(".notes-more").click();
+      await backupPage.locator('.notes-more-item[data-action="delete"]').click();
+      await backupPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await backupPage.locator("#project-action-ok").click();
+      await waitToast(backupPage, "已移入回收站");
+      await backupPage.waitForFunction(() => document.querySelector("#notesLayer").hidden);
+      await backupPage.locator("#libMore").click();
+      await backupPage.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await backupPage.waitForSelector(".notes-card.is-trash");
+      await backupPage.evaluate((id) => new Promise((resolve) => {
+        const card = [...document.querySelectorAll(".notes-card.is-trash")].find((el) => el.dataset.noteId === id);
+        if (card) card.querySelector(".notes-trash-purge").click();
+        resolve();
+      }), imgNoteId);
+      await backupPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await backupPage.locator("#project-action-ok").click();
+      await waitToast(backupPage, "已彻底删除笔记");
+      await waitDb(backupPage, (data) => !data.notes.some((item) => item.id === imgNoteId)
+        && data.tombstones.some((item) => item.noteId === imgNoteId)
+        && !data.assets.some((asset) => asset.sha256 === imgRef.sha256), "image note purged and asset swept", 12000);
+      await backupPage.locator(".notes-trash-back").click();
+      await backupPage.waitForFunction(() => document.querySelector("#notes-home-view").classList.contains("is-active") || !document.querySelector(".notes-trash-head"));
+
+      // Restore the backup: note + image asset both come back, image renders.
+      await openSettingsImport(backupPage);
+      await backupPage.setInputFiles("#file-input", {
+        name: "pixweft-image-backup.zip",
+        mimeType: "application/zip",
+        buffer: imgZipBytes,
+      });
+      await waitToast(backupPage, "备份已恢复", 12000);
+      await waitDb(backupPage, (data) => data.notes.some((item) => item.id === imgNoteId)
+        && !data.tombstones.some((item) => item.noteId === imgNoteId)
+        && data.assets.some((asset) => asset.sha256 === imgRef.sha256
+          && asset.dataLength === TINY_PNG.length), "image backup restored note and asset", 12000);
+      await showNotesHome(backupPage);
+      await clickNoteByTitle(backupPage, "图中笔记");
+      await backupPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      await backupPage.waitForFunction(() => {
+        const img = document.querySelector(".notes-image-img");
+        return Boolean(img && img.complete && img.naturalWidth === 1 && img.naturalHeight === 1);
+      });
+      await closeNote(backupPage);
     });
   } finally {
     await backupContext.close();
@@ -3468,6 +3571,88 @@ export async function run(ctx) {
       assert(syncBackend.requests.filter((item) => item.method === "DELETE").length === deletesBefore, "sync tried to DELETE a tombstoned note");
       const afterSync = await dbAll(syncBPage);
       assert(!afterSync.notes.some((item) => item.id === tombId), "tombstoned note was resurrected by sync");
+
+      // Remote update on A after B tombstoned the note -> B sees a newer
+      // restorable candidate and can explicitly restore it.
+      await closeSettings(syncBPage);
+      await showNotesHome(syncAPage);
+      await clickNoteByTitle(syncAPage, "墓碑笔记");
+      await syncAPage.locator(".note-editor-root").click();
+      await syncAPage.keyboard.type("A改");
+      await waitNote(syncAPage, tombId, (rec) => noteText(rec) === "之后删除A改", "tombstone note edited on A");
+      await closeNote(syncAPage);
+      await syncAPage.evaluate(() => window.__openSettings("sync"));
+      await syncAPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncAPage);
+      await waitForCondition(() => blockPlain(JSON.parse(
+        syncBackend.files.get(`notes/${tombId}.json`).bytes.toString("utf8")).blocks[0]) === "之后删除A改",
+      "tombstoned note remote update uploaded", 8000);
+
+      await showNotesHome(syncBPage);
+      if ((await syncBPage.locator(".notes-trash-head").count()) > 0) {
+        await syncBPage.locator(".notes-trash-back").click();
+        await syncBPage.waitForFunction(() => !document.querySelector(".notes-trash-head"));
+      }
+      await syncBPage.locator("#libMore").click();
+      await syncBPage.locator('#notes-menu [data-notesact="toggle-trash"]').click();
+      await syncBPage.waitForSelector(".notes-restorable-item", { timeout: 12000 });
+      const restorableText = await syncBPage.locator(".notes-restorable").innerText();
+      assert(restorableText.includes(tombId.slice(0, 8)) && restorableText.includes("远端有更新"),
+        `tombstone recovery entry should show remote update: ${restorableText}`);
+      await syncBPage.locator(".notes-restorable-restore").click();
+      await syncBPage.waitForSelector("#project-action-dialog:not([hidden])");
+      await syncBPage.locator("#project-action-ok").click();
+      await waitToast(syncBPage, "已从云端恢复笔记", 12000);
+      const restoredDb = await waitDb(syncBPage, (data) => data.notes.some((item) => item.id === tombId
+        && noteText(item) === "之后删除A改")
+        && !data.tombstones.some((item) => item.noteId === tombId), "tombstoned note restored from cloud", 12000);
+      assert(restoredDb.notes.some((item) => item.id === tombId), "restored note missing");
+      await syncBPage.locator(".notes-trash-back").click();
+      await closeSettings(syncAPage);
+
+      // Image assets travel with notes: A inserts an image, B imports note + asset.
+      const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const TINY_PNG = Buffer.from(PNG_B64, "base64");
+      await showNotesHome(syncAPage);
+      await syncAPage.locator("#projects-new").click();
+      await syncAPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root p");
+      await syncAPage.locator(".notes-title").fill("图片同步");
+      await syncAPage.locator(".note-editor-root").click();
+      await syncAPage.keyboard.type("图");
+      await syncAPage.waitForSelector(".notes-blocktools:not([hidden])");
+      await syncAPage.locator(".notes-tool-add").click();
+      await syncAPage.waitForSelector('.notes-block-menu:not([hidden]) [data-blockact="insert"][data-kind="image"]');
+      const syncChooserPromise = syncAPage.waitForEvent("filechooser");
+      await syncAPage.locator('.notes-block-menu [data-blockact="insert"][data-kind="image"]').click();
+      const syncChooser = await syncChooserPromise;
+      await syncChooser.setFiles({ name: "sync.png", mimeType: "image/png", buffer: TINY_PNG });
+      await syncAPage.waitForSelector('.notes-image-block[data-status="ok"] img.notes-image-img');
+      const syncImgDb = await waitDb(syncAPage, (data) => data.drafts.length === 1
+        && docOf(data.drafts[0]).title === "图片同步"
+        && docOf(data.drafts[0]).refs.some((ref) => ref.kind === "asset"), "sync image draft saved");
+      const syncImgDoc = docOf(syncImgDb.drafts[0]);
+      const syncImgRef = syncImgDoc.refs.find((ref) => ref.kind === "asset");
+      const syncImgNoteId = syncImgDb.drafts[0].id;
+      await closeNote(syncAPage);
+      await waitNote(syncAPage, syncImgNoteId, (rec) => docOf(rec).title === "图片同步", "sync image note committed");
+      await syncAPage.evaluate(() => window.__openSettings("sync"));
+      await syncAPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncAPage);
+      await waitForCondition(() => syncBackend.files.has(`notes/${syncImgNoteId}.json`)
+        && syncBackend.files.has(`notes/assets/${syncImgRef.sha256}.png`), "note and image asset uploaded", 12000);
+      const remoteAsset = syncBackend.files.get(`notes/assets/${syncImgRef.sha256}.png`);
+      assert(remoteAsset && remoteAsset.bytes.equals(TINY_PNG), "remote asset bytes mismatch");
+
+      await closeSettings(syncAPage);
+      await syncBPage.evaluate(() => window.__openSettings("sync"));
+      await syncBPage.waitForSelector("#settings-dialog:not([hidden])", { timeout: 10000 });
+      await clickSyncAllAndConfirm(syncBPage);
+      const bImgDb = await waitDb(syncBPage, (data) => data.notes.some((item) => item.id === syncImgNoteId)
+        && data.assets.some((asset) => asset.sha256 === syncImgRef.sha256
+          && asset.dataLength === TINY_PNG.length), "image note and asset imported on B", 12000);
+      assert(bImgDb.notes.some((item) => item.id === syncImgNoteId
+        && docOf(item).refs.some((ref) => ref.kind === "asset" && ref.sha256 === syncImgRef.sha256)),
+      "imported note should keep its asset ref");
     });
 
     await runStep("notes: not-here snapshot pulls a single remote project and opens it", async () => {

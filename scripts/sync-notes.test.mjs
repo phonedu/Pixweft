@@ -17,7 +17,15 @@ import {
   removeRemoteConflictCopy,
   saveCredentials,
   syncNotes,
+  listRestorableTombstones,
+  fetchTombstoneRestore,
 } from '../src/web/sync/index.js';
+import {
+  createNotesSync,
+  extractNoteAssetRefs,
+  noteAssetFileName,
+  parseNoteAssetFileName,
+} from '../src/web/sync/notes.js';
 import { createGiteeProvider } from '../src/web/sync/gitee.js';
 import { createGithubProvider } from '../src/web/sync/github.js';
 import { parseWebDavList } from '../src/web/sync/webdav.js';
@@ -409,4 +417,184 @@ test('remote conflict copies are surfaced separately and can be removed only by 
   assert.equal(removed.removed, true);
   assert.equal(provider.raw(conflictKey), null);
   assert.ok(provider.raw(ID1));
+});
+
+function assetNote(noteId, title, text, ref) {
+  return {
+    document: {
+      format: 'pixweft-note',
+      schemaVersion: 2,
+      id: noteId,
+      title,
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      blocks: [{ id: '00000000-0000-4000-8000-000000000001', type: 'image', ref: '00000000-0000-4000-8000-000000000002' }],
+      refs: ref ? [ref] : [],
+    },
+  };
+}
+
+test('notes sync uploads referenced content-addressed assets before notes and dedupes', async () => {
+  const provider = createMemoryProvider({ maxBytes: 256 * 1024 });
+  const assetProvider = createMemoryProvider({ maxBytes: 1024 * 1024 });
+  const storage = device();
+  const bytes = enc('fake-png-bytes-1');
+  const sha = await hashBytes(bytes);
+  const ref = {
+    id: '00000000-0000-4000-8000-000000000002',
+    kind: 'asset',
+    sha256: sha,
+    mime: 'image/png',
+    bytes: bytes.length,
+    width: 1,
+    height: 1,
+    name: 'pixel.png',
+  };
+  const noteText = JSON.stringify(assetNote(ID1, '带图笔记', '', ref).document);
+  const note = await noteEntry(ID1, '带图笔记', noteText);
+  const assets = [{ sha256: sha, mime: 'image/png', bytes }];
+
+  const preview = await syncNotes({ notes: [note], assets }, { storage, provider, assetProvider });
+  assert.equal(preview.action, 'preview');
+  assert.ok(preview.preview.some((row) => row.name === '图片资产' && row.text.includes('1 张')));
+  assert.deepEqual(provider.keys(), []);
+  assert.deepEqual(assetProvider.keys(), []);
+
+  const synced = await syncNotes({ notes: [note], assets, confirm: true }, { storage, provider, assetProvider });
+  assert.equal(synced.action, 'synced');
+  assert.deepEqual(synced.assetsUploaded.map((a) => a.key), [`${sha}.png`]);
+  assert.equal(assetProvider.calls.filter((c) => c.method === 'put').length, 1);
+  assert.deepEqual(provider.keys(), [ID1]);
+  assert.equal(dec(assetProvider.raw(`${sha}.png`).bytes), 'fake-png-bytes-1');
+
+  const again = await syncNotes({ notes: [note], assets }, { storage, provider, assetProvider });
+  assert.equal(again.assetsUploaded.length, 0);
+  assert.equal(assetProvider.calls.filter((c) => c.method === 'put').length, 1);
+
+  // A second device pulls both the note and its image asset.
+  const b = device();
+  const incoming = await syncNotes({ notes: [], assets: [], existingAssets: [] }, { storage: b, provider, assetProvider });
+  assert.equal(incoming.action, 'preview');
+  const incoming2 = await syncNotes(
+    { notes: [], assets: [], existingAssets: [], confirm: true },
+    { storage: b, provider, assetProvider }
+  );
+  assert.equal(incoming2.applied.length, 1);
+  assert.deepEqual(incoming2.assetsApplied.map((a) => a.sha256), [sha]);
+  assert.equal(dec(incoming2.assetsApplied[0].bytes), 'fake-png-bytes-1');
+  assert.deepEqual(incoming2.missingAssets, []);
+
+  // If the asset already exists locally it is not downloaded again.
+  const incoming3 = await syncNotes(
+    { notes: [note], assets: [], existingAssets: [sha], confirm: true },
+    { storage: b, provider, assetProvider }
+  );
+  assert.equal(incoming3.assetsApplied.length, 0);
+});
+
+test('notes sync skips a note whose asset upload failed and reports missing remote assets', async () => {
+  const provider = createMemoryProvider({ maxBytes: 256 * 1024 });
+  const failingAssetProvider = {
+    list: async () => [],
+    put: async () => { throw new Error('asset write failed'); },
+    get: async () => { throw new Error('unused'); },
+  };
+  const storage = device();
+  const bytes = enc('fake-png-bytes-2');
+  const sha = await hashBytes(bytes);
+  const ref = {
+    id: '00000000-0000-4000-8000-000000000002',
+    kind: 'asset', sha256: sha, mime: 'image/png', bytes: bytes.length, width: 1, height: 1, name: 'x.png',
+  };
+  const note = await noteEntry(ID1, '带图笔记', JSON.stringify(assetNote(ID1, '带图笔记', '', ref).document));
+  const synced = await syncNotes(
+    { notes: [note], assets: [{ sha256: sha, mime: 'image/png', bytes }], confirm: true },
+    { storage, provider, assetProvider: failingAssetProvider }
+  );
+  assert.equal(synced.uploaded.length, 0);
+  assert.equal(synced.skipped.find((row) => row.code === 'missing-asset').noteId, ID1);
+  assert.deepEqual(provider.keys(), []);
+
+  // Remote note references an asset the remote assets directory does not have.
+  const remoteOnly = await noteEntry(ID1, '带图笔记', JSON.stringify(assetNote(ID1, '带图笔记', '', ref).document));
+  const seeded = createMemoryProvider({ files: { [ID1]: remoteOnly.bytes } });
+  const b = device();
+  const out = await syncNotes(
+    { notes: [], assets: [], existingAssets: [], confirm: true },
+    { storage: b, provider: seeded, assetProvider: createMemoryProvider() }
+  );
+  assert.equal(out.applied.length, 1);
+  assert.equal(out.assetsApplied.length, 0);
+  assert.ok(out.missingAssets.some((row) => row.noteId === ID1 && row.sha256 === sha));
+});
+
+test('tombstoned notes list remote recovery candidates and can be fetched back', async () => {
+  const provider = createMemoryProvider({ maxBytes: 256 * 1024 });
+  const assetProvider = createMemoryProvider({ maxBytes: 1024 * 1024 });
+  const a = device();
+  const bytes = enc('fake-png-bytes-3');
+  const sha = await hashBytes(bytes);
+  const ref = {
+    id: '00000000-0000-4000-8000-000000000002',
+    kind: 'asset', sha256: sha, mime: 'image/png', bytes: bytes.length, width: 1, height: 1, name: 'y.png',
+  };
+  const note = await noteEntry(ID1, '墓碑笔记', JSON.stringify(assetNote(ID1, '墓碑笔记', '', ref).document));
+  await syncNotes({ notes: [note], assets: [{ sha256: sha, mime: 'image/png', bytes }], confirm: true }, { storage: a, provider, assetProvider });
+
+  const b = device();
+  await syncNotes({ notes: [], assets: [], confirm: true }, { storage: b, provider, assetProvider });
+  const listed = await listRestorableTombstones([{ noteId: ID1, deletedAt: 1 }], { storage: b, provider, assetProvider });
+  assert.equal(listed.ok, true);
+  assert.deepEqual(listed.items.map((item) => item.noteId), [ID1]);
+  assert.equal(listed.items[0].key, ID1);
+
+  // Another device updates the remote note: the candidate flag reports it.
+  const updated = await noteEntry(ID1, '墓碑笔记新版', JSON.stringify(assetNote(ID1, '墓碑笔记新版', '', ref).document));
+  await syncNotes({ notes: [updated], assets: [], confirm: true }, { storage: a, provider, assetProvider });
+  const listedAgain = await listRestorableTombstones([{ noteId: ID1, deletedAt: 1 }], { storage: b, provider, assetProvider });
+  assert.equal(listedAgain.items[0].changedSinceBaseline, true);
+
+  const restored = await fetchTombstoneRestore(ID1, { storage: b, provider, assetProvider });
+  assert.equal(restored.ok, true);
+  assert.equal(JSON.parse(dec(restored.bytes)).title, '墓碑笔记新版');
+  assert.equal(restored.assetsApplied.length, 1);
+  assert.equal(restored.assetsApplied[0].sha256, sha);
+  assert.deepEqual(restored.missingAssets, []);
+});
+
+test('asset helpers parse and validate content-addressed paths', () => {
+  assert.equal(noteAssetFileName('a'.repeat(64), 'image/jpeg'), `${'a'.repeat(64)}.jpg`);
+  assert.equal(noteAssetFileName('a'.repeat(64), 'text/plain'), null);
+  assert.equal(noteAssetFileName('not-a-sha', 'image/png'), null);
+  assert.deepEqual(parseNoteAssetFileName(`${'a'.repeat(64)}.webp`), {
+    sha256: 'a'.repeat(64), mime: 'image/webp', ext: 'webp',
+  });
+  assert.equal(parseNoteAssetFileName('a.png'), null);
+  const refs = extractNoteAssetRefs(enc(JSON.stringify({
+    refs: [
+      { kind: 'asset', sha256: 'A'.repeat(64), mime: 'image/png' },
+      { kind: 'asset', sha256: 'b'.repeat(64), mime: 'image/png' },
+      { kind: 'asset', sha256: 'b'.repeat(64), mime: 'image/png' },
+      { kind: 'snapshot', projectId: 'p' },
+    ],
+  })));
+  assert.deepEqual(refs, [
+    { sha256: 'a'.repeat(64), mime: 'image/png' },
+    { sha256: 'b'.repeat(64), mime: 'image/png' },
+  ]);
+});
+
+test('sync/notes.js is a no-DOM module (controller can be constructed in node)', () => {
+  const controller = createNotesSync({
+    configured: () => false,
+    contextForNotes: () => { throw new Error('unused'); },
+    hashBytes,
+    setStatus: () => {},
+    describe: (e) => String(e && e.message || e),
+    diagError: () => {},
+    diagnosticsProvider: () => 'none',
+  });
+  assert.equal(typeof controller.syncNotes, 'function');
+  assert.equal(typeof controller.listRestorableTombstones, 'function');
 });

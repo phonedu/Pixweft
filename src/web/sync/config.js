@@ -20,6 +20,8 @@ export const SYNC_MAX_BYTES = 2 * 1024 * 1024;
 // Note documents are capped at 256 KiB by the note contract; keeping the
 // transport cap equal makes an oversized remote fail closed before import.
 export const SYNC_NOTES_MAX_BYTES = 256 * 1024;
+// Content-addressed note assets live under <notesDir>/assets/<sha256>.<ext>.
+export const SYNC_NOTES_ASSET_MAX_BYTES = 1024 * 1024;
 
 export const SYNC_TIMEOUT_MS = 15000;
 export const SYNC_PUSH_DEBOUNCE_MS = 3000;

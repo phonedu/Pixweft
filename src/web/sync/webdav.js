@@ -21,7 +21,7 @@ import {
 } from './config.js';
 import { SYNC_ERROR, SyncError } from './provider.js';
 
-const ID_RE = /^[A-Za-z0-9_-]{1,96}$/;
+const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
 
 /** Abort a request that hangs; Safari without `AbortSignal.timeout` falls back. */
 function timeoutSignal(ms) {
@@ -105,8 +105,13 @@ export function parseWebDavList(xml, baseUrl, ext = '.pxproj') {
     } catch {
       continue;
     }
-    if (!name.endsWith(ext) || name === SYNC_LIBRARY_META_FILE) continue;
-    const key = name.slice(0, -ext.length);
+    if (name === SYNC_LIBRARY_META_FILE) continue;
+    if (ext === '') {
+      if (name.startsWith('.')) continue;
+    } else if (!name.endsWith(ext)) {
+      continue;
+    }
+    const key = ext === '' ? name : name.slice(0, -ext.length);
     const sha = normalizeEtag(firstTag(block, 'getetag'));
     if (!sha) continue;
     const size = Number(firstTag(block, 'getcontentlength')) || 0;
@@ -153,7 +158,7 @@ export function createWebDavProvider({
   if (typeof fetchImpl !== 'function') {
     throw new SyncError(SYNC_ERROR.NETWORK, '当前环境没有 fetch');
   }
-  if (!/^\.[A-Za-z0-9]{1,16}$/.test(ext)) {
+  if (ext !== '' && !/^\.[A-Za-z0-9]{1,16}$/.test(ext)) {
     throw new SyncError(SYNC_ERROR.INVALID, '同步文件扩展名非法');
   }
   const dir = String(remoteDir || SYNC_REMOTE_DIR).replace(/^\/+|\/+$/g, '') || SYNC_REMOTE_DIR;

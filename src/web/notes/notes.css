@@ -698,12 +698,60 @@
 .notes-conflict-bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-8);
   padding: var(--space-10) var(--space-20);
   border-top: 1px solid var(--line-soft);
   background: var(--surface-menu);
+}
+
+.notes-conflict-diff {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: var(--font-12);
+  color: var(--text-secondary);
+}
+
+.notes-restorable {
+  margin: 0 0 var(--space-16);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-12);
+  background: var(--surface-menu);
+}
+
+.notes-restorable-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-13);
+  font-weight: var(--weight-semibold);
+}
+
+.notes-restorable-note {
+  margin: 0 0 var(--space-8);
+  font-size: var(--font-12);
+  color: var(--text-secondary);
+}
+
+.notes-restorable-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-restorable-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.notes-restorable-label {
+  font-size: var(--font-13);
 }
 
 .notes-conflict-bar[hidden] {

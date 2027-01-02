@@ -30,6 +30,10 @@ import {
   MAX_BACKUP_MANIFEST_BYTES,
   MAX_BACKUP_NOTES,
   MAX_BACKUP_NOTE_BYTES,
+  MAX_BACKUP_ASSETS,
+  MAX_BACKUP_ASSET_BYTES,
+  backupAssetFileName,
+  backupNoteFileName,
   isBackupArchive,
   isBackupNoteId,
   isZipBytes,
@@ -37,7 +41,7 @@ import {
   uniqueBackupFileName,
 } from './backup.js';
 import { saveBytes } from './desktop.js';
-import { notesExportForBackup, notesImportBackup } from './notes/index.js';
+import { notesBackupBundle, notesImportBackup, notesImportBackupAssets } from './notes/index.js';
 import { diag, diagError } from './diagnostics.js';
 import {
   activeDoc,
@@ -3446,9 +3450,26 @@ async function importBackupProjects(archive) {
   closeImportDialogs();
   const projects = Array.isArray(archive.projects) ? archive.projects : [];
   const notes = Array.isArray(archive.notes) ? archive.notes : [];
-  if (!projects.length && !notes.length) {
-    toast('备份里没有工程或笔记');
+  const assets = Array.isArray(archive.assets) ? archive.assets : [];
+  if (!projects.length && !notes.length && !assets.length) {
+    toast('备份里没有工程、笔记或图片');
     return;
+  }
+  let assetResult = { imported: 0, skipped: 0, failed: 0 };
+  if (assets.length) {
+    try {
+      assetResult = await notesImportBackupAssets(assets.map((item) => ({
+        sha256: item.sha256,
+        mime: item.mime,
+        bytes: item.bytes,
+        width: item.width,
+        height: item.height,
+        name: item.name,
+        data: item.data,
+      })));
+    } catch {
+      assetResult = { imported: 0, skipped: 0, failed: assets.length };
+    }
   }
   let noteResult = { imported: 0, skipped: 0, failed: 0 };
   if (notes.length) {
@@ -3458,11 +3479,20 @@ async function importBackupProjects(archive) {
       noteResult = { imported: 0, skipped: 0, failed: notes.length };
     }
   }
-  const noteSummary = notes.length
-    ? `笔记导入 ${noteResult.imported} 篇${noteResult.skipped ? `，跳过已存在 ${noteResult.skipped} 篇` : ''}${noteResult.failed ? `，失败 ${noteResult.failed} 篇` : ''}`
-    : '';
+  const summaryParts = [];
+  if (notes.length) {
+    summaryParts.push(
+      `笔记导入 ${noteResult.imported} 篇${noteResult.skipped ? `，跳过已存在 ${noteResult.skipped} 篇` : ''}${noteResult.failed ? `，失败 ${noteResult.failed} 篇` : ''}`
+    );
+  }
+  if (assets.length) {
+    summaryParts.push(
+      `图片导入 ${assetResult.imported} 张${assetResult.skipped ? `，跳过已存在 ${assetResult.skipped} 张` : ''}${assetResult.failed ? `，失败 ${assetResult.failed} 张` : ''}`
+    );
+  }
+  const noteSummary = summaryParts.join('，');
   if (!projects.length) {
-    toast(noteSummary ? `备份已恢复：${noteSummary}` : '备份里的笔记无法恢复');
+    toast(noteSummary ? `备份已恢复：${noteSummary}` : '备份里的内容无法恢复');
     return;
   }
   await importProjectCopies(
@@ -4235,14 +4265,16 @@ export async function backupAllProjects() {
     toast(`读取本地工程失败：${e.message || e}`);
     return;
   }
-  let localNotes;
+  let noteBundle;
   try {
-    localNotes = await notesExportForBackup();
+    noteBundle = await notesBackupBundle();
   } catch (e) {
     diagError('backup.failed', e, { enums: { source: 'notes' } });
     toast(`备份失败：读取笔记失败（${e.message || e}），未生成备份`);
     return;
   }
+  const localNotes = Array.isArray(noteBundle.notes) ? noteBundle.notes : [];
+  const localAssets = Array.isArray(noteBundle.assets) ? noteBundle.assets : [];
   const entries = [];
   const manifest = [];
   const used = new Set();
@@ -4289,7 +4321,12 @@ export async function backupAllProjects() {
       toast(`备份失败：笔记 ${note.id} 超过备份上限（1 MiB），未生成备份`);
       return;
     }
-    const file = `notes/${note.id}.json`;
+    const file = backupNoteFileName(note.id);
+    if (!file) {
+      diag('backup.failed', { enums: { error: 'invalid' }, nums: { count: entries.length } });
+      toast('备份失败：笔记标识非法，未生成备份');
+      return;
+    }
     entries.push({ name: file, data: note.bytes });
     noteManifest.push({
       id: note.id,
@@ -4298,9 +4335,40 @@ export async function backupAllProjects() {
       updatedAt: note.updatedAt || 0,
     });
   }
-  if (noteManifest.length > MAX_BACKUP_NOTES || entries.length + 1 > MAX_BACKUP_ENTRIES) {
+  const assetManifest = [];
+  let assetBytes = 0;
+  for (const asset of localAssets) {
+    if (!asset) continue;
+    const file = backupAssetFileName(asset.sha256, asset.mime);
+    if (!file || !(asset.data instanceof Uint8Array)) {
+      diag('backup.failed', { enums: { error: 'invalid' }, nums: { count: entries.length } });
+      toast('备份失败：图片资产数据无效，未生成备份');
+      return;
+    }
+    if (!asset.data.byteLength || asset.data.byteLength > MAX_BACKUP_ASSET_BYTES || asset.data.byteLength !== asset.bytes) {
+      diag('backup.failed', { enums: { error: 'too-large' }, nums: { count: entries.length } });
+      toast(`备份失败：图片资产 ${file} 超过备份上限（1 MiB），未生成备份`);
+      return;
+    }
+    entries.push({ name: file, data: asset.data });
+    assetBytes += asset.data.byteLength;
+    assetManifest.push({
+      sha256: asset.sha256,
+      mime: asset.mime,
+      bytes: asset.bytes,
+      width: asset.width,
+      height: asset.height,
+      name: asset.name || '',
+      file,
+    });
+  }
+  if (
+    noteManifest.length > MAX_BACKUP_NOTES
+    || assetManifest.length > MAX_BACKUP_ASSETS
+    || entries.length + 1 > MAX_BACKUP_ENTRIES
+  ) {
     diag('backup.failed', { enums: { error: 'range' }, nums: { count: entries.length } });
-    toast(`备份失败：条目或笔记数量超过备份上限（${MAX_BACKUP_NOTES} 篇 / ${MAX_BACKUP_ENTRIES} 条），未生成备份`);
+    toast(`备份失败：条目、笔记或图片数量超过备份上限（${MAX_BACKUP_NOTES} 篇 / ${MAX_BACKUP_ASSETS} 张 / ${MAX_BACKUP_ENTRIES} 条），未生成备份`);
     return;
   }
   const encoder = new TextEncoder();
@@ -4313,29 +4381,34 @@ export async function backupAllProjects() {
       exportedAt: Date.now(),
       projects: manifest,
       notes: noteManifest,
+      assets: assetManifest,
     }, null, 2));
     entries.push({ name: 'backup.json', data: manifestBytes });
     assertBackupExportBounds({
       projectCount: manifest.length,
+      noteCount: noteManifest.length,
+      assetCount: assetManifest.length,
       entryCount: entries.length,
       manifestBytes: manifestBytes.byteLength,
-      totalBytes: projectBytes + manifestBytes.byteLength,
+      totalBytes: projectBytes + assetBytes + manifestBytes.byteLength,
     });
     const zip = storeZip(entries);
     if (zip.byteLength > MAX_BACKUP_BYTES) throw new Error('备份文件超过 288 MiB 上限');
     if (!(await download(zip, `pixweft-backup-${stamp}.zip`, 'application/zip'))) return;
+    const backupParts = [`${manifest.length} 个工程`];
+    if (noteManifest.length) backupParts.push(`${noteManifest.length} 篇笔记`);
+    if (assetManifest.length) backupParts.push(`${assetManifest.length} 张图片`);
     diag('backup.done', {
       nums: {
         count: manifest.length,
         notes: noteManifest.length,
+        assets: assetManifest.length,
         bytes: zip.length || zip.byteLength || 0,
       },
     });
-    toast(noteManifest.length
-      ? `已备份 ${manifest.length} 个工程 · ${noteManifest.length} 篇笔记`
-      : `已备份 ${manifest.length} 个工程`);
+    toast(`已备份 ${backupParts.join(' · ')}`);
   } catch (e) {
-    diagError('backup.failed', e, { nums: { count: manifest.length, notes: noteManifest.length } });
+    diagError('backup.failed', e, { nums: { count: manifest.length, notes: noteManifest.length, assets: assetManifest.length } });
     toast(`备份失败：${e.message || e}`);
   }
 }

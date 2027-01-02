@@ -35,6 +35,7 @@ import {
   buildMarkdownPackage,
   summarizeMarkdownLosses,
 } from './markdown.js';
+import { summarizeNoteDiff } from './note-diff.js';
 
 function toastHost(host) {
   return (message, options) => {
@@ -184,11 +185,16 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
 
     const conflictBar = el('div', 'notes-conflict-bar');
     conflictBar.hidden = true;
-    const keepBtn = el('button', 'notes-conflict-btn notes-conflict-keep', '保留此版');
+    const conflictDiff = el('p', 'notes-conflict-diff', '');
+    conflictDiff.setAttribute('role', 'status');
+    conflictDiff.setAttribute('aria-live', 'polite');
+    const keepBtn = el('button', 'notes-conflict-btn notes-conflict-keep', '用此版替换当前');
     keepBtn.type = 'button';
-    const discardBtn = el('button', 'notes-conflict-btn notes-conflict-discard is-danger', '删除');
+    keepBtn.title = '用冲突副本替换当前笔记，并删除这个副本';
+    const discardBtn = el('button', 'notes-conflict-btn notes-conflict-discard is-danger', '保留当前版');
     discardBtn.type = 'button';
-    conflictBar.append(keepBtn, discardBtn);
+    discardBtn.title = '保留当前笔记，只删除这个冲突副本';
+    conflictBar.append(conflictDiff, keepBtn, discardBtn);
 
     // Hidden file picker for inserting local images (PNG/JPEG/WebP/GIF).
     const imageInput = el('input', 'notes-image-input');
@@ -203,7 +209,7 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom = {
       page, back, title, more, status, readonlyTip, moreMenu, moreButtons,
       editorWrap, editorScroll, editorRoot, readonlyView,
-      conflictBar, keepBtn, discardBtn,
+      conflictBar, conflictDiff, keepBtn, discardBtn,
       tools, addBtn, moreBlockBtn, blockMenu, imageInput,
     };
     page.classList.toggle('is-touch', touchMode);
@@ -1430,6 +1436,38 @@ export function createNotePage({ store, normalize, host, loadEditor, onLibraryCh
     dom.conflictBar.hidden = !isConflict;
     dom.status.textContent = isConflict ? '冲突副本' : '只读';
     dom.status.dataset.state = isConflict ? 'conflict' : 'readonly';
+    if (isConflict) {
+      const token = seq;
+      const conflictId = record.id;
+      dom.conflictDiff.textContent = '正在与当前版比较差异…';
+      dom.conflictDiff.dataset.state = 'comparing';
+      void (async () => {
+        let summary = null;
+        try {
+          const mainId = record.conflictOf || doc.id;
+          if (mainId) {
+            const main = await store.loadNote(mainId);
+            if (main && typeof main.doc === 'string') {
+              let mainDoc = null;
+              try { mainDoc = normalize(main.doc); } catch { mainDoc = null; }
+              const parsedMain = mainDoc ? JSON.parse(mainDoc.json) : JSON.parse(main.doc);
+              summary = summarizeNoteDiff(parsedMain, doc);
+            }
+          }
+        } catch {
+          summary = null;
+        }
+        if (token !== seq || !dom || !state || state.noteId !== conflictId) return;
+        if (!summary) {
+          dom.conflictDiff.textContent = '无法读取当前版，差异摘要不可用';
+          dom.conflictDiff.dataset.state = 'unknown';
+          return;
+        }
+        dom.conflictDiff.dataset.state = summary.identical ? 'same' : 'diff';
+        dom.conflictDiff.textContent = summary.summaryText;
+        dom.conflictDiff.title = summary.lines.map((line) => line.text).join('\n');
+      })();
+    }
   }
 
   // --- Open / close ---

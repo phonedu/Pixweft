@@ -182,6 +182,7 @@ export function createNotesHome({ store, normalize, host, onOpenNote, onOpenDraf
   let notesError = null;
   let viewMode = 'active';
   let viewFilterProjectId = null;
+  let restorable = { loaded: false, loading: false, items: [], error: '' };
   let segHidden = readSegHidden();
   let projectParked = null;
   let refreshToken = 0;
@@ -562,6 +563,54 @@ export function createNotesHome({ store, normalize, host, onOpenNote, onOpenDraf
     paintNotesList();
     // Derived index rebuild runs after first paint so large libraries stay fast.
     void refreshIndex(token);
+    if (viewMode === 'trash') {
+      restorable = { loaded: false, loading: true, items: [], error: '' };
+      paintNotesList();
+      void loadRestorable(token);
+    }
+  }
+
+  async function loadRestorable(token) {
+    if (!host || typeof host.listRestorableTombstones !== 'function') {
+      if (token === refreshToken) {
+        restorable = { loaded: true, loading: false, items: [], error: '' };
+        if (viewMode === 'trash') paintNotesList();
+      }
+      return;
+    }
+    let res = null;
+    try { res = await host.listRestorableTombstones(); } catch { res = null; }
+    if (token !== refreshToken) return;
+    restorable = {
+      loaded: true,
+      loading: false,
+      items: res && res.ok && Array.isArray(res.items) ? res.items : [],
+      error: res && !res.ok ? (res.message || '') : '',
+    };
+    if (viewMode === 'trash') paintNotesList();
+  }
+
+  async function restoreFromTombstone(item) {
+    if (!item || !item.noteId || !host || typeof host.restoreTombstone !== 'function') return;
+    let ok = true;
+    if (typeof host.confirm === 'function') {
+      ok = await host.confirm({
+        title: '从云端恢复笔记',
+        message: `从云端恢复已删除的笔记（${String(item.noteId).slice(0, 8)}…）？不会覆盖本机现有笔记。`,
+        confirmLabel: '恢复',
+      });
+    }
+    if (!ok) return;
+    let res = null;
+    try { res = await host.restoreTombstone(item.noteId); } catch { res = null; }
+    if (!res || !res.ok) {
+      toast((res && res.message) || '无法从云端恢复笔记', { kind: 'error' });
+      return;
+    }
+    toast(res.missingAssets
+      ? `已从云端恢复笔记；${res.missingAssets} 张图片缺失`
+      : '已从云端恢复笔记', { kind: 'info' });
+    void refresh();
   }
 
   async function refreshIndex(token) {
@@ -771,6 +820,40 @@ export function createNotesHome({ store, normalize, host, onOpenNote, onOpenDraf
     return head;
   }
 
+  function buildRestorableSection() {
+    if (!restorable.loading && !restorable.items.length && !restorable.error) return null;
+    const box = el('section', 'notes-restorable');
+    box.setAttribute('aria-label', '云端可恢复的已删除笔记');
+    const title = el('h4', 'notes-restorable-title', '云端可恢复');
+    box.appendChild(title);
+    if (restorable.loading) {
+      box.appendChild(el('p', 'notes-restorable-note', '正在检查云端…'));
+      return box;
+    }
+    if (!restorable.items.length) {
+      box.appendChild(el('p', 'notes-restorable-note', `检查云端可恢复笔记失败：${restorable.error || '请稍后重试'}`));
+      return box;
+    }
+    box.appendChild(el('p', 'notes-restorable-note', '本机已删除但云端仍保留；恢复会拉取云端版本并清除本机墓碑。'));
+    const list = el('ul', 'notes-restorable-list');
+    for (const item of restorable.items) {
+      const row = el('li', 'notes-restorable-item');
+      const label = el('span', 'notes-restorable-label', `已删除笔记 ${String(item.noteId).slice(0, 8)}…`);
+      row.appendChild(label);
+      if (item.changedSinceBaseline) {
+        row.appendChild(el('span', 'notes-card-badge notes-restorable-newer', '远端有更新'));
+      }
+      const btn = el('button', 'notes-btn notes-restorable-restore', '从云端恢复');
+      btn.type = 'button';
+      btn.setAttribute('aria-label', `从云端恢复笔记 ${String(item.noteId).slice(0, 8)}`);
+      btn.addEventListener('click', () => { void restoreFromTombstone(item); });
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+    return box;
+  }
+
   function paintNotesList() {
     if (!notesView || !active) return;
     const my = ++paintSeq;
@@ -778,6 +861,8 @@ export function createNotesHome({ store, normalize, host, onOpenNote, onOpenDraf
     const query = notesSearch.trim();
     if (viewMode === 'trash') {
       notesView.appendChild(buildTrashHeader());
+      const restorableSection = buildRestorableSection();
+      if (restorableSection) notesView.appendChild(restorableSection);
       const list = filteredSortedRecords();
       if (countEl) countEl.textContent = String(list.length);
       if (notesError) {

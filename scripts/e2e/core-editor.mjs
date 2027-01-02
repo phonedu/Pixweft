@@ -591,15 +591,15 @@ export async function run(ctx) {
       const manifest = JSON.parse(manifestEntry.data.toString("utf8"));
       assert(manifest.projects.length > 0, "backup manifest has no projects");
       assert(
-        entries.every((entry) => entry.name === "backup.json" || entry.name.endsWith(".pxproj") || entry.name.startsWith("notes/")),
-        "backup must only contain backup.json, .pxproj and notes/*.json entries"
+        entries.every((entry) => entry.name === "backup.json" || entry.name.endsWith(".pxproj") || entry.name.startsWith("notes/") || entry.name.startsWith("assets/")),
+        "backup must only contain backup.json, .pxproj, notes/*.json and assets/* entries"
       );
       assert(
         manifest.format === "pixweft-backup" && manifest.kind === "full" && manifest.version === 2,
         "backup manifest identity mismatch"
       );
       assert(
-        Object.keys(manifest).sort().join(",") === "exportedAt,format,kind,notes,projects,version",
+        Object.keys(manifest).sort().join(",") === "assets,exportedAt,format,kind,notes,projects,version",
         "backup manifest must not carry credentials or unrelated settings"
       );
       assert(Array.isArray(manifest.notes), "backup manifest has no notes list");

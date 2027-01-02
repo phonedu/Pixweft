@@ -6,6 +6,7 @@ import { createNotePage } from './note-page.js';
 import { createNotesHome } from './notes-home.js';
 import { createNotePanel } from './note-panel.js';
 import { assembleRef } from './snapshot.js';
+import { inspectImageBytes, sha256Hex as sha256OfBytes } from './asset-store.js';
 import {
   buildNewNoteDraft,
   countNotesReferencingProject,
@@ -242,17 +243,32 @@ export function notesSyncDirtyIds() {
 }
 
 /** Collect canonical local note entries + tombstones for the sync controller. */
+function collectAssetRefsFromDocString(docString, out) {
+  if (!out || typeof docString !== 'string') return;
+  let doc;
+  try { doc = JSON.parse(docString); } catch { return; }
+  for (const ref of Array.isArray(doc?.refs) ? doc.refs : []) {
+    if (!ref || ref.kind !== 'asset') continue;
+    const sha = typeof ref.sha256 === 'string' ? ref.sha256.toLowerCase() : '';
+    const mime = typeof ref.mime === 'string' ? ref.mime.toLowerCase() : '';
+    if (!/^[0-9a-f]{64}$/.test(sha) || !mime) continue;
+    if (!out.has(sha)) out.set(sha, mime);
+  }
+}
+
 export async function notesCollectForSync({ dirtyIds = [] } = {}) {
-  if (!initialized) return { notes: [], tombstones: [] };
+  if (!initialized) return { notes: [], tombstones: [], assets: [], existingAssets: [] };
   const dirty = new Set(Array.isArray(dirtyIds) ? dirtyIds : []);
   await purgeExpiredTrash(deps.store);
   const metas = await deps.store.listNotes();
   const notes = [];
+  const refAssets = new Map();
   for (const meta of metas) {
     // Trashed notes are local-only until purged; they never enter sync.
     if (!meta || meta.conflict || !meta.id || meta.trashedAt) continue;
     const rec = await deps.store.loadNote(meta.id);
     if (!rec || typeof rec.doc !== 'string') continue;
+    collectAssetRefsFromDocString(rec.doc, refAssets);
     const bytes = encoder().encode(rec.doc);
     notes.push({
       noteId: rec.id,
@@ -262,8 +278,209 @@ export async function notesCollectForSync({ dirtyIds = [] } = {}) {
       dirty: dirty.has(rec.id),
     });
   }
+  // Conflict copies are local read-only rows; their image refs still need
+  // assets on the remote so another device can render the copy.
+  for (const meta of metas) {
+    if (!meta || !meta.conflict || !meta.id || meta.trashedAt) continue;
+    const rec = await deps.store.loadNote(meta.id);
+    if (rec && typeof rec.doc === 'string') collectAssetRefsFromDocString(rec.doc, refAssets);
+  }
+  const assets = [];
+  for (const [sha256, mimeHint] of refAssets) {
+    let row = null;
+    try { row = await deps.store.getNoteAsset(sha256); } catch { row = null; }
+    if (!row || !row.data) continue;
+    let bytes;
+    try {
+      const data = row.data;
+      bytes = data instanceof Uint8Array
+        ? data
+        : ArrayBuffer.isView(data)
+          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+          : new Uint8Array(data);
+    } catch { continue; }
+    assets.push({
+      sha256,
+      mime: typeof row.mime === 'string' && row.mime ? row.mime : mimeHint,
+      bytes,
+    });
+  }
+  let existingAssets = [];
+  try {
+    existingAssets = typeof deps.store.listNoteAssetKeys === 'function'
+      ? await deps.store.listNoteAssetKeys()
+      : [];
+  } catch { existingAssets = []; }
   const tombstones = await deps.store.listNoteTombstones();
-  return { notes, tombstones };
+  return { notes, tombstones, assets, existingAssets };
+}
+
+/** Store image assets pulled from the remote (content-addressed, sha checked). */
+export async function notesApplyRemoteAssets(entries = []) {
+  if (!initialized) return { saved: 0, skipped: 0, failed: 0 };
+  let saved = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    try {
+      const sha = String(entry?.sha256 || '').toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(sha) || !entry.bytes) { failed += 1; continue; }
+      const bytes = entry.bytes instanceof Uint8Array
+        ? entry.bytes
+        : ArrayBuffer.isView(entry.bytes)
+          ? new Uint8Array(entry.bytes.buffer, entry.bytes.byteOffset, entry.bytes.byteLength)
+          : new Uint8Array(entry.bytes);
+      if (!bytes.byteLength || bytes.byteLength > 1024 * 1024) { failed += 1; continue; }
+      const info = inspectImageBytes(bytes, { name: entry.name || '' });
+      if (info.mime !== String(entry.mime || '').toLowerCase()) { failed += 1; continue; }
+      if (await sha256OfBytes(bytes) !== sha) { failed += 1; continue; }
+      let existing = null;
+      try { existing = await deps.store.getNoteAsset(sha); } catch { existing = null; }
+      if (existing) { skipped += 1; continue; }
+      await deps.store.saveNoteAsset({
+        sha256: sha,
+        mime: info.mime,
+        bytes: info.bytes,
+        width: info.width,
+        height: info.height,
+        name: typeof entry.name === 'string' ? entry.name : info.name,
+        data: bytes.slice().buffer,
+        createdAt: Date.now(),
+      });
+      saved += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  if (saved) {
+    if (home) void home.refresh();
+    if (panel) void panel.refresh();
+  }
+  return { saved, skipped, failed };
+}
+
+/** Full-backup notes bundle: canonical note bytes plus referenced assets. */
+export async function notesBackupBundle() {
+  if (!initialized) return { notes: [], assets: [] };
+  await purgeExpiredTrash(deps.store);
+  const metas = await deps.store.listNotes();
+  const notes = [];
+  const refAssets = new Map();
+  for (const meta of metas) {
+    // Trashed notes stay out of backups; permanent deletes still carry a tombstone.
+    if (!meta || meta.conflict || !meta.id || meta.trashedAt) continue;
+    const rec = await deps.store.loadNote(meta.id);
+    if (!rec || typeof rec.doc !== 'string') {
+      throw new Error('笔记 ' + meta.id + ' 读取失败，已取消备份');
+    }
+    collectAssetRefsFromDocString(rec.doc, refAssets);
+    notes.push({
+      id: rec.id,
+      title: typeof rec.title === 'string' ? rec.title : '',
+      updatedAt: Number(rec.updatedAt) || 0,
+      bytes: encoder().encode(rec.doc),
+    });
+  }
+  const assets = [];
+  for (const [sha256, mimeHint] of refAssets) {
+    let row = null;
+    try { row = await deps.store.getNoteAsset(sha256); } catch { row = null; }
+    // A missing local asset stays a runtime placeholder; the note still backs up.
+    if (!row || !row.data) continue;
+    let data;
+    try {
+      const raw = row.data;
+      data = raw instanceof Uint8Array
+        ? raw
+        : ArrayBuffer.isView(raw)
+          ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+          : new Uint8Array(raw);
+    } catch { continue; }
+    let info;
+    try { info = inspectImageBytes(data, { name: row.name || '' }); } catch { continue; }
+    if (info.mime !== String(row.mime || mimeHint || '').toLowerCase()) continue;
+    assets.push({
+      sha256,
+      mime: info.mime,
+      bytes: info.bytes,
+      width: info.width,
+      height: info.height,
+      name: typeof row.name === 'string' ? row.name : info.name,
+      data,
+    });
+  }
+  return { notes, assets };
+}
+
+/** Store image assets restored from a full backup (content-addressed). */
+export async function notesImportBackupAssets(entries = []) {
+  if (!initialized) return { imported: 0, skipped: 0, failed: 0 };
+  let imported = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    try {
+      const sha = String(entry?.sha256 || '').toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(sha) || !entry.data) { failed += 1; continue; }
+      const data = entry.data instanceof Uint8Array
+        ? entry.data
+        : ArrayBuffer.isView(entry.data)
+          ? new Uint8Array(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength)
+          : new Uint8Array(entry.data);
+      const info = inspectImageBytes(data, { name: entry.name || '' });
+      if (info.mime !== String(entry.mime || '').toLowerCase()) { failed += 1; continue; }
+      if (info.bytes !== Number(entry.bytes)) { failed += 1; continue; }
+      if (await sha256OfBytes(data) !== sha) { failed += 1; continue; }
+      let existing = null;
+      try { existing = await deps.store.getNoteAsset(sha); } catch { existing = null; }
+      if (existing) { skipped += 1; continue; }
+      await deps.store.saveNoteAsset({
+        sha256: sha,
+        mime: info.mime,
+        bytes: info.bytes,
+        width: info.width,
+        height: info.height,
+        name: typeof entry.name === 'string' ? entry.name : info.name,
+        data: data.slice().buffer,
+        createdAt: Date.now(),
+      });
+      imported += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  if (imported) {
+    if (home) void home.refresh();
+    if (panel) void panel.refresh();
+  }
+  return { imported, skipped, failed };
+}
+
+/** List local note tombstones (used by the tombstone restore entry). */
+export async function notesListTombstones() {
+  if (!initialized) return [];
+  try { return await deps.store.listNoteTombstones(); } catch { return []; }
+}
+
+/** Restore a tombstoned note from remote bytes; clears the tombstone. */
+export async function notesRestoreTombstoneNote({ noteId, bytes } = {}) {
+  if (!initialized || !noteId || !bytes) return { ok: false, reason: 'invalid' };
+  try {
+    const parsed = normalizeBytes(bytes);
+    if (parsed.doc.id !== noteId) return { ok: false, reason: 'id-mismatch' };
+    const existing = await deps.store.loadNote(noteId);
+    if (existing) return { ok: false, reason: 'exists' };
+    const record = recordFromDoc(parsed.doc, parsed.json);
+    await deps.store.saveNote(record, 'absent');
+    await deps.store.removeNoteTombstone(noteId);
+    const hash = await sha256Hex(encoder().encode(record.doc));
+    if (home) void home.refresh();
+    if (panel) void panel.refresh();
+    return { ok: true, hash };
+  } catch (error) {
+    if (error && error.conflict) return { ok: false, reason: 'exists' };
+    return { ok: false, reason: 'storage' };
+  }
 }
 
 /** Save a read-only conflict copy from sync bytes (local or downloaded). */

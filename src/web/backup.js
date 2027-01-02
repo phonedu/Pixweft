@@ -4,11 +4,13 @@
 //   backup.json
 //   <project files>.pxproj
 //   notes/<noteId>.json            (full backups only)
+//   assets/<sha256>.<ext>          (full backups only, referenced note images)
 //
 // `backup.json` keeps the legacy `{ version: 1, projects }` shape (accepted
 // read-only) and the current full backup shape:
 //   { format: "pixweft-backup", kind: "full", version: 2, exportedAt,
-//     projects: [...], notes: [{ id, title, file, updatedAt }] }
+//     projects: [...], notes: [{ id, title, file, updatedAt }],
+//     assets: [{ sha256, mime, bytes, width, height, name, file }] }
 // Version 1 + kind "full" is invalid and refused; unknown versions/kinds and
 // unlisted entries are always rejected.
 
@@ -25,7 +27,9 @@ export const MAX_BACKUP_BYTES = 288 * 1024 * 1024;
 export const MAX_BACKUP_ENTRIES = 1024;
 export const MAX_BACKUP_PROJECTS = 512;
 export const MAX_BACKUP_NOTES = 512;
+export const MAX_BACKUP_ASSETS = 512;
 export const MAX_BACKUP_NOTE_BYTES = 1024 * 1024;
+export const MAX_BACKUP_ASSET_BYTES = 1024 * 1024;
 export const MAX_BACKUP_MANIFEST_BYTES = 1024 * 1024;
 
 const NOTE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,6 +37,87 @@ const NOTE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 /** Note record id rule shared by the backup writer and the parser. */
 export function isBackupNoteId(value) {
   return NOTE_ID_RE.test(String(value || ''));
+}
+
+export const BACKUP_ASSET_MIME_EXT = Object.freeze({
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+});
+
+/** Canonical backup entry path for one note (shared by export and parser). */
+export function backupNoteFileName(id) {
+  if (!isBackupNoteId(id)) return null;
+  return `notes/${id}.json`;
+}
+
+/** Canonical backup entry path for one content-addressed asset. */
+export function backupAssetFileName(sha256, mime) {
+  const sha = String(sha256 || '').toLowerCase();
+  const ext = BACKUP_ASSET_MIME_EXT[String(mime || '').toLowerCase()];
+  if (!/^[0-9a-f]{64}$/.test(sha) || !ext) return null;
+  return `assets/${sha}.${ext}`;
+}
+
+/** Parse `assets/<sha256>.<ext>`; returns coordinates or null. */
+export function parseBackupAssetFileName(file) {
+  const match = /^assets\/([0-9a-f]{64})\.(png|jpg|webp|gif)$/.exec(String(file || ''));
+  if (!match) return null;
+  const mime = Object.keys(BACKUP_ASSET_MIME_EXT).find((key) => BACKUP_ASSET_MIME_EXT[key] === match[2]);
+  return mime ? { sha256: match[1], mime, file: String(file) } : null;
+}
+
+function validAssetName(name) {
+  if (name === undefined || name === null) return '';
+  if (typeof name !== 'string') return null;
+  if (/[\\/\u0000-\u001f\u007f-\u009f]/.test(name)) return null;
+  if (Array.from(name).length > 255) return null;
+  return name;
+}
+
+function parseAssets(manifest, byName) {
+  const raw = manifest.assets === undefined ? [] : manifest.assets;
+  if (!Array.isArray(raw)) throw new Error('backup.json 的资产清单无效');
+  if (raw.length > MAX_BACKUP_ASSETS) {
+    throw new Error(`备份中的资产数量超过上限（${MAX_BACKUP_ASSETS}）`);
+  }
+  const listed = new Set();
+  const listedExact = new Set();
+  const assets = [];
+  for (const [index, item] of raw.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`资产清单第 ${index + 1} 项无效`);
+    }
+    const sha256 = typeof item.sha256 === 'string' ? item.sha256.toLowerCase() : '';
+    const mime = typeof item.mime === 'string' ? item.mime.toLowerCase() : '';
+    const expectedFile = backupAssetFileName(sha256, mime);
+    if (!expectedFile) throw new Error(`资产标识无效：${item.sha256 || '（空）'}`);
+    const file = typeof item.file === 'string' ? item.file.trim() : '';
+    if (file !== expectedFile) throw new Error(`资产文件名无效：${file || '（空）'}`);
+    const key = file.toLowerCase();
+    if (listed.has(key)) throw new Error(`资产文件名重复：${file}`);
+    listed.add(key);
+    listedExact.add(file);
+    const data = byName.get(file);
+    if (!data) throw new Error(`备份缺少资产文件：${file}`);
+    const declaredBytes = Number(item.bytes);
+    if (!Number.isInteger(declaredBytes) || declaredBytes < 1 || declaredBytes > MAX_BACKUP_ASSET_BYTES) {
+      throw new Error(`资产大小无效：${file}`);
+    }
+    if (data.byteLength !== declaredBytes) {
+      throw new Error(`资产大小与清单不一致：${file}`);
+    }
+    const width = Number(item.width);
+    const height = Number(item.height);
+    if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1) {
+      throw new Error(`资产尺寸无效：${file}`);
+    }
+    const name = validAssetName(item.name);
+    if (name === null) throw new Error(`资产名称无效：${file}`);
+    assets.push({ sha256, mime, bytes: declaredBytes, width, height, name, file, data });
+  }
+  return { assets, listedExact };
 }
 
 export function isZipBytes(bytes) {
@@ -99,7 +184,7 @@ function parseNotes(manifest, byName) {
       throw new Error(`笔记 id 无效：${id || '（空）'}`);
     }
     const file = typeof item.file === 'string' ? item.file.trim() : '';
-    if (file !== `notes/${id}.json`) {
+    if (file !== backupNoteFileName(id)) {
       throw new Error(`笔记文件名无效：${file || '（空）'}`);
     }
     const key = file.toLowerCase();
@@ -193,6 +278,7 @@ export function parseBackupArchive(bytes) {
       exportedAt: Number.isFinite(manifest.exportedAt) ? manifest.exportedAt : null,
       projects,
       notes: [],
+      assets: [],
     };
   }
   if (version === 2) {
@@ -207,7 +293,11 @@ export function parseBackupArchive(bytes) {
       notes,
       listedExact: noteExact,
     } = parseNotes(manifest, byName);
-    const listedExact = new Set([...projectExact, ...noteExact]);
+    const {
+      assets,
+      listedExact: assetExact,
+    } = parseAssets(manifest, byName);
+    const listedExact = new Set([...projectExact, ...noteExact, ...assetExact]);
     for (const entry of entries) {
       if (entry.name === 'backup.json') continue;
       if (!listedExact.has(entry.name)) {
@@ -220,6 +310,7 @@ export function parseBackupArchive(bytes) {
       exportedAt: Number.isFinite(manifest.exportedAt) ? manifest.exportedAt : null,
       projects,
       notes,
+      assets,
     };
   }
 
@@ -280,12 +371,20 @@ export function uniqueBackupFileName(name, fallback, used) {
 /** Refuse to build a backup archive the importer would reject. */
 export function assertBackupExportBounds({
   projectCount = 0,
+  noteCount = 0,
+  assetCount = 0,
   entryCount = 0,
   manifestBytes = 0,
   totalBytes = 0,
 } = {}) {
   if (projectCount > MAX_BACKUP_PROJECTS) {
     throw new Error(`备份中的工程数量超过上限（${MAX_BACKUP_PROJECTS}）`);
+  }
+  if (noteCount > MAX_BACKUP_NOTES) {
+    throw new Error(`备份中的笔记数量超过上限（${MAX_BACKUP_NOTES}）`);
+  }
+  if (assetCount > MAX_BACKUP_ASSETS) {
+    throw new Error(`备份中的资产数量超过上限（${MAX_BACKUP_ASSETS}）`);
   }
   if (entryCount > MAX_BACKUP_ENTRIES) {
     throw new Error(`备份条目超过上限（${MAX_BACKUP_ENTRIES}）`);

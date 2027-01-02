@@ -207,6 +207,9 @@ import {
   notesSyncDirtyIds,
   notesSaveConflictCopy,
   notesApplyRemoteNote,
+  notesApplyRemoteAssets,
+  notesRestoreTombstoneNote,
+  notesListTombstones,
   notesHasLocal,
   notesLocalCounts,
   notesKeepConflictCopy,
@@ -240,6 +243,8 @@ import {
   removeRemoteConflictCopy,
   lookupRemoteProject,
   markNotePulled,
+  listRestorableTombstones,
+  fetchTombstoneRestore,
   libraryStatus,
   pullIfRemoteNewer,
   markPulled,
@@ -875,6 +880,22 @@ async function applyNotesSync(out) {
   let conflicts = 0;
   let remoteConflicts = 0;
   let failed = 0;
+  let assetsSaved = 0;
+  let assetsSkipped = 0;
+  let assetsFailed = 0;
+  const missingAssets = Array.isArray(out.missingAssets) ? out.missingAssets.length : 0;
+  if (Array.isArray(out.assetsApplied) && out.assetsApplied.length) {
+    const assetRes = await notesApplyRemoteAssets(out.assetsApplied);
+    assetsSaved = assetRes.saved;
+    assetsSkipped = assetRes.skipped;
+    assetsFailed = assetRes.failed;
+    if (assetsFailed) {
+      diag('sync.note_assets_apply_failed', {
+        enums: { provider: currentSyncProvider() },
+        nums: { count: assetsFailed },
+      });
+    }
+  }
   const blocked = new Set();
   for (const item of out.conflicts || []) {
     if (!item || !item.conflictKey || !item.localBytes) {
@@ -938,7 +959,17 @@ async function applyNotesSync(out) {
     if (saved) remoteConflicts += 1;
   }
   if (imported || updated || conflicts || remoteConflicts) notesRefreshHome();
-  return { imported, updated, conflicts, remoteConflicts, failed };
+  return {
+    imported,
+    updated,
+    conflicts,
+    remoteConflicts,
+    failed,
+    assetsSaved,
+    assetsSkipped,
+    assetsFailed,
+    missingAssets,
+  };
 }
 
 /**
@@ -970,7 +1001,7 @@ async function syncAllProjects({ confirm = false } = {}) {
       previewOnly: needsConfirm,
       libraryMeta: getLibraryMetaSnapshot(),
     });
-    let notesPayload = { notes: [], tombstones: [] };
+    let notesPayload = { notes: [], tombstones: [], assets: [], existingAssets: [] };
     try {
       notesPayload = await notesCollectForSync({ dirtyIds: notesSyncDirtyIds() });
     } catch (e) {
@@ -982,6 +1013,8 @@ async function syncAllProjects({ confirm = false } = {}) {
       notesOut = await syncNotes({
         notes: notesPayload.notes,
         tombstones: notesPayload.tombstones,
+        assets: notesPayload.assets,
+        existingAssets: notesPayload.existingAssets,
         confirm,
         previewOnly: out.action === 'preview',
       });
@@ -1030,7 +1063,17 @@ async function syncAllProjects({ confirm = false } = {}) {
       : { imported: 0, updated: 0, conflicted: 0, deferred: 0 };
     const notesApplied = notesOut && notesOut.action === 'synced'
       ? await applyNotesSync(notesOut)
-      : { imported: 0, updated: 0, conflicts: 0, remoteConflicts: 0, failed: 0 };
+      : {
+          imported: 0,
+          updated: 0,
+          conflicts: 0,
+          remoteConflicts: 0,
+          failed: 0,
+          assetsSaved: 0,
+          assetsSkipped: 0,
+          assetsFailed: 0,
+          missingAssets: 0,
+        };
     let libraryMetaApplied = false;
     if (out.libraryMeta?.merged) {
       libraryMetaApplied = applySyncedLibraryMeta(out.libraryMeta.merged);
@@ -1062,6 +1105,9 @@ async function syncAllProjects({ confirm = false } = {}) {
         noteRemoteConflicts: notesApplied.remoteConflicts,
         noteSkipped: noteSkipped.length,
         noteFailed: notesApplied.failed,
+        noteAssetsUploaded: notesOut?.assetsUploaded?.length || 0,
+        noteAssetsSaved: notesApplied.assetsSaved,
+        noteAssetsMissing: notesApplied.missingAssets,
       },
       bools: { metaApplied: libraryMetaApplied },
     });
@@ -1081,6 +1127,10 @@ async function syncAllProjects({ confirm = false } = {}) {
     if (notesApplied.imported) parts.push(`笔记导入 ${notesApplied.imported}`);
     if (notesApplied.conflicts) parts.push(`笔记冲突 ${notesApplied.conflicts}`);
     if (notesApplied.remoteConflicts) parts.push(`导入冲突副本 ${notesApplied.remoteConflicts}`);
+    if (notesOut?.assetsUploaded?.length) parts.push(`图片上传 ${notesOut.assetsUploaded.length}`);
+    if (notesApplied.assetsSaved) parts.push(`图片拉取 ${notesApplied.assetsSaved}`);
+    if (notesApplied.missingAssets) parts.push(`图片缺失 ${notesApplied.missingAssets}`);
+    if (notesApplied.assetsFailed) parts.push(`图片写入失败 ${notesApplied.assetsFailed}`);
     if (noteSkipped.length) parts.push(`笔记跳过 ${noteSkipped.length}`);
     if (notesApplied.failed) parts.push(`笔记写入失败 ${notesApplied.failed}`);
     if (out.libraryMeta?.error) parts.push('分类归档未同步');
@@ -1089,7 +1139,8 @@ async function syncAllProjects({ confirm = false } = {}) {
     const hasProjectWork = Boolean((out.uploaded || []).length || applied.updated || applied.imported
       || applied.conflicted || skippedTotal || libraryMetaApplied);
     const hasNoteWork = Boolean(noteUploaded || notesApplied.updated || notesApplied.imported
-      || notesApplied.conflicts || notesApplied.remoteConflicts || noteSkipped.length);
+      || notesApplied.conflicts || notesApplied.remoteConflicts || noteSkipped.length
+      || notesOut?.assetsUploaded?.length || notesApplied.assetsSaved || notesApplied.missingAssets);
     const baseMsg = parts.length
       ? `同步完成：${parts.join(' · ')}`
       : (hasProjectWork || hasNoteWork ? '同步完成' : '工程库与笔记已是最新');
@@ -5945,6 +5996,44 @@ function notesHostPort() {
         void removeRemoteConflictCopy(res.removedConflictKey).catch(() => { /* best-effort */ });
       }
       return res;
+    },
+    listRestorableTombstones: async () => {
+      let tombstones = [];
+      try { tombstones = await notesListTombstones(); } catch { tombstones = []; }
+      return listRestorableTombstones(tombstones);
+    },
+    restoreTombstone: async (noteId) => {
+      const pulled = await fetchTombstoneRestore(noteId);
+      if (!pulled || !pulled.ok) {
+        return { ok: false, reason: pulled?.reason || 'error', message: pulled?.message || '云端恢复失败' };
+      }
+      let assetsSaved = 0;
+      if (Array.isArray(pulled.assetsApplied) && pulled.assetsApplied.length) {
+        const applied = await notesApplyRemoteAssets(pulled.assetsApplied);
+        assetsSaved = applied.saved;
+      }
+      const restored = await notesRestoreTombstoneNote({ noteId, bytes: pulled.bytes });
+      if (!restored || !restored.ok) {
+        return { ok: false, reason: restored?.reason || 'storage', message: '恢复笔记失败' };
+      }
+      markNotePulled(
+        noteId,
+        pulled.title || '',
+        pulled.key || noteId,
+        pulled.sha || null,
+        restored.hash || pulled.hash || null,
+        undefined,
+        'synced',
+        pulled.backendId || undefined
+      );
+      notesRefreshHome();
+      notesRefreshPanel();
+      return {
+        ok: true,
+        noteId,
+        assetsSaved,
+        missingAssets: Array.isArray(pulled.missingAssets) ? pulled.missingAssets.length : 0,
+      };
     },
     registerOverlay: (handle) => {
       activeNoteOverlay = handle;
