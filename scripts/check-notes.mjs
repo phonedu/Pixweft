@@ -25,7 +25,7 @@ const relToWeb = (abs) => path.relative(WEB, abs).split(path.sep).join("/");
 // no editor). Interaction owns DOM/UI and receives the editor factory via DI.
 // Editor is the only layer allowed to touch Lexical.
 const APP_SERVICE = new Set(["note-store.js", "snapshot.js", "asset-store.js", "note-index.js", "markdown.js"]);
-const INTERACTION = new Set(["note-page.js", "note-format-bar.js", "notes-home.js", "notes-ui.js"]);
+const INTERACTION = new Set(["note-page.js", "note-format-bar.js", "notes-home.js", "notes-ui.js", "note-panel.js"]);
 const EDITOR = new Set(["note-editor.js"]);
 const FACADE_FILE = "index.js";
 

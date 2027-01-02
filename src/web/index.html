@@ -108,6 +108,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
       <span>显示时间轴</span>
     </button>
+    <button id="btn-notes-toggle" role="menuitem" title="打开右栏笔记页签" aria-label="打开右栏笔记页签">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9.5 8h5"/><path d="M9.5 12H16"/><path d="M9.5 16H14"/></svg>
+      <span>笔记</span>
+    </button>
     <div class="menu-sep" role="separator"></div>
     <div class="menu-label" role="presentation">工程</div>
     <button id="btn-project-info" role="menuitem" title="查看当前工程的只读信息">
@@ -324,6 +328,7 @@
         </div>
         <p id="reference-hint" class="dialog-hint">参考图不是图层，图层不透明度不会作用于它；仅当前工程、本次会话有效，不入画布或导出。</p>
       </section>
+      <section class="panel-pane notes-pane" id="panel-notes" data-panel-pane="notes" role="tabpanel" aria-labelledby="panel-tab-notes" hidden></section>
     </div>
   </aside>
   <div id="panel-scrim" class="panel-scrim" hidden></div>
@@ -587,6 +592,7 @@
       <button type="button" role="menuitem" data-tl-action="del">删除当前帧</button>
       <button type="button" role="menuitem" data-tl-action="left">左移当前帧</button>
       <button type="button" role="menuitem" data-tl-action="right">右移当前帧</button>
+      <button type="button" role="menuitem" data-tl-action="new-note">从此帧新建笔记</button>
       <div class="tl-more-label">Cel / 标签</div>
       <button type="button" role="menuitem" data-tl-action="link">链接或断链当前 Cel</button>
       <button type="button" role="menuitem" data-tl-action="tag">新建标签…</button>
@@ -799,7 +805,7 @@
       <div class="project-info-row"><dt>图层</dt><dd id="project-info-layers">—</dd></div>
       <div class="project-info-row"><dt>文件</dt><dd id="project-info-file">—</dd></div>
       <div class="project-info-row"><dt>修改时间</dt><dd id="project-info-modified">—</dd></div>
-      <div class="project-info-row"><dt>笔记引用</dt><dd id="project-info-notes" class="project-info-pending" aria-disabled="true">笔记功能接入后显示 ›</dd></div>
+      <div class="project-info-row"><dt>笔记引用</dt><dd><button id="project-info-notes" class="project-info-notes-link" type="button" title="查看引用此工程的笔记">被 0 篇笔记引用 ›</button></dd></div>
     </dl>
     <p id="project-info-autosave" class="project-info-foot">自动保存：编辑后自动写入本机工程库（最快约 1 秒一次），切换或关闭标签、退出前再保存一次。</p>
   </div>

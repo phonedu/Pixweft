@@ -161,8 +161,26 @@ export function hasEffectiveContent(doc) {
   return false;
 }
 
+/**
+ * Active (non-trashed) notes whose `refs[]` point at `projectId`. Reverse
+ * lookup over `listNotes()` rows: derived on demand, never a stored ledger.
+ */
+export function notesReferencingProject(records, projectId) {
+  const id = typeof projectId === 'string' ? projectId : '';
+  if (!id) return [];
+  return (Array.isArray(records) ? records : []).filter((rec) => rec
+    && !isTrashedRecord(rec)
+    && Array.isArray(rec.refs)
+    && rec.refs.some((ref) => ref && ref.projectId === id));
+}
+
+export function countNotesReferencingProject(records, projectId) {
+  return notesReferencingProject(records, projectId).length;
+}
+
 /** Fresh NoteDoc v2 before normalization. Caller passes the host normalize port. */
-export function createEmptyNoteDoc(now = Date.now(), title = '') {
+export function createEmptyNoteDoc(now = Date.now(), title = '', snapshotRef = null) {
+  const hasSnapshot = Boolean(snapshotRef && snapshotRef.id && snapshotRef.kind === 'snapshot');
   return {
     format: 'pixweft-note',
     schemaVersion: 2,
@@ -171,18 +189,25 @@ export function createEmptyNoteDoc(now = Date.now(), title = '') {
     revision: 1,
     createdAt: now,
     updatedAt: now,
-    blocks: [{ id: crypto.randomUUID(), type: 'text', runs: [] }],
-    refs: [],
+    blocks: hasSnapshot
+      ? [
+        { id: crypto.randomUUID(), type: 'snapshot', ref: snapshotRef.id },
+        { id: crypto.randomUUID(), type: 'text', runs: [] },
+      ]
+      : [{ id: crypto.randomUUID(), type: 'text', runs: [] }],
+    refs: hasSnapshot ? [snapshotRef] : [],
   };
 }
 
 /**
  * Build and normalize a brand-new draft document without touching IndexedDB.
  * `title` is only pre-filled by project/editor entry points; other entries
- * leave it empty. Returns `{ doc, json }`.
+ * leave it empty. `snapshotRef` (project/frame/layer entries) seeds a
+ * snapshot reference block as the first block, reusing the existing ref card
+ * and state machine. Returns `{ doc, json }`.
  */
-export function buildNewNoteDraft(normalize, { title = '', now = Date.now() } = {}) {
-  const base = createEmptyNoteDoc(now, title);
+export function buildNewNoteDraft(normalize, { title = '', snapshotRef = null, now = Date.now() } = {}) {
+  const base = createEmptyNoteDoc(now, title, snapshotRef);
   const normalized = normalize(JSON.stringify(base));
   const doc = JSON.parse(normalized.json);
   return { doc, json: normalized.json };

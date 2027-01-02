@@ -212,8 +212,12 @@ import {
   notesKeepConflictCopy,
   notesDiscardConflictCopy,
   notesRefreshHome,
+  notesRefreshPanel,
+  notesCountForProject,
   notesSegmentHidden,
   setNotesSegmentHidden,
+  openNotesHome,
+  createAndOpenNewNote,
 } from './notes/index.js';
 import { activeDoc, mirrorDoc } from './docs.js';
 import {
@@ -3664,6 +3668,7 @@ function wire() {
       else if (action === 'batch-link') batchLinkSelectedCells();
       else if (action === 'batch-unlink') batchUnlinkSelectedCells();
       else if (action === 'batch-duration') batchApplyDuration($('#frame-duration').value);
+      else if (action === 'new-note') void createAndOpenNewNote({ snapshot: 'frame' });
     });
   });
   document.addEventListener('pointerdown', (event) => {
@@ -5372,6 +5377,19 @@ function wire() {
     const stamp = doc?.lastSavedAt || doc?.recordUpdatedAt || state.lastSavedAt || 0;
     const when = stamp ? formatProjectStamp(stamp) : '';
     set('#project-info-modified', when ? (ui.dirty ? `${when} · 有改动待保存` : when) : '尚未保存');
+    void refreshProjectInfoNotes(doc?.projectId || null);
+  }
+
+  let projectInfoProjectId = null;
+
+  async function refreshProjectInfoNotes(projectId) {
+    const target = $('#project-info-notes');
+    if (!target) return;
+    projectInfoProjectId = projectId || null;
+    const count = projectId ? await notesCountForProject(projectId) : 0;
+    if (projectInfoProjectId !== (projectId || null)) return;
+    target.textContent = `被 ${count} 篇笔记引用 ›`;
+    target.dataset.projectId = projectId || '';
   }
 
   function closeProjectInfoDialog() {
@@ -5388,11 +5406,21 @@ function wire() {
 
   $('#btn-project-info')?.addEventListener('click', openProjectInfoDialog);
   $('#project-info-close')?.addEventListener('click', closeProjectInfoDialog);
+  $('#project-info-notes')?.addEventListener('click', () => {
+    const projectId = projectInfoProjectId || activeDoc()?.projectId || null;
+    if (!projectId) return;
+    closeProjectInfoDialog();
+    void openNotesHome({ projectId });
+  });
   $('#project-info-dialog')?.addEventListener('pointerdown', (event) => {
     if (event.target === event.currentTarget) closeProjectInfoDialog();
   });
   // More menu: create/open/export live here so the top bar stays four slots.
   $('#btn-more').addEventListener('click', () => setMoreOpen($('#more-menu').hidden));
+  $('#btn-notes-toggle')?.addEventListener('click', () => {
+    setMoreOpen(false);
+    openPanelTab('notes');
+  });
   $('#more-menu').addEventListener('click', (e) => {
     if (e.target.closest('button')) setMoreOpen(false);
   });
@@ -5884,6 +5912,14 @@ async function notesProbeProject(projectId) {
 
 function notesHostPort() {
   return {
+    currentProject: () => {
+      const doc = activeDoc();
+      if (!doc || !doc.projectId || !state.session) return null;
+      return {
+        projectId: doc.projectId,
+        name: currentName() || doc.name || '未命名工程',
+      };
+    },
     resolveRef: (ref) => notesResolveRef(ref),
     probeProject: (projectId) => notesProbeProject(projectId),
     captureSnapshot: (kind) => notesCaptureSnapshot(kind),

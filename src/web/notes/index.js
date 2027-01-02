@@ -4,8 +4,11 @@
 
 import { createNotePage } from './note-page.js';
 import { createNotesHome } from './notes-home.js';
+import { createNotePanel } from './note-panel.js';
+import { assembleRef } from './snapshot.js';
 import {
   buildNewNoteDraft,
+  countNotesReferencingProject,
   deriveExcerpt,
   deriveFallbackTitle,
   purgeExpiredTrash,
@@ -14,6 +17,7 @@ import {
 let deps = null;
 let page = null;
 let home = null;
+let panel = null;
 let initialized = false;
 
 function toast(message, options) {
@@ -48,10 +52,24 @@ export function initNotes(nextDeps) {
     normalize: deps.normalize,
     host: deps.host,
     loadEditor: () => import('./note-editor.js'),
-    onLibraryChanged: () => { if (home) void home.refresh(); },
-    onClosed: () => { if (home) void home.openNotesSection(); },
+    onLibraryChanged: () => {
+      if (home) void home.refresh();
+      if (panel) void panel.refresh();
+    },
+    onClosed: () => {
+      if (home) void home.openNotesSection();
+      if (panel) void panel.refresh();
+    },
   });
   home.init();
+  panel = createNotePanel({
+    store: deps.store,
+    host: deps.host,
+    onOpenNote: (noteId) => { void openNote(noteId); },
+    onOpenAll: (projectId) => { void openNotesHome({ projectId }); },
+    onNewNote: ({ title, snapshot }) => { void createAndOpenNewNote({ title, snapshot }); },
+  });
+  panel.mount();
 }
 
 /** Commands contributed to the host command palette. */
@@ -105,20 +123,59 @@ export async function openNoteDraft(draftId) {
  * Every new-note entry starts a local draft: nothing is written to `notes`
  * until the page closes with effective content. `title` is only passed by
  * project/editor entries (current project name snapshot); other entries keep
- * it empty.
+ * it empty. `snapshot` ('frame' | 'layer') seeds the draft with a snapshot
+ * reference block for the current project/frame/layer, reusing the existing
+ * ref card and state machine; its captured project name is the default title.
  */
-export async function createAndOpenNewNote({ title = '' } = {}) {
+export async function createAndOpenNewNote({ title = '', snapshot = null } = {}) {
   if (!initialized || !page) return null;
+  let snapshotRef = null;
+  let resolvedTitle = typeof title === 'string' ? title : '';
+  if (snapshot === 'frame' || snapshot === 'layer') {
+    let target = null;
+    try {
+      target = deps.host && typeof deps.host.captureSnapshot === 'function'
+        ? deps.host.captureSnapshot(snapshot)
+        : null;
+    } catch {
+      target = null;
+    }
+    if (!target) {
+      toast(snapshot === 'layer' ? '无法捕获当前图层快照' : '无法捕获当前画布快照', { kind: 'error' });
+      return null;
+    }
+    snapshotRef = assembleRef(target);
+    if (!resolvedTitle) {
+      resolvedTitle = typeof target.labelSnapshot === 'string' ? target.labelSnapshot : '';
+    }
+  }
   let built;
   try {
-    built = buildNewNoteDraft(deps.normalize, { title: typeof title === 'string' ? title : '' });
+    built = buildNewNoteDraft(deps.normalize, { title: resolvedTitle, snapshotRef });
   } catch (error) {
     toast((error && error.message) || '新建笔记失败', { kind: 'error' });
     return null;
   }
   const ok = await page.openDraft({ id: built.doc.id, doc: built.doc, json: built.json });
   if (ok && home) void home.refresh();
+  if (ok && panel) void panel.refresh();
   return ok ? built.doc.id : null;
+}
+
+/** Count active notes whose refs point at `projectId` (reverse lookup). */
+export async function notesCountForProject(projectId) {
+  if (!initialized || !projectId) return 0;
+  try {
+    const list = await deps.store.listNotes();
+    return countNotesReferencingProject(list, projectId);
+  } catch {
+    return 0;
+  }
+}
+
+/** Refresh the right-panel notes tab after project/library changes. */
+export function notesRefreshPanel() {
+  if (panel) void panel.refresh();
 }
 
 export async function insertCurrentSnapshot(kind = 'frame') {

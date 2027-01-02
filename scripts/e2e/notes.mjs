@@ -3537,6 +3537,167 @@ export async function run(ctx) {
     await syncBContext.close();
   }
 
+  // --- Right-panel notes tab, project lookup and new-note entries ---
+  const entryContext = await makeContext(ctx);
+  const entryPage = await entryContext.newPage();
+  await attachPage(entryPage, ctx, "entry");
+  try {
+    await runStep("notes: right-panel notes tab, project info lookup and project/frame/layer new-note entries", async () => {
+      await entryPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(entryPage);
+      await newCanvas(entryPage, 32, 32, "页签工程");
+      await drawStroke(entryPage);
+      await saveNow(entryPage);
+      const projectId = await entryPage.evaluate(() => window.__pt.session().project_id());
+      assert(typeof projectId === "string" && projectId.length > 0, "project id missing");
+
+      const closeHomeIfOpen = async () => {
+        if (!(await entryPage.locator("#projects-dialog").evaluate((el) => el.hidden))) {
+          await entryPage.keyboard.press("Escape");
+          await entryPage.waitForFunction(() => document.querySelector("#projects-dialog").hidden, undefined, { timeout: 8000 });
+        }
+      };
+
+      // Panel tab is registered, visible by default and shows the filtered view.
+      assert(await entryPage.locator("#panel-tab-notes").isVisible(), "notes panel tab should be visible by default");
+      assert((await entryPage.locator("#panel-tab-notes").getAttribute("aria-label")) === "笔记", "notes tab aria label mismatch");
+      await entryPage.locator("#panel-tab-notes").click();
+      await entryPage.waitForSelector("#panel-notes:not([hidden])");
+      await entryPage.waitForFunction(() => document.querySelector("#panel-notes .notes-panel-sub")?.textContent === "引用了「页签工程」· 0 篇");
+      assert((await entryPage.locator("#panel-notes .notes-panel-empty").innerText()).includes("还没有笔记引用「页签工程」"),
+        "empty notes panel copy mismatch");
+      assert((await entryPage.locator(".notes-panel-first").innerText()).trim() === "新建第一篇笔记",
+        "empty notes panel should offer the first referencing note entry");
+
+      // Project/frame entry: new draft with project-name title snapshot and a frame snapshot block.
+      await entryPage.locator(".notes-panel-first").click();
+      await entryPage.waitForSelector("#notesLayer:not([hidden]) .notes-ref-card");
+      assert((await entryPage.locator(".notes-title").inputValue()) === "页签工程",
+        "project entry should pre-fill the project name snapshot as title");
+      await entryPage.waitForFunction(() => document.querySelector(".notes-ref-card")?.dataset.status === "ok", undefined, { timeout: 8000 });
+      assert((await entryPage.locator(".notes-ref-card").getAttribute("aria-label")) === "页签工程 · 第 1 帧 · 可用",
+        "project entry snapshot card aria mismatch");
+      const frameId = await entryPage.evaluate(() => JSON.parse(window.__pt.session().frames_json())[0].id);
+
+      // Closing the snapshot-only draft commits it (atomic block is effective content).
+      await closeNote(entryPage);
+      await closeHomeIfOpen();
+      let data = await waitDb(entryPage, (d) => d.notes.length === 1 && d.drafts.length === 0, "snapshot draft committed");
+      const firstDoc = docOf(data.notes[0]);
+      assert(firstDoc.title === "页签工程" && firstDoc.schemaVersion === 2, "committed referencing note shape mismatch");
+      assert(firstDoc.blocks.length === 2 && firstDoc.blocks[0].type === "snapshot"
+        && firstDoc.blocks[0].ref === firstDoc.refs[0].id, "committed note should seed a snapshot block first");
+      assert(firstDoc.refs.length === 1 && firstDoc.refs[0].kind === "snapshot"
+        && firstDoc.refs[0].projectId === projectId && firstDoc.refs[0].layerId === null
+        && firstDoc.refs[0].frameId === frameId, `committed snapshot ref mismatch: ${JSON.stringify(firstDoc.refs)}`);
+
+      // Panel list shows the referencing note, opens it, and the header link opens the filtered library.
+      await entryPage.waitForFunction(() => document.querySelector("#panel-notes .notes-panel-sub")?.textContent === "引用了「页签工程」· 1 篇");
+      const panelItems = entryPage.locator("#panel-notes .notes-panel-item");
+      assert((await panelItems.count()) === 1, "panel should list exactly one referencing note");
+      assert((await panelItems.first().locator(".notes-panel-item-title").innerText()).trim() === "页签工程",
+        "panel item title mismatch");
+      await panelItems.first().click();
+      await entryPage.waitForSelector("#notesLayer:not([hidden]) .note-editor-root");
+      await closeNote(entryPage);
+      await closeHomeIfOpen();
+      await entryPage.locator("#panel-notes .notes-panel-link").click();
+      await entryPage.waitForSelector("#notes-home-view:not([hidden])");
+      await entryPage.waitForFunction((pid) => {
+        const chip = document.querySelector(".notes-filter-chip.is-on");
+        return Boolean(chip && chip.dataset.projectId === pid);
+      }, projectId);
+      assert((await entryPage.locator("#notes-home-view .notes-card").count()) === 1,
+        "all-notes link should land on the project-filtered library");
+
+      // Reload returns to the saved project in the editor.
+      await entryPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(entryPage);
+      assert(await entryPage.evaluate(() => window.__pt.session().project_id()) === projectId,
+        "debug reload should reopen the saved project");
+
+      // Project info reverse lookup row derives the count from listNotes refs.
+      await entryPage.locator("#btn-more").click();
+      await entryPage.locator("#btn-project-info").click();
+      await entryPage.waitForSelector("#project-info-dialog:not([hidden])");
+      await entryPage.waitForFunction((pid) => document.querySelector("#project-info-notes")?.dataset.projectId === pid, projectId);
+      assert((await entryPage.locator("#project-info-notes").textContent()).trim() === "被 1 篇笔记引用 ›",
+        "project info notes row should show the referencing count");
+      await entryPage.locator("#project-info-notes").click();
+      await entryPage.waitForFunction(() => document.querySelector("#project-info-dialog").hidden);
+      await entryPage.waitForSelector("#notes-home-view:not([hidden])");
+      await entryPage.waitForFunction((pid) => {
+        const chip = document.querySelector(".notes-filter-chip.is-on");
+        return Boolean(chip && chip.dataset.projectId === pid);
+      }, projectId);
+      await entryPage.goto(`${ctx.base}/?debug=1`);
+      await waitSession(entryPage);
+
+      // Header new-note button creates another referencing draft from the current project/frame.
+      await entryPage.locator("#panel-tab-notes").click();
+      await entryPage.waitForSelector("#panel-notes .notes-panel-new");
+      await entryPage.locator(".notes-panel-new").click();
+      await entryPage.waitForSelector("#notesLayer:not([hidden]) .notes-ref-card");
+      assert((await entryPage.locator(".notes-title").inputValue()) === "页签工程", "panel new button title mismatch");
+      await entryPage.locator(".note-editor-root p").first().click();
+      await entryPage.keyboard.type("从工程按钮");
+      await entryPage.waitForFunction(() => document.querySelector(".notes-save-status")?.dataset.state === "saved");
+      await closeNote(entryPage);
+      await closeHomeIfOpen();
+      data = await waitDb(entryPage, (d) => d.notes.length === 2 && d.drafts.length === 0
+        && noteText(d.notes.find((rec) => noteText(rec) === "从工程按钮")) === "从工程按钮", "panel new button note committed");
+
+      // Layer entry: layer menu seeds a layer snapshot ref.
+      await entryPage.locator("#panel-tab-layers").click();
+      await entryPage.locator(".layer-row .more").first().click();
+      const layerNoteBtn = entryPage.locator(".layer-menu button").filter({ hasText: "从此图层新建笔记" });
+      assert(await layerNoteBtn.isVisible(), "layer menu should offer new note from this layer");
+      await layerNoteBtn.click();
+      await entryPage.waitForSelector("#notesLayer:not([hidden]) .notes-ref-card");
+      assert((await entryPage.locator(".notes-title").inputValue()) === "页签工程", "layer entry title mismatch");
+      await closeNote(entryPage);
+      await closeHomeIfOpen();
+      data = await waitDb(entryPage, (d) => d.notes.length === 3 && d.drafts.length === 0
+        && d.notes.some((rec) => docOf(rec).refs.some((ref) => ref.projectId === projectId && ref.layerId !== null)), "layer referencing note committed");
+      const layerNote = data.notes.find((rec) => docOf(rec).refs.some((ref) => ref.layerId !== null));
+      const layerRef = docOf(layerNote).refs[0];
+      assert(docOf(layerNote).title === "页签工程" && layerRef.kind === "snapshot" && layerRef.projectId === projectId,
+        "layer snapshot ref fields mismatch");
+
+      // Frame entry: timeline more menu seeds a frame snapshot ref (layerId null).
+      await entryPage.evaluate(() => window.__setTimelineOpen(true));
+      await entryPage.waitForSelector("#timeline.open");
+      await entryPage.locator("#timeline-more-btn").click();
+      await entryPage.waitForSelector("#timeline-more:not([hidden])");
+      await entryPage.locator('#timeline-more [data-tl-action="new-note"]').click();
+      await entryPage.waitForSelector("#notesLayer:not([hidden]) .notes-ref-card");
+      assert((await entryPage.locator(".notes-title").inputValue()) === "页签工程", "frame entry title mismatch");
+      await closeNote(entryPage);
+      await closeHomeIfOpen();
+      data = await waitDb(entryPage, (d) => d.notes.length === 4 && d.drafts.length === 0
+        && d.notes.filter((rec) => docOf(rec).refs.some((ref) => ref.projectId === projectId && ref.layerId === null)).length >= 2, "frame referencing note committed");
+      const frameNote = data.notes.find((rec) => docOf(rec).refs.some((ref) => ref.layerId === null && ref.frameId === frameId));
+      assert(Boolean(frameNote) && docOf(frameNote).title === "页签工程", "frame snapshot ref missing");
+
+      // More menu notes switch and the n:note library command.
+      await entryPage.locator("#btn-more").click();
+      await entryPage.locator("#btn-notes-toggle").click();
+      await entryPage.waitForSelector("#panel-notes:not([hidden])");
+      assert((await entryPage.locator("#panels").getAttribute("data-active-tab")) === "notes",
+        "more menu notes switch should select the notes tab");
+      await entryPage.waitForFunction(() => document.querySelector("#panel-notes .notes-panel-sub")?.textContent === "引用了「页签工程」· 4 篇");
+      await entryPage.keyboard.press("Control+Shift+P");
+      await entryPage.waitForSelector("#command-palette:not([hidden])");
+      await entryPage.locator("#command-input").fill("笔记库");
+      await wait(120);
+      await entryPage.keyboard.press("Enter");
+      await entryPage.waitForSelector("#notes-home-view:not([hidden])", { timeout: 10000 });
+      await entryPage.waitForFunction(() => document.querySelectorAll("#notes-home-view .notes-card").length === 4);
+    });
+  } finally {
+    await entryContext.close();
+  }
+
   // --- Performance budgets ---
   const perfContext = await makeContext(ctx);
   const perfPage = await perfContext.newPage();

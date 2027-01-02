@@ -636,15 +636,15 @@ export async function run(ctx) {
           panes: [...document.querySelectorAll("[data-panel-pane]")].map((pane) => pane.id),
         };
       });
-      assert(JSON.stringify(tabs.ids) === JSON.stringify(["layers", "props", "color", "reference"]),
+      assert(JSON.stringify(tabs.ids) === JSON.stringify(["layers", "props", "color", "reference", "notes"]),
         `panel registry tabs are wrong: ${JSON.stringify(tabs.ids)}`);
-      assert(JSON.stringify(tabs.labels) === JSON.stringify(["图层", "属性", "颜色", "参考"]),
+      assert(JSON.stringify(tabs.labels) === JSON.stringify(["图层", "属性", "颜色", "参考", "笔记"]),
         `panel tab labels are wrong: ${JSON.stringify(tabs.labels)}`);
       assert(tabs.controls.every((id) => tabs.panes.includes(id)),
         `panel tab aria-controls points at missing panes: ${JSON.stringify(tabs.controls)}`);
       assert(JSON.stringify(tabs.selected) === JSON.stringify(["layers"]),
         "layers tab should be selected first");
-      assert(await page.locator("#panel-props").isHidden() && await page.locator("#panel-color").isHidden() && await page.locator("#panel-reference").isHidden(),
+      assert(await page.locator("#panel-props").isHidden() && await page.locator("#panel-color").isHidden() && await page.locator("#panel-reference").isHidden() && await page.locator("#panel-notes").isHidden(),
         "only the layers pane should show first");
       assert(await page.locator("#layer-add").isVisible() && (await page.locator("#color-more").isHidden()),
         "layers tab actions are wrong");
@@ -665,11 +665,12 @@ export async function run(ctx) {
       );
       await page.keyboard.press("End");
       assert(
-        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "reference"
-          && await page.locator("#panel-reference").isVisible()
+        (await page.evaluate(() => document.querySelector("#panels").dataset.activeTab)) === "notes"
+          && await page.locator("#panel-notes").isVisible()
           && await page.locator("#panel-layers").isHidden(),
-        "End did not select the reference tab"
+        "End did not select the last notes tab"
       );
+      await page.locator("#panel-tab-reference").click();
       assert(await page.locator("#reference-choose").isVisible()
         && await page.locator("#reference-opacity").isVisible()
         && await page.locator("#reference-visible").isVisible(),

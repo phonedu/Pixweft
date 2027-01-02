@@ -127,18 +127,18 @@ export async function run(ctx) {
         `desktop status bar crowds the panel/tool rail: ${JSON.stringify(initial.status)}`);
       assert(initial.compact === "1" && initial.activeTab === "layers" && initial.selected === "layers",
         "default desktop tab state mismatch");
-      assert(initial.visibleTabs.join(",") === "layers,props,color,reference",
+      assert(initial.visibleTabs.join(",") === "layers,props,color,reference,notes",
         `default desktop tabs mismatch: ${JSON.stringify(initial.visibleTabs)}`);
 
       const trigger = page.locator("#panel-tabs-manage");
       await trigger.click();
       await page.waitForSelector("#panel-tabs-menu:not([hidden])");
       assert((await trigger.getAttribute("aria-expanded")) === "true", "panel tab menu trigger did not expand");
-      assert(await page.locator('#panel-tabs-menu [data-panel-toggle]').count() === 4, "panel tab menu should list all registry tabs");
+      assert(await page.locator('#panel-tabs-menu [data-panel-toggle]').count() === 5, "panel tab menu should list all registry tabs");
       const menuBox = await page.locator("#panel-tabs-menu").boundingBox();
       assert(menuBox.x >= 0 && menuBox.y >= 0 && menuBox.x + menuBox.width <= 1280 && menuBox.y + menuBox.height <= 800,
         `panel tab menu left the viewport: ${JSON.stringify(menuBox)}`);
-      for (const id of ["layers", "props", "color", "reference"]) {
+      for (const id of ["layers", "props", "color", "reference", "notes"]) {
         assert((await page.locator(`#panel-tabs-menu [data-panel-toggle="${id}"]`).getAttribute("aria-checked")) === "true",
           `${id} tab should start checked`);
       }
@@ -160,6 +160,8 @@ export async function run(ctx) {
       await page.waitForTimeout(50);
       await page.locator('#panel-tabs-menu [data-panel-toggle="props"]').click();
       await page.waitForTimeout(50);
+      await page.locator('#panel-tabs-menu [data-panel-toggle="notes"]').click();
+      await page.waitForTimeout(50);
       state = await panelMetrics(page);
       assert(state.activeTab === "reference" && state.selected === "reference",
         `hiding the active tab did not fall back to the first visible tab: ${JSON.stringify(state)}`);
@@ -174,7 +176,7 @@ export async function run(ctx) {
       await page.waitForTimeout(40);
       state = await panelMetrics(page);
       assert(state.visibleTabs.join(",") === "reference", `last visible tab was hidden: ${state.visibleTabs}`);
-      assert(JSON.stringify(await storedHidden(page)) === '["color","layers","props"]', "last-tab click mutated stored tabs");
+      assert(JSON.stringify(await storedHidden(page)) === '["color","layers","props","notes"]', "last-tab click mutated stored tabs");
 
       await page.keyboard.press("Escape");
       await page.waitForSelector("#panel-tabs-menu", { state: "hidden" });
@@ -378,7 +380,7 @@ export async function run(ctx) {
         await page.locator('#panel-tabs-menu [data-panel-toggle="layers"]').click();
         await page.waitForTimeout(70);
         state = await panelMetrics(page);
-        assert(state.visibleTabs.join(",") === "props,reference" && state.activeTab === "props" && state.visiblePanes.join(",") === "props",
+        assert(state.visibleTabs.join(",") === "props,reference,notes" && state.activeTab === "props" && state.visiblePanes.join(",") === "props",
           `phone tab visibility fallback failed: ${JSON.stringify(state)}`);
         assert(await page.locator("#panel-tabs-menu").isVisible(), "phone tab menu closed while toggling");
         await page.locator("#panel-tabs-manage").click();
@@ -565,8 +567,8 @@ export async function run(ctx) {
         assert((await text("#project-info-file")) === "本机工程库 · .pxproj", "project info file line mismatch");
         const modified = await text("#project-info-modified");
         assert(modified !== "—" && modified !== "尚未保存", `project info modified time missing: ${modified}`);
-        assert((await text("#project-info-notes")).includes("笔记"), "project info notes placeholder missing");
-        assert((await page.locator("#project-info-notes").getAttribute("aria-disabled")) === "true", "notes placeholder should be read-only");
+        assert((await text("#project-info-notes")) === "被 0 篇笔记引用 ›", "project info notes row should show a zero reference count");
+        assert((await page.locator("#project-info-notes").getAttribute("aria-disabled")) === null, "notes reference row should be clickable");
         assert((await text("#project-info-autosave")).includes("自动保存"), "project info autosave policy missing");
         assert(await page.locator("#project-info-close").evaluate((el) => el === document.activeElement), "dialog did not focus close button");
         await page.keyboard.press("Escape");

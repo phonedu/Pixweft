@@ -10,6 +10,7 @@ import { PREF_KEYS, getJSON, getString, setJSON, setString } from './prefs.js';
 import { toast, notifyEdit, setEditHandler, setTimelineHost } from './bridge.js';
 import { ICONS, LAYER_COLORS, svg } from './glyphs.js';
 import { groupDepth, isDescendant, nestingBelow } from './layer-tree.js';
+import { createAndOpenNewNote } from './notes/index.js';
 import {
   addFrame,
   applyFps,
@@ -250,6 +251,18 @@ function openLayerMenu(layers, layer, index, anchor) {
     }
   });
 
+  const noteFromLayer = document.createElement('button');
+  noteFromLayer.type = 'button';
+  noteFromLayer.innerHTML = `${svg(ICONS.note, 15)}<span>从此图层新建笔记</span>`;
+  noteFromLayer.disabled = layer.isGroup;
+  noteFromLayer.title = layer.isGroup ? '组不能作为图层快照' : '新建一篇引用当前工程与图层的笔记';
+  noteFromLayer.addEventListener('click', () => {
+    closeLayerMenu();
+    if (layer.isGroup) return;
+    ui.layerId = layer.id;
+    void createAndOpenNewNote({ snapshot: 'layer' });
+  });
+
   const lower = index > 0 ? layers[index - 1] : null;
   const canMerge =
     !layer.isGroup &&
@@ -394,6 +407,7 @@ function openLayerMenu(layers, layer, index, anchor) {
   menu.append(rename);
   if (layer.isGroup) menu.appendChild(addChild);
   if (!layer.isGroup) menu.appendChild(mergeDown);
+  if (!layer.isGroup) menu.appendChild(noteFromLayer);
   if (layer.isGroup) menu.appendChild(ungroup);
   menu.append(flatten, duplicate, parentRow, colors, remove);
   // A backdrop keeps a menu tap from falling through to the row underneath
@@ -963,6 +977,7 @@ export const PANEL_REGISTRY = [
   { id: 'props', label: '属性', title: '属性', icon: 'sliders' },
   { id: 'color', label: '颜色', title: '颜色', icon: 'palette' },
   { id: 'reference', label: '参考', title: '参考图', icon: 'image' },
+  { id: 'notes', label: '笔记', title: '笔记', icon: 'note' },
 ];
 
 const PANEL_WIDTHS = [216, 264, 288];
@@ -1353,6 +1368,7 @@ export function setPanelTab(id, { focus = false } = {}) {
   }
   syncPanelIndicators();
   syncPanelCompactTabs();
+  document.dispatchEvent(new CustomEvent('panelchange', { detail: { id } }));
 }
 
 export function openPanelTab(id, options = {}) {
